@@ -216,10 +216,6 @@ function initGraph() {
     function handleResize() {
       resizeGraph();
       scheduleDetailContentHeightAdjust();
-      if (state.simulation) {
-        state.simulation.force('center', d3.forceCenter(state.width / 2, state.height / 2).strength(state.force.centerStrength));
-        state.simulation.alpha(0.5).restart();
-      }
     }
 
     function resizeGraph() {
@@ -491,7 +487,181 @@ function createConceptRepelForce() {
   return force;
 }
 
-function parseCards(files) {
+const firebaseLayoutKey = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
+let layoutStorageKey = firebaseLayoutKey;
+
+function readLayout() {
+  if (!layoutStorageKey) return new Map();
+  try {
+    return new Map(Object.entries(JSON.parse(localStorage.getItem(layoutStorageKey) || '{}')));
+  } catch (error) {
+    return new Map();
+  }
+}
+
+function layoutId(node) {
+  return layoutStorageKey === firebaseLayoutKey
+    ? node.firebaseKey
+    : node.id;
+}
+
+function saveLayout(nodes, removedNode = null) {
+  if (!layoutStorageKey) return;
+  try {
+    const positions = readLayout();
+    if (removedNode) positions.delete(layoutId(removedNode));
+    for (const node of nodes) {
+      if (hasPosition(node)) positions.set(layoutId(node), [node.x, node.y]);
+    }
+    localStorage.setItem(layoutStorageKey, JSON.stringify(Object.fromEntries(positions)));
+  } catch (error) {
+    console.warn('無法儲存卡片地圖位置', error);
+  }
+}
+
+function hasPosition(node) {
+  return Number.isFinite(node.x) && Number.isFinite(node.y);
+}
+
+function layoutRadius(node) {
+  const scale = node.type === 'concept' ? state.force.collisionScale * 1.25 : state.force.collisionScale;
+  return getNodeRadius(node) * scale;
+}
+
+function arrangeWholeGraph() {
+  const nodes = state.nodes;
+  if (!nodes.length) return;
+
+  const idMap = new Map(nodes.map(node => [node.id, node]));
+  const links = resolveLinksToActiveNodes(state.links, idMap);
+  for (const node of nodes) {
+    node.vx = 0;
+    node.vy = 0;
+  }
+
+  const simulation = d3.forceSimulation(nodes).stop()
+    .velocityDecay(0.24)
+    .force('link', d3.forceLink(links).id(d => d.id).distance(state.force.linkDistance).strength(0.32))
+    .force('charge', d3.forceManyBody().strength(node => {
+      if (node.type === 'concept') return state.force.charge * 1.35;
+      if (node.type === 'source') return state.force.charge * 0.55;
+      return state.force.charge;
+    }))
+    .force('center', d3.forceCenter(state.width / 2, state.height / 2).strength(state.force.centerStrength))
+    .force('collision', d3.forceCollide().radius(layoutRadius))
+    .force('conceptRepel', createConceptRepelForce());
+
+  simulation.alphaDecay(1 - Math.pow(simulation.alphaMin(), 1 / 100));
+  for (let tick = 0; tick < 100; tick += 1) {
+    simulation.tick();
+    applyTypeDynamics(nodes);
+  }
+  saveLayout(nodes);
+}
+
+function arrangeLocalGraph(node, { isNew = false, addedLinks = [], affectedLinks = [] } = {}) {
+  const origin = { x: node.x, y: node.y };
+  const nearby = [node];
+  const fixed = [];
+  const localRadius = Math.max(180, layoutRadius(node) + 100);
+  const affectedIds = new Set(affectedLinks);
+  for (const other of state.nodes) {
+    if (other === node || !hasPosition(other)) continue;
+    const distance = Math.hypot(other.x - origin.x, other.y - origin.y);
+    if (distance <= localRadius && (distance <= 120 || affectedIds.has(other.id))) {
+      nearby.push(other);
+    } else if (distance <= localRadius + layoutRadius(other) + 160) {
+      fixed.push(other);
+    }
+  }
+
+  const points = nearby.map(card => ({
+    card, x: card.x, y: card.y, startX: card.x, startY: card.y,
+    radius: layoutRadius(card), limit: isNew && card === node ? 96 : 24,
+  }));
+  const obstacles = fixed.map(card => ({ card, x: card.x, y: card.y, radius: layoutRadius(card) }));
+  const move = (point, dx, dy) => {
+    const x = point.x + dx - point.startX;
+    const y = point.y + dy - point.startY;
+    const scale = Math.min(1, point.limit / (Math.hypot(x, y) || 1));
+    point.x = point.startX + x * scale;
+    point.y = point.startY + y * scale;
+  };
+
+  const related = addedLinks.map(id => state.nodeMap.get(id)).filter(card => card && hasPosition(card));
+  if (related.length) {
+    const dx = related.reduce((sum, card) => sum + card.x - origin.x, 0) / related.length;
+    const dy = related.reduce((sum, card) => sum + card.y - origin.y, 0) / related.length;
+    const distance = Math.hypot(dx, dy);
+    if (distance > state.force.linkDistance) {
+      const step = Math.min(12, distance - state.force.linkDistance) / distance;
+      move(points[0], dx * step, dy * step);
+    }
+  }
+
+  for (let pass = 0; pass < 8; pass += 1) {
+    points.forEach((point, index) => {
+      const separate = (other, movable) => {
+        let dx = point.x - other.x;
+        let dy = point.y - other.y;
+        const distance = Math.hypot(dx, dy);
+        const overlap = point.radius + other.radius - distance;
+        if (overlap <= 0) return;
+        if (distance === 0) {
+          const angle = getStableAngleFromId(point.card.id + ':' + other.card.id);
+          dx = Math.cos(angle);
+          dy = Math.sin(angle);
+        }
+        const share = movable ? 0.5 : 1;
+        const step = overlap * share / (distance || 1);
+        move(point, dx * step, dy * step);
+        if (movable) move(other, -dx * step, -dy * step);
+      };
+      for (let next = index + 1; next < points.length; next += 1) separate(points[next], true);
+      for (const obstacle of obstacles) separate(obstacle, false);
+    });
+  }
+
+  const changed = [];
+  for (const point of points) {
+    if (point.card === node || Math.hypot(point.x - point.startX, point.y - point.startY) > 0.001) {
+      point.card.x = point.x;
+      point.card.y = point.y;
+      changed.push(point.card);
+    }
+  }
+  saveLayout(changed);
+}
+
+function restoreGraphLayout() {
+  const saved = readLayout();
+  for (const node of state.nodes) {
+    const position = saved.get(layoutId(node));
+    if (Array.isArray(position) && position.length === 2 && position.every(Number.isFinite)) {
+      [node.x, node.y] = position;
+    }
+  }
+
+  if (!state.nodes.some(hasPosition)) {
+    arrangeWholeGraph();
+    return;
+  }
+
+  for (const node of state.nodes) {
+    if (hasPosition(node)) continue;
+    const neighbors = [...node.neighbors].map(id => state.nodeMap.get(id)).filter(card => card && hasPosition(card));
+    const center = neighbors.length ? neighbors : state.nodes.filter(hasPosition);
+    const x = center.reduce((sum, card) => sum + card.x, 0) / center.length;
+    const y = center.reduce((sum, card) => sum + card.y, 0) / center.length;
+    const angle = getStableAngleFromId(node.id);
+    node.x = x + Math.cos(angle) * state.force.linkDistance;
+    node.y = y + Math.sin(angle) * state.force.linkDistance;
+    arrangeLocalGraph(node, { isNew: true });
+  }
+}
+
+function parseCards(files, storageKey) {
+  layoutStorageKey = storageKey;
   const rawCards = files.map(file => {
     const relPath = file.webkitRelativePath || file.name;
     const folder = relPath.includes('/') ? relPath.split('/').slice(0, -1).join('/') : 'root';
@@ -519,7 +689,6 @@ function parseCards(files) {
       neighbors: new Set(),
       incoming: new Set(),
       outgoing: new Set(),
-      pinned: false,
     };
   });
 
@@ -569,6 +738,7 @@ function parseCards(files) {
   state.localGraphRootId = null;
   state.currentMode = 'global';
 
+  restoreGraphLayout();
   applyFiltersAndRender();
   updateStats();
   if (state.selectedNodeId) renderDetail(state.selectedNodeId);
@@ -799,18 +969,6 @@ function dedupeLinks(links) {
         .filter(l => activeNodeMap.has(sourceId(l)) && activeNodeMap.has(targetId(l)));
       const resolvedVisibleLinks = resolveLinksToActiveNodes(visibleLinks, activeNodeMap);
       const displayLinks = buildDisplayLinks(resolvedVisibleLinks, state.currentMode === 'local');
-      const staticLocalMode = state.currentMode === 'local';
-
-      if (state.simulation) {
-        state.simulation.stop();
-        state.simulation = null;
-      }
-
-      nodes.forEach((node, index) => {
-        if (!Number.isFinite(node.x)) node.x = state.width / 2 + (Math.random() - 0.5) * 80 + (index % 7) * 4;
-        if (!Number.isFinite(node.y)) node.y = state.height / 2 + (Math.random() - 0.5) * 80 + (index % 5) * 4;
-      });
-
       const linkSel = state.gLinks
         .selectAll('line.link-line')
         .data(displayLinks, d => d.key || `${sourceId(d)}=>${targetId(d)}`)
@@ -836,8 +994,11 @@ function dedupeLinks(links) {
         });
 
       nodeSel.call(d3.drag()
-        .on('start', dragStarted)
-        .on('drag', dragged)
+        .on('drag', (event, node) => {
+          node.x = event.x;
+          node.y = event.y;
+          tickGraph();
+        })
         .on('end', dragEnded));
 
       nodeSel.select('.node-shape')
@@ -856,7 +1017,6 @@ function dedupeLinks(links) {
         .style('opacity', d => getNodeOpacity(d))
         .style('stroke-width', d => getNodeStrokeWidth(d))
         .classed('centered', d => d.id === state.centerNodeId)
-        .classed('pinned', d => !!d.pinned)
         .classed('type-concept', d => d.type === 'concept')
         .classed('type-question', d => d.type === 'question')
         .classed('type-source', d => d.type === 'source')
@@ -891,7 +1051,6 @@ function dedupeLinks(links) {
       state.svg.on('click', () => {});
 
       function tickGraph() {
-        if (!staticLocalMode) applyTypeDynamics(nodes);
         linkSel
           .attr('x1', d => getLinkEndpoints(d).x1)
           .attr('y1', d => getLinkEndpoints(d).y1)
@@ -919,44 +1078,8 @@ function dedupeLinks(links) {
         updateMinimapViewport();
       }
 
-      if (staticLocalMode) {
-        tickGraph();
-        return;
-      }
-
-      const simulationLinks = resolveLinksToActiveNodes(links, activeNodeMap);
-      const linkForce = d3.forceLink(simulationLinks)
-        .id(d => d.id)
-        .distance(state.force.linkDistance)
-        .strength(0.32);
-
-      state.simulation = d3.forceSimulation(nodes)
-        .velocityDecay(0.24)
-        .force('link', linkForce)
-        .force('charge', d3.forceManyBody().strength(d => {
-          if (d.type === 'concept') return state.force.charge * 1.35;
-          if (d.type === 'source') return state.force.charge * 0.55;
-          return state.force.charge;
-        }))
-        .force('center', d3.forceCenter(state.width / 2, state.height / 2).strength(state.force.centerStrength))
-        .force('collision', d3.forceCollide().radius(d => {
-          const base = getNodeRadius(d);
-          const scale = d.type === 'concept' ? state.force.collisionScale * 1.25 : state.force.collisionScale;
-          return base * scale;
-        }))
-        .force('conceptRepel', createConceptRepelForce());
-
-      state.simulation.on('tick', tickGraph);
-
-      for (let i = 0; i < 40; i += 1) state.simulation.tick();
       tickGraph();
-
-      if (nodes.length) {
-        state.simulation.alpha(1).restart();
-      }
     }
-
-
 
     function captureGlobalSnapshot() {
       const minimapNodeCount = Math.max(1, state.nodes.length);
@@ -1110,30 +1233,15 @@ function dedupeLinks(links) {
       return text.length > max ? text.slice(0, max) + '…' : text;
     }
 
-    function dragStarted(event, d) {
-      if (state.simulation && !event.active) state.simulation.alphaTarget(0.3).restart();
-      d.fx = d.x;
-      d.fy = d.y;
-    }
-
-    function dragged(event, d) {
-      d.fx = event.x;
-      d.fy = event.y;
-    }
-
-    function dragEnded(event, d) {
-      if (state.simulation && !event.active) state.simulation.alphaTarget(0);
-      if (!d.pinned) {
-        d.fx = null;
-        d.fy = null;
-      } else {
-        d.fx = d.x;
-        d.fy = d.y;
-      }
-      const rawNode = state.nodeMap.get(d.id);
-      if (rawNode) {
-        rawNode.fx = d.fx;
-        rawNode.fy = d.fy;
+    function dragEnded(event, node) {
+      if (!Number.isFinite(event.x) || !Number.isFinite(event.y)) return;
+      node.x = event.x;
+      node.y = event.y;
+      saveLayout([node]);
+      renderGraph();
+      if (state.minimap.visible) {
+        captureGlobalSnapshot();
+        renderMinimapSnapshot();
       }
     }
 
@@ -1336,14 +1444,6 @@ function renderDetail(nodeId) {
         <input id="detailH1TitleInput" class="detail-h1-input" value="${escapeAttr(displayH1Title)}" title="修改 H1 標題；失焦或按 Enter 後同步更新地圖與引用連結" spellcheck="false">
       </div>
       <div class="detail-action-controls">
-        <label class="detail-switch-label">
-          <span>釘選</span>
-          <span class="detail-switch">
-            <input type="checkbox" id="detailPinSwitch" ${node.pinned ? 'checked' : ''}>
-            <span id="detailPinSlider" class="detail-switch-slider" style="background:${node.pinned ? 'rgba(255, 196, 92, 0.9)' : 'rgba(255,255,255,0.18)'};"></span>
-            <span id="detailPinKnob" class="detail-switch-knob" style="left:${node.pinned ? '17px' : '3px'};"></span>
-          </span>
-        </label>
         <label class="detail-switch-label">
           <span>完成</span>
           <span class="detail-switch">
@@ -1705,13 +1805,6 @@ function renderDetail(nodeId) {
     scheduleDetailContentHeightAdjust();
   });
 
-  document.getElementById('detailPinSwitch')?.addEventListener('change', (e) => {
-    togglePinNode(node.id);
-    const checked = !!state.nodeMap.get(node.id)?.pinned;
-    updateDetailField(node.id, 'pinned', checked);
-    e.target.checked = checked;
-  });
-
   document.getElementById('detailDoneSwitch')?.addEventListener('change', (e) => {
     const checked = e.target.checked;
     const slider = document.getElementById('detailDoneSlider');
@@ -1788,48 +1881,6 @@ function openCardModal(nodeId) {
       const node = state.nodeMap.get(nodeId);
       if (!node) return;
       selectNode(nodeId, false);
-    }
-
-    function setCenterNode(nodeId) {
-      state.centerNodeId = nodeId;
-      updateCenterChip();
-      const node = state.activeNodes.find(n => n.id === nodeId);
-      if (node) {
-        node.fx = state.width / 2;
-        node.fy = state.height / 2;
-        node.pinned = true;
-      }
-      const raw = state.nodeMap.get(nodeId);
-      if (raw) {
-        raw.pinned = true;
-        raw.fx = state.width / 2;
-        raw.fy = state.height / 2;
-      }
-      renderGraph();
-      renderDetail(nodeId);
-    }
-
-    function togglePinNode(nodeId) {
-      const raw = state.nodeMap.get(nodeId);
-      if (!raw) return;
-      raw.pinned = !raw.pinned;
-      if (!raw.pinned) {
-        raw.fx = null;
-        raw.fy = null;
-      }
-      const active = state.activeNodes.find(n => n.id === nodeId);
-      if (active) {
-        active.pinned = raw.pinned;
-        if (raw.pinned) {
-          active.fx = active.x;
-          active.fy = active.y;
-        } else {
-          active.fx = null;
-          active.fy = null;
-        }
-      }
-      renderGraph();
-      renderDetail(nodeId);
     }
 
     function focusNode(nodeId) {
@@ -2083,6 +2134,7 @@ function openCardModal(nodeId) {
     }
 
     function clearAll() {
+      layoutStorageKey = firebaseLayoutKey;
       state.rawCards = [];
       state.nodes = [];
       state.links = [];
@@ -2108,7 +2160,6 @@ function openCardModal(nodeId) {
       updateCenterChip();
       updateModeChip();
       els.detailPanel.innerHTML = '<div class="empty">尚未選取卡片。匯入資料後，點擊圖上的節點即可在右欄查看內容。</div>';
-      if (state.simulation) state.simulation.stop();
       state.gLinks.selectAll('*').remove();
       state.gNodes.selectAll('*').remove();
       state.gArrows.selectAll('*').remove();
@@ -2127,7 +2178,8 @@ function openCardModal(nodeId) {
           webkitRelativePath: file.webkitRelativePath || file.name,
           content,
         }))));
-        parseCards(results);
+        const folder = results[0].webkitRelativePath.split('/')[0];
+        parseCards(results, 'cardMapLayout:v1:folder:' + folder);
         if (!results.length) {
           els.detailPanel.innerHTML = '<div class="empty">沒有可載入的卡片。</div>';
         }
@@ -2158,6 +2210,7 @@ function openCardModal(nodeId) {
       state.force.linkDistance = Number(els.linkDistanceRange.value);
       state.force.centerStrength = Number(els.centerForceRange.value);
       state.force.collisionScale = Number(els.collisionRange.value);
+      arrangeWholeGraph();
       applyFiltersAndRender();
     }
 
@@ -2167,6 +2220,7 @@ function openCardModal(nodeId) {
       els.linkDistanceRange.value = state.force.linkDistance;
       els.centerForceRange.value = state.force.centerStrength;
       els.collisionRange.value = state.force.collisionScale;
+      arrangeWholeGraph();
       applyFiltersAndRender();
     }
 
@@ -2557,14 +2611,13 @@ function openCardModal(nodeId) {
         neighbors: new Set(),
         incoming: [],
         outgoing: [],
-        pinned: false,
         x: Number.isFinite(point?.x) ? point.x : state.width / 2,
         y: Number.isFinite(point?.y) ? point.y : state.height / 2,
       };
       node.group = computeGroup(node, state.groupMode);
 
-      state.rawCards.push(node);
       state.nodes.push(node);
+      if (state.rawCards !== state.nodes) state.rawCards.push(node);
       state.nodeMap.set(node.id, node);
       state.selectedNodeId = node.id;
       state.centerNodeId = node.id;
@@ -2573,6 +2626,7 @@ function openCardModal(nodeId) {
       if (els.graphModeSwitch) els.graphModeSwitch.checked = false;
 
       rebuildLinkState();
+      arrangeLocalGraph(node, { isNew: true });
       updateGroups();
       applyFiltersAndRender();
       updateStats();
@@ -2706,37 +2760,6 @@ function openCardModal(nodeId) {
       return degrees * Math.PI / 180;
     }
 
-    function recalcNodePositionAfterNewLinks(node, previousOutgoingIds = []) {
-      if (!node || node.pinned) return false;
-      const beforeSet = new Set((previousOutgoingIds || []).map(String));
-      const currentOutgoing = Array.isArray(node.outgoing) ? node.outgoing.map(String) : [];
-      const addedOutgoing = currentOutgoing.filter(id => id && !beforeSet.has(id));
-      if (!addedOutgoing.length) return false;
-
-      const neighborIds = [...new Set([
-        ...currentOutgoing,
-        ...(Array.isArray(node.incoming) ? node.incoming.map(String) : []),
-      ])].filter(id => id && id !== node.id);
-
-      const neighborNodes = neighborIds
-        .map(id => state.nodeMap.get(id))
-        .filter(n => n && Number.isFinite(n.x) && Number.isFinite(n.y));
-      if (!neighborNodes.length) return false;
-
-      const cx = neighborNodes.reduce((sum, n) => sum + n.x, 0) / neighborNodes.length;
-      const cy = neighborNodes.reduce((sum, n) => sum + n.y, 0) / neighborNodes.length;
-      const angle = getStableAngleFromId(node.id + ':' + addedOutgoing.join('|'));
-      const radius = Math.max(72, Math.min(150, state.force.linkDistance * 0.72));
-
-      node.x = cx + Math.cos(angle) * radius;
-      node.y = cy + Math.sin(angle) * radius;
-      node.vx = 0;
-      node.vy = 0;
-      node.fx = null;
-      node.fy = null;
-      return true;
-    }
-
     function buildFirebasePayload(node) {
       const raw = node.rawContent || '';
       const h1Title = extractTitle(raw, node.id);
@@ -2752,7 +2775,6 @@ function openCardModal(nodeId) {
         status: parseMetaValue(raw, 'status') || (node.done ? '已確認' : '待確認'),
         rawContent: raw,
         content: stripLeadingTitleHeading(getBodyAfterMeta(raw), h1Title || ''),
-        pinned: !!node.pinned,
         updatedAt: new Date().toISOString(),
       };
     }
@@ -2886,17 +2908,23 @@ function openCardModal(nodeId) {
       } else if (field === 'type') {
         node.type = rawValue || 'concept';
         node.rawContent = setMetaValue(node.rawContent || '', 'type', getTypeLabelByKey(node.type));
+        arrangeLocalGraph(node);
       } else if (field === 'domain') {
         node.folder = rawValue || node.folder || 'root';
         node.rawContent = setMetaValue(node.rawContent || '', 'domain', rawValue);
       } else if (field === 'content') {
-        const previousOutgoingIds = Array.isArray(node.outgoing) ? [...node.outgoing] : [];
+        const previousOutgoingIds = new Set(node.outgoing);
         node.rawContent = setBodyContent(node.rawContent || '', node.title, value);
         node.title = extractTitle(node.rawContent || '', node.id) || node.title || '未命名卡片';
         node.links = extractInternalLinks(node.rawContent || '');
         node.refCount = node.links.length;
         rebuildLinkState();
-        recalcNodePositionAfterNewLinks(node, previousOutgoingIds);
+        const outgoingIds = new Set(node.outgoing);
+        const addedLinks = [...outgoingIds].filter(id => !previousOutgoingIds.has(id));
+        const removedLinks = [...previousOutgoingIds].filter(id => !outgoingIds.has(id));
+        if (addedLinks.length || removedLinks.length) {
+          arrangeLocalGraph(node, { addedLinks, affectedLinks: [...addedLinks, ...removedLinks] });
+        }
         // 內容新增/移除 [[卡片連結]] 後，必須重新套用目前模式與篩選，
         // 讓 state.activeLinks / activeVisibleLinkKeys 同步更新，連線才會立即出現在地圖上。
         shouldReapplyGraph = true;
@@ -2906,8 +2934,6 @@ function openCardModal(nodeId) {
       } else if (field === 'status') {
         node.done = rawValue === '已確認';
         node.rawContent = setMetaValue(node.rawContent || '', 'status', rawValue);
-      } else if (field === 'pinned') {
-        node.pinned = !!value;
       }
       node.content = getBodyAfterMeta(node.rawContent || '');
       node.group = computeGroup(node, state.groupMode);
@@ -2947,6 +2973,7 @@ function openCardModal(nodeId) {
       state.nodes = state.nodes.filter(card => card.id !== node.id);
       state.rawCards = state.rawCards.filter(card => card.id !== node.id);
       state.nodeMap.delete(node.id);
+      saveLayout([], node);
       state.links = state.links.filter(link => sourceId(link) !== node.id && targetId(link) !== node.id);
       state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
 
@@ -3062,7 +3089,7 @@ function openCardModal(nodeId) {
           return;
         }
 
-        parseCards(files);
+        parseCards(files, firebaseLayoutKey);
         els.detailPanel.innerHTML = `<div class="empty">已從 Firebase Realtime Database 載入 ${files.length} 張卡片。點擊圖上的節點即可在右欄查看內容。</div>`;
         openCardListModal();
       } catch (error) {
