@@ -1418,9 +1418,16 @@ function insertHtmlAtCurrentSelection(html){
   if (!html) return;
   document.execCommand('insertHTML', false, html);
 }
+let disposeDetail = () => {};
+function cleanupDetail() { disposeDetail(); disposeDetail = () => {}; }
 function renderDetail(nodeId) {
+  cleanupDetail();
+  const lifecycle = new AbortController();
+  const signal = lifecycle.signal;
+  disposeDetail = () => lifecycle.abort();
   const node = state.nodeMap.get(nodeId);
   if (!node) {
+    cleanupDetail();
     els.detailPanel.innerHTML = '<div class="empty">找不到卡片。</div>';
     return;
   }
@@ -1524,6 +1531,7 @@ function renderDetail(nodeId) {
   const contentPreviewBtn = document.getElementById('contentPreviewBtn');
 
   const syncWysiwygToMarkdown = () => {
+    if (signal.aborted) return;
     if (!contentInput || !contentPreview) return;
     const markdown = editorPlainTextToMarkdown(contentPreview);
     contentInput.value = markdown;
@@ -1559,6 +1567,7 @@ function renderDetail(nodeId) {
     return null;
   };
   const showFloatingToolbarForSelection = () => {
+    if (signal.aborted) return;
     if (!contentEditorPanel || !contentPreview || contentPreview.getAttribute('contenteditable') !== 'true') return;
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !selectionInsidePreview()) { hideFloatingToolbar(); return; }
@@ -1642,14 +1651,14 @@ function renderDetail(nodeId) {
   document.addEventListener('selectionchange', () => {
     if (!contentPreview || contentPreview.getAttribute('contenteditable') !== 'true') return;
     setTimeout(showFloatingToolbarForSelection, 0);
-  });
+  }, { signal });
   document.addEventListener('mousedown', e => {
     if (!contentEditorPanel || !contentPreview) return;
     if (contentEditorPanel.contains(e.target) || contentPreview.contains(e.target)) return;
     hideFloatingToolbar();
-  });
-  window.addEventListener('scroll', hideFloatingToolbar, true);
-  window.addEventListener('resize', hideFloatingToolbar);
+  }, { signal });
+  window.addEventListener('scroll', hideFloatingToolbar, { capture: true, signal });
+  window.addEventListener('resize', hideFloatingToolbar, { signal });
   contentEditorPanel?.querySelectorAll('[data-wysiwyg]').forEach(btn=>btn.addEventListener('click',()=>{restoreWysiwygSelection();contentPreview?.focus();runWysiwygCommand(btn.dataset.wysiwyg,btn.dataset.value||null);syncWysiwygToMarkdown();setTimeout(showFloatingToolbarForSelection,0);}));
 
 
@@ -1660,6 +1669,12 @@ function renderDetail(nodeId) {
   mentionPopover.className = 'card-mention-popover';
   mentionPopover.setAttribute('aria-hidden', 'true');
   document.body.appendChild(mentionPopover);
+  signal.addEventListener('abort', () => {
+    hideFloatingToolbar();
+    savedWysiwygRange = null;
+    contentEditorPanel?.remove();
+    mentionPopover.remove();
+  }, { once: true });
 
   const getTextOffsetRange = (root, start, end) => {
     const range = document.createRange();
@@ -1741,6 +1756,7 @@ function renderDetail(nodeId) {
   };
 
   const updateMentionPopover = () => {
+    if (signal.aborted) return;
     const info = getCaretMentionInfo();
     if (!info) { hideMentionPopover(); return; }
     const q = info.query.trim().toLowerCase();
@@ -2159,6 +2175,7 @@ function openCardModal(nodeId) {
       updateStats();
       updateCenterChip();
       updateModeChip();
+      cleanupDetail();
       els.detailPanel.innerHTML = '<div class="empty">尚未選取卡片。匯入資料後，點擊圖上的節點即可在右欄查看內容。</div>';
       state.gLinks.selectAll('*').remove();
       state.gNodes.selectAll('*').remove();
@@ -2168,8 +2185,10 @@ function openCardModal(nodeId) {
     async function readFilesFromInput(fileList) {
       try {
         const mdFiles = [...fileList].filter(file => file.name.toLowerCase().endsWith('.md'));
+        cleanupDetail();
         els.detailPanel.innerHTML = `<div class="empty">正在讀取 ${mdFiles.length} 張 Markdown 卡片……</div>`;
         if (!mdFiles.length) {
+          cleanupDetail();
           els.detailPanel.innerHTML = '<div class="empty">沒有讀到 .md 卡片檔案。請確認選取的是包含 Markdown 卡片的資料夾。</div>';
           return;
         }
@@ -2181,10 +2200,12 @@ function openCardModal(nodeId) {
         const folder = results[0].webkitRelativePath.split('/')[0];
         parseCards(results, 'cardMapLayout:v1:folder:' + folder);
         if (!results.length) {
+          cleanupDetail();
           els.detailPanel.innerHTML = '<div class="empty">沒有可載入的卡片。</div>';
         }
       } catch (error) {
         console.error('讀取卡片失敗：', error);
+        cleanupDetail();
         els.detailPanel.innerHTML = `<div class="empty">讀取卡片時發生錯誤：${escapeHtml(error?.message || String(error))}</div>`;
         alert(`讀取卡片時發生錯誤：${error?.message || error}`);
       }
@@ -2990,6 +3011,7 @@ function openCardModal(nodeId) {
       updateStats();
       updateCenterChip();
       hideTooltip();
+      cleanupDetail();
       els.detailPanel.innerHTML = '<div class="empty">卡片已刪除。</div>';
       alert('卡片已刪除。');
     }
@@ -3076,6 +3098,7 @@ function openCardModal(nodeId) {
       try {
         btn.disabled = true;
         btn.textContent = '讀取 Firebase 中…';
+        cleanupDetail();
         els.detailPanel.innerHTML = '<div class="empty">正在讀取 Firebase Realtime Database 卡片庫……</div>';
 
         const db = getFirebaseDatabase();
@@ -3085,16 +3108,19 @@ function openCardModal(nodeId) {
 
         if (!files.length) {
           clearAll();
+          cleanupDetail();
           els.detailPanel.innerHTML = `<div class="empty">Firebase 路徑 /${escapeHtml(FIREBASE_CARDS_PATH)} 沒有讀到卡片資料。</div>`;
           return;
         }
 
         parseCards(files, firebaseLayoutKey);
+        cleanupDetail();
         els.detailPanel.innerHTML = `<div class="empty">已從 Firebase Realtime Database 載入 ${files.length} 張卡片。點擊圖上的節點即可在右欄查看內容。</div>`;
         openCardListModal();
       } catch (error) {
         console.error('讀取 Firebase 卡片庫失敗：', error);
         const message = error?.message || String(error);
+        cleanupDetail();
         els.detailPanel.innerHTML = `<div class="empty">讀取 Firebase 卡片庫時發生錯誤：${escapeHtml(message)}</div>`;
         alert(`讀取 Firebase 卡片庫時發生錯誤：${message}`);
       } finally {
