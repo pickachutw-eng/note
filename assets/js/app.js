@@ -455,32 +455,33 @@ function applyTypeDynamics(nodes) {
 function createConceptRepelForce() {
   let nodes = [];
   function force(alpha) {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const a = nodes[i];
-      if (a.type !== 'concept') continue;
-      for (let j = i + 1; j < nodes.length; j += 1) {
-        const b = nodes[j];
-        if (b.type !== 'concept') continue;
-        let dx = (b.x || 0) - (a.x || 0);
-        let dy = (b.y || 0) - (a.y || 0);
-        let dist2 = dx * dx + dy * dy;
-        if (!dist2) {
-          dx = (Math.random() - 0.5) * 0.01;
-          dy = (Math.random() - 0.5) * 0.01;
-          dist2 = dx * dx + dy * dy;
+    const points = nodes.filter(n => n.type === 'concept').map((node, index) => ({
+      node, index, x: node.x || 0, y: node.y || 0, radius: getNodeRadiusByType(node)
+    }));
+    const maxRadius = points.reduce((max,p) => Math.max(max,p.radius),0);
+    const tree = d3.quadtree(points, p => p.x, p => p.y);
+    for (const a of points) {
+      const reach = a.radius + maxRadius + 70;
+      tree.visit((quad,x0,y0,x1,y1) => {
+        if (x0 > a.x+reach || x1 < a.x-reach || y0 > a.y+reach || y1 < a.y-reach) return true;
+        if (!quad.length) {
+          for (let leaf = quad; leaf; leaf = leaf.next) {
+            const b = leaf.data;
+            if (b.index <= a.index) continue;
+            let dx = b.x-a.x, dy = b.y-a.y;
+            if (!dx && !dy) { dx = 0.005; dy = 0.005; }
+            const target = a.radius+b.radius+70;
+            const dist2 = dx*dx+dy*dy;
+            if (dist2 >= target*target) continue;
+            const dist = Math.sqrt(dist2);
+            const strength = (target-dist)/target*0.22*alpha;
+            const vx = dx/dist*strength, vy = dy/dist*strength;
+            b.node.vx += vx; b.node.vy += vy;
+            a.node.vx -= vx; a.node.vy -= vy;
+          }
         }
-        const dist = Math.sqrt(dist2);
-        const target = getNodeRadiusByType(a) + getNodeRadiusByType(b) + 70;
-        if (dist < target) {
-          const strength = (target - dist) / target * 0.22 * alpha;
-          const ux = dx / dist;
-          const uy = dy / dist;
-          b.vx += ux * strength;
-          b.vy += uy * strength;
-          a.vx -= ux * strength;
-          a.vy -= uy * strength;
-        }
-      }
+        return false;
+      });
     }
   }
   force.initialize = _ => { nodes = _ || []; };
@@ -490,10 +491,17 @@ function createConceptRepelForce() {
 const firebaseLayoutKey = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
 let layoutStorageKey = firebaseLayoutKey;
 
+let layoutCacheKey = null, layoutCacheRaw = null, layoutCache = null;
 function readLayout() {
   if (!layoutStorageKey) return new Map();
   try {
-    return new Map(Object.entries(JSON.parse(localStorage.getItem(layoutStorageKey) || '{}')));
+    const raw = localStorage.getItem(layoutStorageKey) || '{}';
+    if (layoutCacheKey !== layoutStorageKey || layoutCacheRaw !== raw || !layoutCache) {
+      layoutCache = new Map(Object.entries(JSON.parse(raw)));
+      layoutCacheKey = layoutStorageKey;
+      layoutCacheRaw = raw;
+    }
+    return layoutCache;
   } catch (error) {
     return new Map();
   }
@@ -513,7 +521,11 @@ function saveLayout(nodes, removedNode = null) {
     for (const node of nodes) {
       if (hasPosition(node)) positions.set(layoutId(node), [node.x, node.y]);
     }
-    localStorage.setItem(layoutStorageKey, JSON.stringify(Object.fromEntries(positions)));
+    const raw = JSON.stringify(Object.fromEntries(positions));
+    localStorage.setItem(layoutStorageKey, raw);
+    layoutCacheKey = layoutStorageKey;
+    layoutCacheRaw = raw;
+    layoutCache = positions;
   } catch (error) {
     console.warn('無法儲存卡片地圖位置', error);
   }
@@ -3403,6 +3415,7 @@ function openCardModal(nodeId) {
     }
 
     function bindEvents() {
+      let searchTimer;
       els.folderInput.addEventListener('change', async (e) => {
         if (!e.target.files?.length) return;
         await readFilesFromInput(e.target.files);
@@ -3449,7 +3462,8 @@ function openCardModal(nodeId) {
 
       els.searchInput.addEventListener('input', (e) => {
         state.searchQuery = e.target.value || '';
-        applyFiltersAndRender();
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(applyFiltersAndRender, 120);
       });
 
       els.filterMode.addEventListener('change', (e) => {
