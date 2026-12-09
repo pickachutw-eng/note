@@ -2800,21 +2800,107 @@ function openCardModal(nodeId) {
       };
     }
 
+    const pendingCardSaves = new Map();
+    const draftPrefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
+    let saveStatusButton;
+    function draftKeys() {
+      try { return Object.keys(localStorage).filter(key => key.startsWith(draftPrefix)); }
+      catch (_) { return []; }
+    }
+    function refreshSaveStatus() {
+      if (!saveStatusButton) return;
+      const entries = [...pendingCardSaves.values()];
+      const failed = entries.filter(entry => entry.failed).length;
+      const drafts = draftKeys().length;
+      saveStatusButton.textContent = failed ? '儲存失敗（' + failed + '）· 重試' :
+        entries.length ? '儲存中（' + entries.length + '）' :
+        drafts ? '有本機草稿（' + drafts + '）' : '無待儲存修改';
+      saveStatusButton.title = '點擊重試失敗的儲存，或匯出尚未確認的本機草稿';
+    }
+    function queueCardSave(key, delay) {
+      if (firebaseSaveTimers.has(key)) clearTimeout(firebaseSaveTimers.get(key));
+      firebaseSaveTimers.set(key, setTimeout(() => {
+        firebaseSaveTimers.delete(key);
+        flushCardSave(key);
+      }, delay));
+    }
+    async function flushCardSave(key) {
+      const entry = pendingCardSaves.get(key);
+      if (!entry || entry.running) return;
+      entry.running = true;
+      entry.failed = false;
+      refreshSaveStatus();
+      try {
+        await getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key).update(entry.payload);
+        if (pendingCardSaves.get(key) === entry) {
+          pendingCardSaves.delete(key);
+          try {
+            if (localStorage.getItem(draftPrefix + key) === entry.serialized)
+              localStorage.removeItem(draftPrefix + key);
+          } catch (_) {}
+        }
+      } catch (error) {
+        console.error('Firebase 即時儲存失敗：', error);
+        entry.failed = true;
+        entry.attempts++;
+      } finally {
+        entry.running = false;
+        const latest = pendingCardSaves.get(key);
+        if (latest && latest !== entry) {
+          latest.running = false;
+          queueCardSave(key, 0);
+        } else if (latest && latest.failed && latest.attempts < 4) {
+          queueCardSave(key, Math.min(30000, 1000 * 2 ** latest.attempts));
+        }
+        refreshSaveStatus();
+      }
+    }
     function scheduleFirebaseCardSave(node, delay = 420) {
       if (!node) return;
       const key = escapeFirebaseKey(node.firebaseKey || node.id);
       node.firebaseKey = key;
-      if (firebaseSaveTimers.has(key)) clearTimeout(firebaseSaveTimers.get(key));
-      const timer = setTimeout(async () => {
-        firebaseSaveTimers.delete(key);
-        try {
-          const db = getFirebaseDatabase();
-          await db.ref(`${FIREBASE_CARDS_PATH}/${key}`).update(buildFirebasePayload(node));
-        } catch (error) {
-          console.error('Firebase 即時儲存失敗：', error);
+      const payload = buildFirebasePayload(node);
+      const serialized = JSON.stringify(payload);
+      const previous = pendingCardSaves.get(key);
+      const entry = { payload, serialized, running: !!previous?.running, failed: false, attempts: 0 };
+      pendingCardSaves.set(key, entry);
+      try { localStorage.setItem(draftPrefix + key, serialized); }
+      catch (error) { console.warn('本機草稿備份失敗', error); }
+      if (!entry.running) queueCardSave(key, delay);
+      refreshSaveStatus();
+    }
+    function initSaveStatus() {
+      saveStatusButton = document.createElement('button');
+      saveStatusButton.type = 'button';
+      saveStatusButton.setAttribute('aria-live', 'polite');
+      saveStatusButton.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:1000;padding:6px 10px;font-size:12px;';
+      document.body.appendChild(saveStatusButton);
+      saveStatusButton.addEventListener('click', () => {
+        for (const [key, entry] of pendingCardSaves) {
+          if (entry.failed && !entry.running) { entry.attempts = 0; queueCardSave(key, 0); }
         }
-      }, delay);
-      firebaseSaveTimers.set(key, timer);
+        const drafts = {};
+        for (const key of draftKeys()) {
+          try { drafts[key.slice(draftPrefix.length)] = JSON.parse(localStorage.getItem(key)); } catch (_) {}
+        }
+        if (Object.keys(drafts).length && confirm('是否匯出本機未確認草稿？不會覆蓋 Firebase 資料。')) {
+          const url = URL.createObjectURL(new Blob([JSON.stringify(drafts, null, 2)], {type:'application/json'}));
+          const link = document.createElement('a');
+          link.href = url; link.download = 'card-drafts-' + Date.now() + '.json'; link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+      });
+      window.addEventListener('online', () => {
+        for (const [key, entry] of pendingCardSaves) {
+          if (!entry.running) { entry.attempts = 0; queueCardSave(key, 0); }
+        }
+      });
+      window.addEventListener('beforeunload', event => {
+        if (!pendingCardSaves.size) return;
+        event.preventDefault();
+        event.returnValue = '';
+      });
+      refreshSaveStatus();
     }
 
     function renameNodeId(node, nextId) {
@@ -2977,9 +3063,9 @@ function openCardModal(nodeId) {
       if (!confirmed) return;
 
       const key = escapeFirebaseKey(node.firebaseKey || node.id);
-      if (firebaseSaveTimers.has(key)) {
-        clearTimeout(firebaseSaveTimers.get(key));
-        firebaseSaveTimers.delete(key);
+      if (pendingCardSaves.has(key)) {
+        alert('此卡片仍有未確認的儲存，請先完成儲存再刪除。');
+        return;
       }
 
       try {
@@ -3370,6 +3456,7 @@ function openCardModal(nodeId) {
 
     initGraph();
     bindEvents();
+    initSaveStatus();
     initColumnResizer();
     restoreDetailWidth();
     updateCenterChip();
