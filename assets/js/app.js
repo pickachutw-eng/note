@@ -938,11 +938,15 @@ function dedupeLinks(links) {
       updateCenterChip();
     }
 
+    const searchCache = new WeakMap();
     function matchesQuery(node, q) {
-      return [node.title, node.content, node.folder, ...(node.tags || [])]
-        .join(' ')
-        .toLowerCase()
-        .includes(q);
+      const tags = (node.tags || []).join(' ');
+      let cached = searchCache.get(node);
+      if (!cached || cached.title !== node.title || cached.content !== node.content || cached.folder !== node.folder || cached.tags !== tags) {
+        cached = {title:node.title, content:node.content, folder:node.folder, tags, text:[node.title,node.content,node.folder,tags].join(' ').toLowerCase()};
+        searchCache.set(node,cached);
+      }
+      return cached.text.includes(q);
     }
 
     function nodeIsHighlighted(node) {
@@ -993,13 +997,31 @@ function dedupeLinks(links) {
           return g;
         });
 
+      let dragFrame = 0;
+      const movedNodes = new Set();
+      const flushDrag = () => {
+        dragFrame = 0;
+        const incident = d => movedNodes.has(sourceId(d)) || movedNodes.has(targetId(d));
+        nodeSel.filter(d => movedNodes.has(d.id)).attr('transform', d => `translate(${d.x},${d.y})`);
+        linkSel.filter(incident).each(function(d) {
+          const p = getLinkEndpoints(d);
+          d3.select(this).attr('x1',p.x1).attr('y1',p.y1).attr('x2',p.x2).attr('y2',p.y2);
+        });
+        arrowSel.filter(incident).attr('points', getArrowPoints);
+        movedNodes.clear();
+      };
       nodeSel.call(d3.drag()
         .on('drag', (event, node) => {
           node.x = event.x;
           node.y = event.y;
-          tickGraph();
+          movedNodes.add(node.id);
+          if (!dragFrame) dragFrame = requestAnimationFrame(flushDrag);
         })
-        .on('end', dragEnded));
+        .on('end', (event,node) => {
+          if (dragFrame) cancelAnimationFrame(dragFrame);
+          flushDrag();
+          dragEnded(event,node);
+        }));
 
       nodeSel.select('.node-shape')
         .attr('d', d => {
@@ -3021,10 +3043,20 @@ function openCardModal(nodeId) {
         node.rawContent = setMetaValue(node.rawContent || '', 'domain', rawValue);
       } else if (field === 'content') {
         const previousOutgoingIds = new Set(node.outgoing);
+        const previousLinks = JSON.stringify(node.links || []);
+        const previousTitle = node.title;
+        const previousRaw = node.rawContent;
         node.rawContent = setBodyContent(node.rawContent || '', node.title, value);
         node.title = extractTitle(node.rawContent || '', node.id) || node.title || '未命名卡片';
         node.links = extractInternalLinks(node.rawContent || '');
         node.refCount = node.links.length;
+        if (node.rawContent === previousRaw) return;
+        if (previousLinks === JSON.stringify(node.links) && previousTitle === node.title) {
+          node.content = getBodyAfterMeta(node.rawContent || '');
+          if (state.searchQuery.trim()) applyFiltersAndRender();
+          scheduleFirebaseCardSave(node);
+          return;
+        }
         rebuildLinkState();
         const outgoingIds = new Set(node.outgoing);
         const addedLinks = [...outgoingIds].filter(id => !previousOutgoingIds.has(id));
