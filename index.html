@@ -9,13 +9,13 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
-  <link rel="stylesheet" href="assets/css/styles.css" />
+  <link rel="stylesheet" href="assets/css/styles.css?v=1.3.1" />
 
 </head>
 <body>
   <div class="topbar">
     <div class="topbar-title">
-      <h1>卡片地圖</h1>
+      <h1>卡片地圖 <small class="build-version">v1.3.1-preview</small></h1>
     </div>
     <div class="topbar-actions">
       <div class="topbar-search">
@@ -143,11 +143,17 @@
     <div class="column-resizer" id="columnResizer" aria-label="調整右欄寬度" title="拖曳調整右欄寬度"></div>
 
     <aside class="panel detail">
+      <div id="mapPreviewBar" class="workspace-bar"></div>
+      <div id="mapPreviewMenu" class="workspace-menu" hidden></div>
       <div class="panel-body" id="detailPanel">
         <div class="empty">尚未選取卡片。匯入資料後，點擊圖上的節點即可在右欄查看內容。</div>
       </div>
     </aside>
   </div>
+
+  <button type="button" id="mapPreviewToggle" class="workspace-toggle" hidden>展開預覽</button>
+  <div id="cardWindowLayer" class="card-window-layer" aria-label="卡片編輯視窗"></div>
+  <div id="cardWindowDock" class="card-window-dock" aria-label="已開啟卡片"></div>
 
   <div class="modal" id="searchModal">
     <div class="modal-card">
@@ -204,7 +210,7 @@
   </div>
 
 
-  <script type="module" src="assets/js/app.js"></script>
+  <script type="module" src="assets/js/app.js?v=1.3.1"></script>
 
 </body>
 </html>

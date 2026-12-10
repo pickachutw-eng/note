@@ -1,6 +1,7 @@
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
 import { state } from './state.js';
+import { createWindowManager } from './window-manager.js?v=1.3.1';
 
 function initGraph() {
       const svg = d3.select('#graphSvg');
@@ -1124,10 +1125,7 @@ function dedupeLinks(links) {
         .on('click', (event, d) => {
           event.stopPropagation();
           if(event.shiftKey){if(graphSelection.has(d.id))graphSelection.delete(d.id);else graphSelection.add(d.id);refreshGraphSelection();return;}
-          if (event.altKey && workspace.active && workspace.active !== d.id) {
-            if (!workspace.tabs.includes(d.id)) workspace.tabs.push(d.id);
-            workspace.compare=d.id;persistWorkspace();renderWorkspace();
-          } else selectNode(d.id, false);
+          selectNode(d.id, false);
         })
         .on('mouseenter', function(event, d) {
           d3.select(this.parentNode).classed('hovering', true);
@@ -1350,104 +1348,117 @@ function dedupeLinks(links) {
       }
     }
 
-    let workspace = {tabs:[], recent:[], edited:[], favorites:[], history:[], cursor:-1, active:null, compare:null};
-let workspaceBar, comparePane, workspaceMenu, workspaceToggle;
-function workspaceKey() { return 'cardMapWorkspace:v1:' + layoutStorageKey; }
-function persistWorkspace() {
-  try { localStorage.setItem(workspaceKey(), JSON.stringify(workspace)); } catch (_) {}
+    let workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};
+let workspaceBar,workspaceMenu,workspaceToggle,windowManager;
+let previewId=null,previewLocked=false,previewTimer=null,previewFrame=null,restoringWorkspace=false;
+function workspaceKey(){return 'cardMapWorkspace:v2:'+layoutStorageKey;}
+function persistWorkspace(){
+  if(restoringWorkspace)return;
+  if(windowManager)workspace.windows=windowManager.snapshot();
+  try{localStorage.setItem(workspaceKey(),JSON.stringify(workspace));}catch(_){}
 }
-function restoreWorkspace() {
-  const empty = {tabs:[],recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,compare:null};
-  try { workspace = {...empty,...JSON.parse(localStorage.getItem(workspaceKey()) || '{}')}; } catch (_) { workspace = empty; }
-  for (const key of ['tabs','recent','edited','favorites','history']) {
-    workspace[key] = Array.isArray(workspace[key]) ? workspace[key].filter(id => state.nodeMap.has(id)) : [];
+function restoreWorkspace(){
+  const empty={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};
+  restoringWorkspace=true;
+  try{
+    windowManager?.closeAll();
+    try{workspace={...empty,...JSON.parse(localStorage.getItem(workspaceKey())||localStorage.getItem('cardMapWorkspace:v1:'+layoutStorageKey)||'{}')};}catch(_){workspace=empty;}
+    for(const key of ['recent','edited','favorites','history'])workspace[key]=Array.isArray(workspace[key])?workspace[key].filter(id=>state.nodeMap.has(id)):[];
+    const desired=workspace.active;
+    for(const r of Array.isArray(workspace.windows)?workspace.windows:[]){if(r&&state.nodeMap.has(r.id))windowManager.open(r.id,r);}
+    previewId=null;previewLocked=false;
+    if(state.nodeMap.has(desired)){workspace.active=desired;state.selectedNodeId=desired;renderCardPreview(desired,true,false);}
+    else if(!state.nodeMap.has(workspace.active)){workspace.active=null;state.selectedNodeId=null;}
+  }finally{restoringWorkspace=false;renderWorkspace();persistWorkspace();}
+}
+function workspaceButton(label,action,title=label){
+  const b=document.createElement('button');b.type='button';b.textContent=label;b.title=title;b.addEventListener('click',action);return b;
+}
+function recordWorkspaceEdit(id){
+  workspace.edited=[id,...workspace.edited.filter(x=>x!==id)].slice(0,50);
+  windowManager?.refreshTitle(id);persistWorkspace();
+  if(previewId===id)queuePreviewRefresh();
+}
+function queuePreviewRefresh(){
+  if(previewFrame!==null)return;
+  previewFrame=requestAnimationFrame(()=>{previewFrame=null;if(previewId&&state.nodeMap.has(previewId))renderCardPreview(previewId,true,false);});
+}
+function renderCardPreview(id,force=false,remember=true){
+  if(previewLocked&&!force)return;
+  const node=state.nodeMap.get(id);if(!node)return;
+  if(remember&&previewId!==id){
+    workspace.recent=[id,...workspace.recent.filter(x=>x!==id)].slice(0,50);
+    workspace.history=workspace.history.slice(0,workspace.cursor+1);
+    if(workspace.history.at(-1)!==id)workspace.history.push(id);
+    workspace.history=workspace.history.slice(-100);workspace.cursor=workspace.history.length-1;
+    persistWorkspace();
   }
-  workspace.cursor = workspace.history.lastIndexOf(workspace.active);
-  if (!state.nodeMap.has(workspace.compare)) workspace.compare = null;
-  if (state.nodeMap.has(workspace.active)) selectNode(workspace.active,false,true);
-  else { workspace.active = null; renderWorkspace(); }
+  const same=previewId===id,scroll=els.detailPanel.scrollTop;previewId=id;
+  const raw=node.rawContent||'',title=extractFirstMarkdownH1(raw)||node.title||id;
+  els.detailPanel.replaceChildren();
+  const heading=document.createElement('h2');heading.className='map-preview-title';heading.textContent=title;
+  const meta=document.createElement('div');meta.className='map-preview-meta';meta.textContent=[getTypeLabelByKey(node.type),parseMetaValue(raw,'domain')||node.folder,parseMetaValue(raw,'status')].filter(Boolean).join(' · ');
+  const body=document.createElement('div');body.className='content-box map-preview-body detail-body';body.innerHTML=renderMarkdown(stripLeadingTitleHeading(getBodyAfterMeta(raw),title))||'<div class="empty">目前沒有卡片內容。</div>';
+  const refs=document.createElement('div');refs.className='map-preview-refs';
+  const label=document.createElement('h4');label.textContent='被以下卡片引用';refs.append(label);
+  for(const rid of node.incoming||[]){const related=state.nodeMap.get(rid);if(related)refs.append(workspaceButton(related.title,()=>selectNode(rid),'開啟卡片'));}
+  if(refs.children.length===1){const e=document.createElement('div');e.className='empty';e.textContent='目前沒有其他卡片引用。';refs.append(e);}
+  els.detailPanel.append(heading,meta,body,refs);bindRenderedCardLinks(body);els.detailPanel.scrollTop=same?scroll:0;renderWorkspace();
 }
-function workspaceButton(label, action, title = label) {
-  const button = document.createElement('button');
-  button.type = 'button'; button.textContent = label; button.title = title;
-  button.addEventListener('click',action); return button;
-}
-function recordWorkspaceEdit(id) {
-  workspace.edited = [id,...workspace.edited.filter(x => x !== id)].slice(0,50);
-  persistWorkspace();
-}
-function renderWorkspace() {
-  if (!workspaceBar) return;
+function renderWorkspace(){
+  if(!workspaceBar)return;
   workspaceBar.replaceChildren();
-  const controls = document.createElement('div'); controls.className = 'workspace-controls';
-  controls.append(workspaceButton('‹',()=>navigateWorkspace(-1),'上一張卡片'),workspaceButton('›',()=>navigateWorkspace(1),'下一張卡片'),
-    workspaceButton(workspace.favorites.includes(workspace.active)?'★':'☆',()=>{
-      const id = workspace.active; if (!id) return;
-      workspace.favorites = workspace.favorites.includes(id)?workspace.favorites.filter(x=>x!==id):[id,...workspace.favorites];
-      persistWorkspace(); renderWorkspace();
-    },'收藏目前卡片'),workspaceButton('最近／收藏',()=>{workspaceMenu.hidden=!workspaceMenu.hidden;}),workspaceButton('收合',()=>setWorkspaceCollapsed(true)));
-  workspaceBar.append(controls);
-  const tabs = document.createElement('div'); tabs.className='workspace-tabs';
-  for (const id of workspace.tabs) {
-    const node=state.nodeMap.get(id); if (!node) continue;
-    const tab=document.createElement('span'); tab.className='workspace-tab'+(id===workspace.active?' active':'');
-    tab.draggable=true;
-    tab.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/x-card-tab',id);});
-    tab.addEventListener('dragover',e=>e.preventDefault());
-    tab.addEventListener('drop',e=>{e.preventDefault();const from=e.dataTransfer.getData('text/x-card-tab');if(!workspace.tabs.includes(from)||from===id)return;const next=workspace.tabs.filter(x=>x!==from);next.splice(next.indexOf(id),0,from);workspace.tabs=next;persistWorkspace();renderWorkspace();});
-    tab.append(workspaceButton(node.title,()=>selectNode(id),'切換卡片'),workspaceButton('⇄',()=>{workspace.compare=id;persistWorkspace();renderWorkspace();},'並列預覽'),workspaceButton('×',()=>{
-      workspace.tabs=workspace.tabs.filter(x=>x!==id);
-      if(workspace.compare===id)workspace.compare=null;
-      if(workspace.active===id){const next=workspace.tabs.at(-1);if(next){selectNode(next);return;}workspace.active=null;state.selectedNodeId=null;cleanupDetail();els.detailPanel.replaceChildren();}
-      persistWorkspace();renderWorkspace();
-    },'關閉分頁'));tabs.append(tab);
-  }
-  workspaceBar.append(tabs);
+  const title=document.createElement('strong');title.textContent='即時卡片預覽';
+  const controls=document.createElement('div');controls.className='workspace-controls';
+  controls.append(workspaceButton('‹',()=>navigateWorkspace(-1),'上一張預覽'),workspaceButton('›',()=>navigateWorkspace(1),'下一張預覽'),
+    workspaceButton(previewLocked?'解鎖':'鎖定',()=>{previewLocked=!previewLocked;renderWorkspace();},'固定目前預覽'),
+    workspaceButton(workspace.favorites.includes(previewId)?'★':'☆',()=>{if(!previewId)return;workspace.favorites=workspace.favorites.includes(previewId)?workspace.favorites.filter(x=>x!==previewId):[previewId,...workspace.favorites];persistWorkspace();renderWorkspace();},'收藏預覽卡片'),
+    workspaceButton('編輯',()=>{if(previewId)selectNode(previewId);},'開啟浮動編輯視窗'),
+    workspaceButton('最近／收藏',()=>{workspaceMenu.hidden=!workspaceMenu.hidden;}),
+    workspaceButton('收合',()=>setWorkspaceCollapsed(true)));
+  workspaceBar.append(title,controls);
   workspaceMenu.replaceChildren();
-  for(const [label,ids] of [['收藏',workspace.favorites],['最近閱讀',workspace.recent],['最近編輯',workspace.edited]]) {
+  for(const [label,ids] of [['收藏',workspace.favorites],['最近閱讀',workspace.recent],['最近編輯',workspace.edited]]){
     const heading=document.createElement('strong');heading.textContent=label;workspaceMenu.append(heading);
-    for(const id of ids.slice(0,15)){const node=state.nodeMap.get(id);if(node)workspaceMenu.append(workspaceButton(node.title,()=>{workspaceMenu.hidden=true;selectNode(id);}));}
+    for(const id of ids.slice(0,15)){const n=state.nodeMap.get(id);if(n)workspaceMenu.append(workspaceButton(n.title,()=>{workspaceMenu.hidden=true;renderCardPreview(id,true);selectNode(id);}));}
   }
-  const compare=state.nodeMap.get(workspace.compare);
-  comparePane.hidden=!compare || workspace.compare===workspace.active;
-  comparePane.replaceChildren();
-  if(!comparePane.hidden){
-    const heading=document.createElement('div');heading.className='workspace-controls';
-    const title=document.createElement('strong');title.textContent=compare.title;
-    heading.append(title,workspaceButton('編輯此卡',()=>{const old=workspace.active;workspace.compare=old;selectNode(compare.id);}),workspaceButton('×',()=>{workspace.compare=null;persistWorkspace();renderWorkspace();}));
-    const body=document.createElement('div');body.className='workspace-preview';body.innerHTML=renderMarkdown(stripLeadingTitleHeading(getBodyAfterMeta(compare.rawContent||''),compare.title));
-    comparePane.append(heading,body);bindRenderedCardLinks(body);
-  }
+  const dock=document.getElementById('cardWindowDock');if(!dock)return;dock.replaceChildren();
+  const list=[...(windowManager?.windows.values()||[])],count=document.createElement('span');count.textContent='已開啟 '+list.length+' 張';dock.append(count);
+  if(list.length>1)dock.append(workspaceButton('平鋪',()=>windowManager.tile()));
+  for(const w of list){const n=state.nodeMap.get(w.id);if(!n)continue;const item=workspaceButton((w.el.hidden?'▣ ':'')+n.title,()=>windowManager.activate(w.id),'顯示卡片視窗');item.className='card-window-dock-item';dock.append(item);}
 }
-function navigateWorkspace(delta) {
-  const next=workspace.cursor+delta;
-  if(next<0||next>=workspace.history.length)return;
-  workspace.cursor=next;selectNode(workspace.history[next],false,true);
+function navigateWorkspace(delta){
+  const next=workspace.cursor+delta;if(next<0||next>=workspace.history.length)return;
+  workspace.cursor=next;renderCardPreview(workspace.history[next],true,false);persistWorkspace();
 }
-function setWorkspaceCollapsed(collapsed) {
-  els.detailPanel.hidden=collapsed;workspaceBar.hidden=collapsed;comparePane.hidden=collapsed||!workspace.compare||workspace.compare===workspace.active;
-  workspaceMenu.hidden=true;workspaceToggle.hidden=!collapsed;
+function setWorkspaceCollapsed(collapsed){
+  els.detailPanel.hidden=collapsed;workspaceBar.hidden=collapsed;workspaceMenu.hidden=true;workspaceToggle.hidden=!collapsed;
   if(els.columnResizer)els.columnResizer.hidden=collapsed;
-  els.app.classList.toggle('workspace-collapsed',collapsed);
-  handleResize();
+  els.app.classList.toggle('workspace-collapsed',collapsed);handleResize();
 }
-function initWorkspace() {
-  workspaceBar=document.createElement('div');workspaceBar.className='workspace-bar';
-  workspaceMenu=document.createElement('div');workspaceMenu.className='workspace-menu';workspaceMenu.hidden=true;
-  comparePane=document.createElement('section');comparePane.className='workspace-compare';comparePane.hidden=true;
-  workspaceToggle=workspaceButton('展開卡片區',()=>setWorkspaceCollapsed(false));workspaceToggle.className='workspace-toggle';workspaceToggle.hidden=true;
-  els.detailPanel.before(workspaceBar,workspaceMenu);els.detailPanel.after(comparePane);document.body.append(workspaceToggle);
+function initWorkspace(){
+  workspaceBar=document.getElementById('mapPreviewBar');workspaceMenu=document.getElementById('mapPreviewMenu');workspaceToggle=document.getElementById('mapPreviewToggle');
+  workspaceToggle.addEventListener('click',()=>setWorkspaceCollapsed(false));
+  windowManager=createWindowManager({layer:document.getElementById('cardWindowLayer'),mountEditor:mountCardEditor,titleFor:id=>state.nodeMap.get(id)?.title||id,
+    onActivate:id=>{state.selectedNodeId=id;workspace.active=id;},
+    onChange:()=>{if(!restoringWorkspace){renderWorkspace();persistWorkspace();}}});
+  window.addEventListener('resize',()=>windowManager.clampAll());
   renderWorkspace();
 }
-function selectNode(nodeId, openModal = false, fromHistory = false) {
+function selectNode(nodeId,openModal=false,fromHistory=false){
   if(!state.nodeMap.has(nodeId))return;
-  if(!workspace.tabs.includes(nodeId))workspace.tabs.push(nodeId);
-  if(!fromHistory && workspace.active!==nodeId){workspace.history=workspace.history.slice(0,workspace.cursor+1);workspace.history.push(nodeId);workspace.history=workspace.history.slice(-100);workspace.cursor=workspace.history.length-1;}
-  workspace.active=nodeId;workspace.recent=[nodeId,...workspace.recent.filter(x=>x!==nodeId)].slice(0,50);
-  state.selectedNodeId=nodeId;
-  if(workspaceBar?.hidden)setWorkspaceCollapsed(false);
-  renderDetail(nodeId);renderWorkspace();persistWorkspace();focusNode(nodeId);
+  clearTimeout(previewTimer);previewTimer=null;workspace.active=nodeId;state.selectedNodeId=nodeId;
+  if(!previewLocked&&previewId!==nodeId)renderCardPreview(nodeId);
+  windowManager.open(nodeId);persistWorkspace();
 }
+function cleanupDetail(){
+  clearTimeout(previewTimer);previewTimer=null;previewId=null;previewLocked=false;
+  if(previewFrame!==null){cancelAnimationFrame(previewFrame);previewFrame=null;}
+  const was=restoringWorkspace;restoringWorkspace=true;
+  try{windowManager?.closeAll();}finally{restoringWorkspace=was;}
+  renderWorkspace();
+}
+function renderDetail(nodeId){if(!state.nodeMap.has(nodeId))return;windowManager?.refreshTitle(nodeId);if(previewId===nodeId)queuePreviewRefresh();}
 
 function bindRenderedCardLinks(root) {
   if (!root) return;
@@ -1458,13 +1469,14 @@ function bindRenderedCardLinks(root) {
       const target = el.getAttribute('data-target') || '';
       return resolveInternalCardTarget(target);
     };
-    const openLink = () => {
-      if (el.closest('[contenteditable="true"]')) return;
+    const openLink = (event) => {
+      if (el.closest('[contenteditable="true"]') && !event?.ctrlKey && !event?.metaKey) return;
       const matched = getMatchedNode();
       if (!matched) return;
       selectNode(matched.id, false);
     };
     const showPreview = (event) => {
+      if(els.detailPanel.contains(el))return;
       const matched = getMatchedNode();
       if (!matched) return;
       showTooltip(event, matched);
@@ -1484,75 +1496,7 @@ function bindRenderedCardLinks(root) {
 }
 
 
-let detailHeightAdjustFrame = null;
-let detailLayoutResizeObserver = null;
-function scheduleDetailContentHeightAdjust() {
-  if (detailHeightAdjustFrame) cancelAnimationFrame(detailHeightAdjustFrame);
-  detailHeightAdjustFrame = requestAnimationFrame(() => {
-    detailHeightAdjustFrame = null;
-    adjustDetailContentHeight();
-    requestAnimationFrame(adjustDetailContentHeight);
-  });
-}
-
-function adjustDetailContentHeight() {
-  const panel = els.detailPanel;
-  if (!panel) return;
-  const contentCard = document.getElementById('detailContentCard');
-  const preview = document.getElementById('detailContentPreview');
-  const input = document.getElementById('detailContentInput');
-  if (!contentCard || (!preview && !input)) return;
-
-  let occupied = 0;
-  Array.from(panel.children).forEach(child => {
-    if (child === contentCard) return;
-    const style = window.getComputedStyle(child);
-    occupied += child.offsetHeight;
-    occupied += parseFloat(style.marginTop) || 0;
-    occupied += parseFloat(style.marginBottom) || 0;
-  });
-
-  const panelStyle = window.getComputedStyle(panel);
-  const verticalPadding = (parseFloat(panelStyle.paddingTop) || 0) + (parseFloat(panelStyle.paddingBottom) || 0);
-  const contentStyle = window.getComputedStyle(contentCard);
-  const contentMargins = (parseFloat(contentStyle.marginTop) || 0) + (parseFloat(contentStyle.marginBottom) || 0);
-  // 放大內容框：保留底部三角形可見，但減少預留空白。
-  // 使用負 buffer 等同讓內容框多吃一點垂直空間。
-  const buffer = -28;
-  const availableByChildren = panel.clientHeight - verticalPadding - occupied - contentMargins - buffer;
-
-  // 右欄寬度拖曳時，按鈕、引用連結與 YAML 控制列可能重新換行；
-  // 以實際畫面位置再保守校正一次，避免內容框高度沿用拖曳前的舊布局。
-  const panelRect = panel.getBoundingClientRect();
-  const cardRect = contentCard.getBoundingClientRect();
-  const belowCards = Array.from(panel.children).filter(child => child !== contentCard);
-  const belowHeight = belowCards.reduce((sum, child) => {
-    const style = window.getComputedStyle(child);
-    return sum + child.offsetHeight + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
-  }, 0);
-  const availableByViewport = panelRect.bottom - cardRect.top - belowHeight - contentMargins - verticalPadding - buffer;
-
-  const target = Math.max(300, Math.floor(Math.min(availableByChildren, availableByViewport)));
-  const editorPanel = document.getElementById('detailContentEditorPanel');
-  const editorOpen = !!editorPanel?.classList.contains('show');
-
-  if (editorOpen && preview && input) {
-    const editorLabel = editorPanel.querySelector('.content-editor-label');
-    const editorPanelStyle = window.getComputedStyle(editorPanel);
-    const editorPanelExtra =
-      (parseFloat(editorPanelStyle.marginTop) || 0) +
-      (parseFloat(editorPanelStyle.paddingTop) || 0) +
-      (parseFloat(editorPanelStyle.borderTopWidth) || 0) +
-      (editorLabel ? editorLabel.offsetHeight + 7 : 0);
-    const previewHeight = Math.max(180, Math.floor(target * 0.52));
-    const inputHeight = Math.max(180, target - previewHeight - editorPanelExtra);
-    preview.style.height = `${previewHeight}px`;
-    input.style.height = `${inputHeight}px`;
-  } else {
-    if (preview) preview.style.height = `${target}px`;
-    if (input) input.style.height = `220px`;
-  }
-}
+function scheduleDetailContentHeightAdjust(){windowManager?.clampAll();}
 
 function editorPlainTextToMarkdown(root){
   if(!root) return '';
@@ -1614,18 +1558,13 @@ function insertHtmlAtCurrentSelection(html){
   if (!html) return;
   document.execCommand('insertHTML', false, html);
 }
-let disposeDetail = () => {};
-function cleanupDetail() { disposeDetail(); disposeDetail = () => {}; }
-function renderDetail(nodeId) {
-  cleanupDetail();
+function mountCardEditor(nodeId,root) {
   const lifecycle = new AbortController();
   const signal = lifecycle.signal;
-  disposeDetail = () => lifecycle.abort();
   const node = state.nodeMap.get(nodeId);
   if (!node) {
-    cleanupDetail();
-    els.detailPanel.innerHTML = '<div class="empty">找不到卡片。</div>';
-    return;
+    root.textContent='找不到卡片。';
+    return ()=>lifecycle.abort();
   }
 
   const raw = node.rawContent || '';
@@ -1641,25 +1580,25 @@ function renderDetail(nodeId) {
     ? incomingNodes.map(refNode => `<span role="button" tabindex="0" class="incoming-card-link" data-target-id="${escapeHtml(refNode.id)}">[${escapeHtml(refNode.title)}]</span>`).join(' ')
     : '<div class="empty">目前沒有其他卡片引用。</div>';
 
-  els.detailPanel.innerHTML = `
+  root.innerHTML = `
     <div class="detail-title detail-controls">
       <div class="detail-h1-title">
-        <input id="detailH1TitleInput" class="detail-h1-input" value="${escapeAttr(displayH1Title)}" title="修改 H1 標題；失焦或按 Enter 後同步更新地圖與引用連結" spellcheck="false">
+        <input data-editor-id="detailH1TitleInput" class="detail-h1-input" value="${escapeAttr(displayH1Title)}" title="修改 H1 標題；失焦或按 Enter 後同步更新地圖與引用連結" spellcheck="false">
       </div>
       <div class="detail-action-controls">
         <label class="detail-switch-label">
           <span>完成</span>
           <span class="detail-switch">
-            <input type="checkbox" id="detailDoneSwitch" ${isDone ? 'checked' : ''}>
-            <span id="detailDoneSlider" class="detail-switch-slider" style="background:${isDone ? 'rgba(124, 229, 149, 0.85)' : 'rgba(255,255,255,0.18)'};"></span>
-            <span id="detailDoneKnob" class="detail-switch-knob" style="left:${isDone ? '17px' : '3px'};"></span>
+            <input type="checkbox" data-editor-id="detailDoneSwitch" ${isDone ? 'checked' : ''}>
+            <span data-editor-id="detailDoneSlider" class="detail-switch-slider" style="background:${isDone ? 'rgba(124, 229, 149, 0.85)' : 'rgba(255,255,255,0.18)'};"></span>
+            <span data-editor-id="detailDoneKnob" class="detail-switch-knob" style="left:${isDone ? '17px' : '3px'};"></span>
           </span>
         </label>
       </div>
     </div>
 
-    <div id="detailContentCard" class="detail-card" style="margin-top:0;">
-      <div id="detailContentEditorPanel" class="wysiwyg-toolbar floating" aria-hidden="true">
+    <div data-editor-id="detailContentCard" class="detail-card" style="margin-top:0;">
+      <div data-editor-id="detailContentEditorPanel" class="wysiwyg-toolbar floating" aria-hidden="true">
         <button type="button" class="wysiwyg-btn" data-wysiwyg="formatBlock" data-value="P">段落</button>
         <button type="button" class="wysiwyg-btn" data-wysiwyg="formatBlock" data-value="H2">H2</button>
         <button type="button" class="wysiwyg-btn" data-wysiwyg="formatBlock" data-value="H3">H3</button>
@@ -1669,44 +1608,44 @@ function renderDetail(nodeId) {
         <button type="button" class="wysiwyg-btn" data-wysiwyg="underline"><u>U</u></button>
         <button type="button" class="wysiwyg-btn" data-wysiwyg="insertUnorderedList">• List</button>
       </div>
-      <div id="detailContentPreview" class="content-box wysiwyg-editing" style="margin-top:0;" contenteditable="true" spellcheck="false">${bodyHtml || '<p></p>'}</div>
-      <textarea id="detailContentInput" style="display:none;">${escapeHtml(stripLeadingTitleHeading(getBodyAfterMeta(raw), displayH1Title))}</textarea>
+      <div data-editor-id="detailContentPreview" class="content-box wysiwyg-editing" style="margin-top:0;" contenteditable="true" spellcheck="false">${bodyHtml || '<p></p>'}</div>
+      <textarea data-editor-id="detailContentInput" style="display:none;">${escapeHtml(stripLeadingTitleHeading(getBodyAfterMeta(raw), displayH1Title))}</textarea>
     </div>
 
-    <div id="incomingLinksCard" class="detail-card" style="margin-top:14px;">
+    <div data-editor-id="incomingLinksCard" class="detail-card" style="margin-top:14px;">
       <h4>被以下卡片引用</h4>
       <div class="detail-content">${incomingHtml}</div>
     </div>
 
     <div class="yaml-toggle-row">
-      <button id="yamlToggleBtn" type="button" class="yaml-toggle-btn collapsed" aria-expanded="false" title="隱藏／顯示欄位">
+      <button data-editor-id="yamlToggleBtn" type="button" class="yaml-toggle-btn collapsed" aria-expanded="false" title="隱藏／顯示欄位">
         <span class="yaml-toggle-arrow">▾</span>
       </button>
     </div>
 
-    <div id="yamlMetaSection" class="meta-grid yaml-meta-grid collapsed" style="grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; margin-top:8px;">
+    <div data-editor-id="yamlMetaSection" class="meta-grid yaml-meta-grid collapsed" style="grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; margin-top:8px;">
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">ID</div><input value="${escapeAttr(node.id)}" readonly title="ID 固定，不可修改" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.08); background:transparent; color:var(--muted); font-size:12px; outline:none; padding:2px 0; cursor:default;"></div>
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">卡片時間</div><input class="detail-field-input" data-field="noteCreatedAt" value="${escapeAttr(timeRaw)}" placeholder="自行填寫" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:transparent; color:var(--text); font-size:12px; outline:none; padding:2px 0;"></div>
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">領域</div><select class="detail-field-input" data-field="domain" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:rgba(20,24,36,0.96); color:var(--text); font-size:12px; outline:none; padding:2px 0;">${buildOptions(DETAIL_DOMAIN_OPTIONS, domainRaw)}</select></div>
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">類型</div><select class="detail-field-input" data-field="type" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:rgba(20,24,36,0.96); color:var(--text); font-size:12px; outline:none; padding:2px 0;">${buildOptions(DETAIL_TYPE_OPTIONS, typeKey)}</select></div>
     </div>
 
-    <div id="detailDangerZone" class="detail-card detail-danger-zone">
-      <button id="deleteCardBtn" type="button" class="danger">刪除卡片</button>
+    <div data-editor-id="detailDangerZone" class="detail-card detail-danger-zone">
+      <button data-editor-id="deleteCardBtn" type="button" class="danger">刪除卡片</button>
     </div>
   `;
 
   const currentNodeId = node.id;
 
-  const h1TitleInput = document.getElementById('detailH1TitleInput');
+  const h1TitleInput = root.querySelector('[data-editor-id="detailH1TitleInput"]');
   const commitH1Title = () => {
     if (!h1TitleInput) return;
     const nextTitle = String(h1TitleInput.value || '').trim();
     if (!nextTitle) {
-      h1TitleInput.value = displayH1Title;
+      h1TitleInput.value = state.nodeMap.get(currentNodeId)?.title || displayH1Title;
       return;
     }
-    if (nextTitle !== displayH1Title) updateDetailField(currentNodeId, 'title', nextTitle);
+    if (nextTitle !== state.nodeMap.get(currentNodeId)?.title) updateDetailField(currentNodeId, 'title', nextTitle);
   };
   h1TitleInput?.addEventListener('blur', commitH1Title);
   h1TitleInput?.addEventListener('keydown', e => {
@@ -1715,24 +1654,26 @@ function renderDetail(nodeId) {
       h1TitleInput.blur();
     }
     if (e.key === 'Escape') {
-      h1TitleInput.value = displayH1Title;
+      h1TitleInput.value = state.nodeMap.get(currentNodeId)?.title || displayH1Title;
       h1TitleInput.blur();
     }
   });
 
-  const contentInput = document.getElementById('detailContentInput');
-  const contentPreview = document.getElementById('detailContentPreview');
-  const contentEditorPanel = document.getElementById('detailContentEditorPanel');
-  const contentEditBtn = document.getElementById('contentEditBtn');
-  const contentPreviewBtn = document.getElementById('contentPreviewBtn');
+  const contentInput = root.querySelector('[data-editor-id="detailContentInput"]');
+  const contentPreview = root.querySelector('[data-editor-id="detailContentPreview"]');
+  const contentEditorPanel = root.querySelector('[data-editor-id="detailContentEditorPanel"]');
+  const contentEditBtn = root.querySelector('[data-editor-id="contentEditBtn"]');
+  const contentPreviewBtn = root.querySelector('[data-editor-id="contentPreviewBtn"]');
+  let lastEditorHtml=contentPreview?.innerHTML;
 
   const syncWysiwygToMarkdown = () => {
     if (signal.aborted) return;
-    if (!contentInput || !contentPreview) return;
+    if (!contentInput || !contentPreview || contentPreview.innerHTML===lastEditorHtml) return;
+    lastEditorHtml=contentPreview.innerHTML;
     const markdown = editorPlainTextToMarkdown(contentPreview);
     contentInput.value = markdown;
     updateDetailField(currentNodeId, 'content', markdown);
-    scheduleDetailContentHeightAdjust();
+    
   };
   let savedWysiwygRange = null;
   const ensureFloatingToolbarLayer = () => {
@@ -1748,12 +1689,8 @@ function renderDetail(nodeId) {
   const selectionInsidePreview = () => {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !contentPreview) return false;
-    const range = sel.getRangeAt(0);
-    const anchor = sel.anchorNode;
-    const focus = sel.focusNode;
-    return (anchor && contentPreview.contains(anchor)) ||
-           (focus && contentPreview.contains(focus)) ||
-           contentPreview.contains(range.commonAncestorContainer);
+    const range=sel.getRangeAt(0);
+    return contentPreview.contains(range.startContainer)&&contentPreview.contains(range.endContainer);
   };
   const getSelectionRect = (range) => {
     const rects = Array.from(range.getClientRects()).filter(r => r.width || r.height);
@@ -1775,7 +1712,7 @@ function renderDetail(nodeId) {
     contentEditorPanel.classList.add('show');
     contentEditorPanel.setAttribute('aria-hidden', 'false');
     requestAnimationFrame(() => {
-      if (!contentEditorPanel.classList.contains('show')) return;
+      if (signal.aborted || !contentEditorPanel.classList.contains('show')) return;
       const toolbarRect = contentEditorPanel.getBoundingClientRect();
       const maxLeft = Math.max(8, window.innerWidth - toolbarRect.width - 8);
       const left = Math.min(Math.max(8, rect.left + rect.width / 2 - toolbarRect.width / 2), maxLeft);
@@ -1800,7 +1737,7 @@ function renderDetail(nodeId) {
     contentPreview.classList.add('wysiwyg-editing');
     if (contentEditBtn) contentEditBtn.style.display='none';
     if (contentPreviewBtn) contentPreviewBtn.style.display='inline-flex';
-    contentPreview.focus(); scheduleDetailContentHeightAdjust();
+    contentPreview.focus(); 
   };
   const hideContentEditor = () => {
     if (!contentInput || !contentPreview || !contentEditorPanel) return;
@@ -1811,7 +1748,7 @@ function renderDetail(nodeId) {
     contentPreview.innerHTML = renderMarkdown(contentInput.value) || '<div class=\"empty\">目前沒有卡片內容。</div>';
     bindRenderedCardLinks(contentPreview);
     if (contentEditBtn) contentEditBtn.style.display='inline-flex';
-    if (contentPreviewBtn) contentPreviewBtn.style.display='none'; scheduleDetailContentHeightAdjust();
+    if (contentPreviewBtn) contentPreviewBtn.style.display='none'; 
   };
   // 點選卡片後，內容區直接處於可編輯狀態；不再區分「編輯／完成」按鈕。
   if (contentPreview) {
@@ -1819,7 +1756,7 @@ function renderDetail(nodeId) {
     contentPreview.setAttribute('contenteditable','true');
     contentPreview.classList.add('wysiwyg-editing');
     bindRenderedCardLinks(contentPreview);
-    scheduleDetailContentHeightAdjust();
+    
   }
   contentPreview?.addEventListener('input', () => { syncWysiwygToMarkdown(); showFloatingToolbarForSelection(); });
   contentPreview?.addEventListener('blur', () => { syncWysiwygToMarkdown(); hideFloatingToolbar(); });
@@ -1926,6 +1863,7 @@ function renderDetail(nodeId) {
     if (!rect) rect = range.getBoundingClientRect();
     if (!rect || (!rect.width && !rect.height)) rect = contentPreview.getBoundingClientRect();
     requestAnimationFrame(() => {
+      if(signal.aborted||!mentionPopover.classList.contains('show'))return;
       const popRect = mentionPopover.getBoundingClientRect();
       const maxLeft = Math.max(8, window.innerWidth - popRect.width - 8);
       const left = Math.min(Math.max(8, rect.left), maxLeft);
@@ -2007,26 +1945,26 @@ function renderDetail(nodeId) {
   });
   contentPreview?.addEventListener('blur', () => setTimeout(() => { if (!mentionPopover.matches(':hover')) hideMentionPopover(); }, 150));
 
-  const yamlToggleBtn = document.getElementById('yamlToggleBtn');
-  const yamlMetaSection = document.getElementById('yamlMetaSection');
+  const yamlToggleBtn = root.querySelector('[data-editor-id="yamlToggleBtn"]');
+  const yamlMetaSection = root.querySelector('[data-editor-id="yamlMetaSection"]');
   yamlToggleBtn?.addEventListener('click', () => {
     const collapsed = !yamlMetaSection?.classList.contains('collapsed');
     yamlMetaSection?.classList.toggle('collapsed', collapsed);
     yamlToggleBtn.classList.toggle('collapsed', collapsed);
     yamlToggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    scheduleDetailContentHeightAdjust();
+    
   });
 
-  document.getElementById('detailDoneSwitch')?.addEventListener('change', (e) => {
+  root.querySelector('[data-editor-id="detailDoneSwitch"]')?.addEventListener('change', (e) => {
     const checked = e.target.checked;
-    const slider = document.getElementById('detailDoneSlider');
-    const knob = document.getElementById('detailDoneKnob');
+    const slider = root.querySelector('[data-editor-id="detailDoneSlider"]');
+    const knob = root.querySelector('[data-editor-id="detailDoneKnob"]');
     if (slider) slider.style.background = checked ? 'rgba(124, 229, 149, 0.85)' : 'rgba(255,255,255,0.18)';
     if (knob) knob.style.left = checked ? '17px' : '3px';
     updateDetailField(node.id, 'status', checked ? '已確認' : '待確認');
   });
 
-  els.detailPanel.querySelectorAll('.detail-field-input').forEach(input => {
+  root.querySelectorAll('.detail-field-input').forEach(input => {
     const field = input.getAttribute('data-field');
     const handler = () => updateDetailField(currentNodeId, field, input.value);
     input.addEventListener('change', handler);
@@ -2034,7 +1972,7 @@ function renderDetail(nodeId) {
     input.addEventListener('input', handler);
   });
 
-  document.getElementById('deleteCardBtn')?.addEventListener('click', async (e) => {
+  root.querySelector('[data-editor-id="deleteCardBtn"]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
     btn.textContent = '刪除中…';
@@ -2045,21 +1983,9 @@ function renderDetail(nodeId) {
     }
   });
 
-  bindRenderedCardLinks(els.detailPanel);
+  bindRenderedCardLinks(root);
 
-  if (detailLayoutResizeObserver) {
-    detailLayoutResizeObserver.disconnect();
-    detailLayoutResizeObserver = null;
-  }
-  if ('ResizeObserver' in window) {
-    detailLayoutResizeObserver = new ResizeObserver(scheduleDetailContentHeightAdjust);
-    ['.detail-controls', '#incomingLinksCard', '.yaml-toggle-row', '#yamlMetaSection', '#detailDangerZone'].forEach(selector => {
-      const target = els.detailPanel.querySelector(selector);
-      if (target) detailLayoutResizeObserver.observe(target);
-    });
-  }
-
-  els.detailPanel.querySelectorAll('.incoming-card-link').forEach(el => {
+  root.querySelectorAll('.incoming-card-link').forEach(el => {
     const getMatchedNode = () => {
       const targetId = el.getAttribute('data-target-id') || '';
       if (!targetId || !state.nodeMap.has(targetId)) return null;
@@ -2087,6 +2013,7 @@ function renderDetail(nodeId) {
       }
     });
   });
+  return ()=>{syncWysiwygToMarkdown();lifecycle.abort();};
 }
 
 function openCardModal(nodeId) {
@@ -2158,22 +2085,13 @@ function openCardModal(nodeId) {
         .slice(0, 220);
     }
 
-    function showTooltip(event, d) {
-      const preview = escapeHtml(getNodePreviewText(d));
-      els.tooltip.innerHTML = `
-        <strong>${escapeHtml(d.title || '未命名卡片')}</strong><br>
-        <div style="margin-top:6px; line-height:1.5;">${preview || '（無內容）'}</div>
-      `;
-      els.tooltip.classList.add('show');
+    function showTooltip(event,d){
+      clearTimeout(previewTimer);
+      if(!d||previewLocked||previewId===d.id)return;
+      const id=d.id;previewTimer=setTimeout(()=>{previewTimer=null;renderCardPreview(id);},200);
     }
-
-    function moveTooltip(event) {
-      return;
-    }
-
-    function hideTooltip() {
-      els.tooltip.classList.remove('show');
-    }
+    function moveTooltip(event){return;}
+    function hideTooltip(){clearTimeout(previewTimer);previewTimer=null;els.tooltip?.classList.remove('show');}
 
     function performTopbarSearch() {
       const query = String(els.topbarSearchInput?.value || '').trim();
@@ -2346,6 +2264,8 @@ function openCardModal(nodeId) {
     }
 
     function clearAll() {
+      if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
+      cleanupDetail();
       layoutStorageKey = firebaseLayoutKey;
       state.rawCards = [];
       state.nodes = [];
@@ -2376,9 +2296,11 @@ function openCardModal(nodeId) {
       state.gLinks.selectAll('*').remove();
       state.gNodes.selectAll('*').remove();
       state.gArrows.selectAll('*').remove();
+      workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};renderWorkspace();
     }
 
     async function readFilesFromInput(fileList) {
+      if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
       try {
         const mdFiles = [...fileList].filter(file => file.name.toLowerCase().endsWith('.md'));
         cleanupDetail();
@@ -2849,16 +2771,10 @@ function openCardModal(nodeId) {
       applyFiltersAndRender();
       updateStats();
       updateCenterChip();
-      renderDetail(node.id);
+      selectNode(node.id);
       focusNode(node.id);
 
-      try {
-        const db = getFirebaseDatabase();
-        await db.ref(FIREBASE_CARDS_PATH + '/' + node.firebaseKey).set(buildFirebasePayload(node));
-      } catch (error) {
-        console.error('新增卡片儲存至 Firebase 失敗：', error);
-        alert('卡片已在目前畫面建立，但儲存至 Firebase 時發生錯誤：' + (error?.message || error));
-      }
+      scheduleFirebaseCardSave(node,0);
     }
 
     function getTypeLabelByKey(typeKey = '') {
@@ -3219,6 +3135,8 @@ function openCardModal(nodeId) {
           card.links = extractInternalLinks(after);
           card.refCount = card.links.length;
           card.group = computeGroup(card, state.groupMode);
+          const w=windowManager?.windows.get(card.id);
+          if(w){w.dispose?.();w.dispose=mountCardEditor(card.id,w.body);}
           scheduleFirebaseCardSave(card, 120);
         }
       });
@@ -3337,8 +3255,12 @@ function openCardModal(nodeId) {
       updateStats();
       updateCenterChip();
       hideTooltip();
-      cleanupDetail();
-      els.detailPanel.innerHTML = '<div class="empty">卡片已刪除。</div>';
+      windowManager?.close(node.id);
+      for(const key of ['recent','edited','favorites','history'])workspace[key]=workspace[key].filter(id=>id!==node.id);
+      workspace.cursor=workspace.history.length-1;
+      if(workspace.active===node.id)workspace.active=null;
+      if(previewId===node.id){previewId=null;previewLocked=false;els.detailPanel.innerHTML='<div class="empty">卡片已刪除。</div>';}
+      renderWorkspace();persistWorkspace();
       alert('卡片已刪除。');
     }
 
@@ -3419,6 +3341,7 @@ function openCardModal(nodeId) {
     }
 
     async function loadFirebaseCards() {
+      if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
       const btn = els.loadDemoBtn;
       const oldText = btn.textContent;
       try {
