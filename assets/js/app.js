@@ -674,6 +674,7 @@ function restoreGraphLayout() {
 
 function parseCards(files, storageKey) {
   layoutStorageKey = storageKey;
+  graphSelection.clear();graphMoveHistory.length=0;
   const rawCards = files.map(file => {
     const relPath = file.webkitRelativePath || file.name;
     const folder = relPath.includes('/') ? relPath.split('/').slice(0, -1).join('/') : 'root';
@@ -977,6 +978,63 @@ function dedupeLinks(links) {
         .filter(Boolean);
     }
 
+    const graphSelection = new Set();
+    const graphMoveHistory = [];
+    let graphTools;
+    function refreshGraphSelection() {
+      state.gNodes.selectAll('g.node').classed('multi-selected',d=>graphSelection.has(d.id));
+      if(graphTools) graphTools.querySelector('output').textContent='已選 '+graphSelection.size+' 張';
+    }
+    function undoGraphMove() {
+      const entry=graphMoveHistory.pop(); if(!entry || entry.key!==layoutStorageKey)return;
+      const changed=[];
+      for(const [id,x,y] of entry.positions){const n=state.nodeMap.get(id);if(n){n.x=x;n.y=y;changed.push(n);}}
+      saveLayout(changed);renderGraph();
+      if(state.minimap.visible){captureGlobalSnapshot();renderMinimapSnapshot();}
+    }
+    function initGraphTools() {
+      graphTools=document.createElement('div');graphTools.className='graph-tools';
+      graphTools.append(document.createElement('output'),
+        workspaceButton('全選',()=>{state.activeNodes.forEach(n=>graphSelection.add(n.id));refreshGraphSelection();}),
+        workspaceButton('取消選取',()=>{graphSelection.clear();refreshGraphSelection();}),
+        workspaceButton('批次分類',()=>{
+          const type=prompt('輸入卡片類型：concept / question / source / judgment');
+          if(!['concept','question','source','judgment'].includes(type))return;
+          for(const id of graphSelection){const n=state.nodeMap.get(id);if(!n)continue;n.type=type;n.rawContent=setMetaValue(n.rawContent||'','type',getTypeLabelByKey(type));scheduleFirebaseCardSave(n);}
+          applyFiltersAndRender();updateStats();if(state.selectedNodeId)renderDetail(state.selectedNodeId);
+        }),
+        workspaceButton('復原移動',undoGraphMove),
+        workspaceButton('連結兩卡',()=>{
+          const ids=[...graphSelection].filter(id=>state.nodeMap.has(id));
+          if(ids.length!==2){alert('請依序選取來源卡片及目標卡片');return;}
+          const a=state.nodeMap.get(ids[0]),b=state.nodeMap.get(ids[1]);
+          if(!b.title || /[\[\]\r\n]/.test(b.title)){alert('目標標題不適用於目前的 Markdown 連結格式');return;}
+          if(!confirm('建立 '+a.title+' → '+b.title+' 的連結？'))return;
+          const body=stripLeadingTitleHeading(getBodyAfterMeta(a.rawContent||''),a.title);
+          updateDetailField(a.id,'content',body+'\n\n[['+b.title+']]');
+          if(state.selectedNodeId===a.id)renderDetail(a.id);
+        }));
+      state.svg.node().parentElement.append(graphTools);
+      refreshGraphSelection();
+      const svg=state.svg.node();
+      svg.addEventListener('pointerdown',event=>{
+        if(!event.shiftKey||event.button!==0||event.target.closest('g.node'))return;
+        event.preventDefault();event.stopImmediatePropagation();
+        const start=d3.pointer(event,svg);
+        const rect=state.svg.append('rect').attr('class','graph-selection-box').attr('x',start[0]).attr('y',start[1]).attr('width',0).attr('height',0);
+        const move=e=>{const p=d3.pointer(e,svg);rect.attr('x',Math.min(start[0],p[0])).attr('y',Math.min(start[1],p[1])).attr('width',Math.abs(p[0]-start[0])).attr('height',Math.abs(p[1]-start[1]));};
+        const finish=e=>{
+          window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);rect.remove();
+          if(e.type==='pointercancel')return;
+          const p=d3.pointer(e,svg),t=d3.zoomTransform(svg);
+          for(const n of state.activeNodes){const [x,y]=t.apply([n.x,n.y]);if(x>=Math.min(start[0],p[0])&&x<=Math.max(start[0],p[0])&&y>=Math.min(start[1],p[1])&&y<=Math.max(start[1],p[1]))graphSelection.add(n.id);}
+          refreshGraphSelection();
+        };
+        window.addEventListener('pointermove',move);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);
+      },true);
+      document.addEventListener('keydown',e=>{if(e.key==='Escape'){graphSelection.clear();refreshGraphSelection();}});
+    }
+
     function renderGraph() {
       const nodes = state.activeNodes;
       const links = state.activeLinks;
@@ -1022,17 +1080,25 @@ function dedupeLinks(links) {
         arrowSel.filter(incident).attr('points', getArrowPoints);
         movedNodes.clear();
       };
+      let dragGroup = [];
       nodeSel.call(d3.drag()
+        .on('start', (event,node) => {
+          dragGroup=(graphSelection.has(node.id)?state.activeNodes.filter(n=>graphSelection.has(n.id)):[node]).map(n=>({node:n,x:n.x,y:n.y}));
+        })
         .on('drag', (event, node) => {
-          node.x = event.x;
-          node.y = event.y;
-          movedNodes.add(node.id);
+          for(const item of dragGroup){item.node.x+=event.dx;item.node.y+=event.dy;movedNodes.add(item.node.id);}
+
           if (!dragFrame) dragFrame = requestAnimationFrame(flushDrag);
         })
         .on('end', (event,node) => {
           if (dragFrame) cancelAnimationFrame(dragFrame);
           flushDrag();
-          dragEnded(event,node);
+          if(dragGroup.some(p=>p.x!==p.node.x||p.y!==p.node.y)) {
+            graphMoveHistory.push({key:layoutStorageKey,positions:dragGroup.map(p=>[p.node.id,p.x,p.y])});
+            if(graphMoveHistory.length>50)graphMoveHistory.shift();
+            saveLayout(dragGroup.map(p=>p.node));renderGraph();
+            if(state.minimap.visible){captureGlobalSnapshot();renderMinimapSnapshot();}
+          }
         }));
 
       nodeSel.select('.node-shape')
@@ -1057,7 +1123,8 @@ function dedupeLinks(links) {
         .classed('type-judgment', d => d.type === 'judgment')
         .on('click', (event, d) => {
           event.stopPropagation();
-          if (event.shiftKey && workspace.active && workspace.active !== d.id) {
+          if(event.shiftKey){if(graphSelection.has(d.id))graphSelection.delete(d.id);else graphSelection.add(d.id);refreshGraphSelection();return;}
+          if (event.altKey && workspace.active && workspace.active !== d.id) {
             if (!workspace.tabs.includes(d.id)) workspace.tabs.push(d.id);
             workspace.compare=d.id;persistWorkspace();renderWorkspace();
           } else selectNode(d.id, false);
@@ -1116,6 +1183,7 @@ function dedupeLinks(links) {
       }
 
       tickGraph();
+      refreshGraphSelection();
     }
 
     function captureGlobalSnapshot() {
@@ -3633,6 +3701,7 @@ function openCardModal(nodeId) {
     bindEvents();
     initSaveStatus();
     initWorkspace();
+    initGraphTools();
     initColumnResizer();
     restoreDetailWidth();
     updateCenterChip();
