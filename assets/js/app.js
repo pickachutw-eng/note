@@ -1,7 +1,7 @@
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
 import { state } from './state.js';
-import { createWindowManager } from './window-manager.js?v=1.3.1';
+import { createWindowManager } from './window-manager.js?v=1.3.2';
 
 function initGraph() {
       const svg = d3.select('#graphSvg');
@@ -897,8 +897,8 @@ function dedupeLinks(links) {
       const r = getNodeRadius(d.target);
       const tipX = tx - ux * r;
       const tipY = ty - uy * r;
-      const arrowLen = 7;
-      const arrowWidth = 4;
+      const arrowLen = 9;
+      const arrowWidth = 4.5;
       const baseX = tipX - ux * arrowLen;
       const baseY = tipY - uy * arrowLen;
       const leftX = baseX + px * arrowWidth;
@@ -1049,7 +1049,7 @@ function dedupeLinks(links) {
         .data(displayLinks, d => d.key || `${sourceId(d)}=>${targetId(d)}`)
         .join('line')
         .attr('class', 'link-line')
-        .attr('stroke-width', d => d.mutual ? 3.2 : 1.2)
+        .attr('stroke-width', d => d.mutual ? 3.4 : 1.8)
         .attr('marker-end', null);
 
       const arrowSel = state.gArrows
@@ -1159,21 +1159,21 @@ function dedupeLinks(links) {
           .attr('x2', d => getLinkEndpoints(d).x2)
           .attr('y2', d => getLinkEndpoints(d).y2)
           .attr('stroke-opacity', d => {
-            if (!state.selectedNodeId) return d.mutual ? 0.95 : 0.85;
+            if (!state.selectedNodeId) return d.mutual ? 1 : 0.95;
             const a = sourceId(d);
             const b = targetId(d);
             return (a === state.selectedNodeId || b === state.selectedNodeId)
-              ? (d.mutual ? 1 : 0.9)
-              : (d.mutual ? 0.55 : 0.45);
+              ? 1
+              : (d.mutual ? 0.8 : 0.72);
           });
 
         arrowSel
           .attr('points', d => getArrowPoints(d))
           .attr('opacity', d => {
-            if (!state.selectedNodeId) return 0.92;
+            if (!state.selectedNodeId) return 1;
             const a = sourceId(d);
             const b = targetId(d);
-            return (a === state.selectedNodeId || b === state.selectedNodeId) ? 0.98 : 0.55;
+            return (a === state.selectedNodeId || b === state.selectedNodeId) ? 1 : 0.8;
           });
 
         nodeSel.attr('transform', d => `translate(${d.x},${d.y})`);
@@ -1350,7 +1350,7 @@ function dedupeLinks(links) {
 
     let workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};
 let workspaceBar,workspaceMenu,workspaceToggle,windowManager;
-let previewId=null,previewLocked=false,previewTimer=null,previewFrame=null,restoringWorkspace=false;
+let previewId=null,previewTimer=null,previewFrame=null,restoringWorkspace=false;
 function workspaceKey(){return 'cardMapWorkspace:v2:'+layoutStorageKey;}
 function persistWorkspace(){
   if(restoringWorkspace)return;
@@ -1366,7 +1366,7 @@ function restoreWorkspace(){
     for(const key of ['recent','edited','favorites','history'])workspace[key]=Array.isArray(workspace[key])?workspace[key].filter(id=>state.nodeMap.has(id)):[];
     const desired=workspace.active;
     for(const r of Array.isArray(workspace.windows)?workspace.windows:[]){if(r&&state.nodeMap.has(r.id))windowManager.open(r.id,r);}
-    previewId=null;previewLocked=false;
+    previewId=null;
     if(state.nodeMap.has(desired)){workspace.active=desired;state.selectedNodeId=desired;renderCardPreview(desired,true,false);}
     else if(!state.nodeMap.has(workspace.active)){workspace.active=null;state.selectedNodeId=null;}
   }finally{restoringWorkspace=false;renderWorkspace();persistWorkspace();}
@@ -1384,7 +1384,6 @@ function queuePreviewRefresh(){
   previewFrame=requestAnimationFrame(()=>{previewFrame=null;if(previewId&&state.nodeMap.has(previewId))renderCardPreview(previewId,true,false);});
 }
 function renderCardPreview(id,force=false,remember=true){
-  if(previewLocked&&!force)return;
   const node=state.nodeMap.get(id);if(!node)return;
   if(remember&&previewId!==id){
     workspace.recent=[id,...workspace.recent.filter(x=>x!==id)].slice(0,50);
@@ -1410,22 +1409,25 @@ function renderWorkspace(){
   workspaceBar.replaceChildren();
   const title=document.createElement('strong');title.textContent='即時卡片預覽';
   const controls=document.createElement('div');controls.className='workspace-controls';
-  controls.append(workspaceButton('‹',()=>navigateWorkspace(-1),'上一張預覽'),workspaceButton('›',()=>navigateWorkspace(1),'下一張預覽'),
-    workspaceButton(previewLocked?'解鎖':'鎖定',()=>{previewLocked=!previewLocked;renderWorkspace();},'固定目前預覽'),
-    workspaceButton(workspace.favorites.includes(previewId)?'★':'☆',()=>{if(!previewId)return;workspace.favorites=workspace.favorites.includes(previewId)?workspace.favorites.filter(x=>x!==previewId):[previewId,...workspace.favorites];persistWorkspace();renderWorkspace();},'收藏預覽卡片'),
-    workspaceButton('編輯',()=>{if(previewId)selectNode(previewId);},'開啟浮動編輯視窗'),
-    workspaceButton('最近／收藏',()=>{workspaceMenu.hidden=!workspaceMenu.hidden;}),
-    workspaceButton('收合',()=>setWorkspaceCollapsed(true)));
+  const back=workspaceButton('<',()=>navigateWorkspace(-1),'上一張預覽');
+  const next=workspaceButton('>',()=>navigateWorkspace(1),'下一張預覽');
+  back.disabled=workspace.cursor<=0;next.disabled=workspace.cursor>=workspace.history.length-1;
+  controls.append(back,next,workspaceButton('最近',()=>{workspaceMenu.hidden=!workspaceMenu.hidden;}),workspaceButton('收合',()=>setWorkspaceCollapsed(true)));
   workspaceBar.append(title,controls);
   workspaceMenu.replaceChildren();
-  for(const [label,ids] of [['收藏',workspace.favorites],['最近閱讀',workspace.recent],['最近編輯',workspace.edited]]){
+  for(const [label,ids] of [['最近閱讀',workspace.recent],['最近編輯',workspace.edited]]){
     const heading=document.createElement('strong');heading.textContent=label;workspaceMenu.append(heading);
-    for(const id of ids.slice(0,15)){const n=state.nodeMap.get(id);if(n)workspaceMenu.append(workspaceButton(n.title,()=>{workspaceMenu.hidden=true;renderCardPreview(id,true);selectNode(id);}));}
+    for(const id of ids.slice(0,15)){const n=state.nodeMap.get(id);if(n)workspaceMenu.append(workspaceButton(n.title,()=>{workspaceMenu.hidden=true;renderCardPreview(id,true);}));}
   }
   const dock=document.getElementById('cardWindowDock');if(!dock)return;dock.replaceChildren();
   const list=[...(windowManager?.windows.values()||[])],count=document.createElement('span');count.textContent='已開啟 '+list.length+' 張';dock.append(count);
   if(list.length>1)dock.append(workspaceButton('平鋪',()=>windowManager.tile()));
-  for(const w of list){const n=state.nodeMap.get(w.id);if(!n)continue;const item=workspaceButton((w.el.hidden?'▣ ':'')+n.title,()=>windowManager.activate(w.id),'顯示卡片視窗');item.className='card-window-dock-item';dock.append(item);}
+  for(const w of list){
+    const n=state.nodeMap.get(w.id);if(!n)continue;
+    const item=workspaceButton(n.title,()=>windowManager.toggle(w.id),(w.el.hidden?'展開：':'收合：')+n.title);
+    item.className='card-window-dock-item'+(w.el.hidden?' is-minimized':' is-visible');
+    item.setAttribute('aria-pressed',String(!w.el.hidden));dock.append(item);
+  }
 }
 function navigateWorkspace(delta){
   const next=workspace.cursor+delta;if(next<0||next>=workspace.history.length)return;
@@ -1448,11 +1450,11 @@ function initWorkspace(){
 function selectNode(nodeId,openModal=false,fromHistory=false){
   if(!state.nodeMap.has(nodeId))return;
   clearTimeout(previewTimer);previewTimer=null;workspace.active=nodeId;state.selectedNodeId=nodeId;
-  if(!previewLocked&&previewId!==nodeId)renderCardPreview(nodeId);
+  if(previewId!==nodeId)renderCardPreview(nodeId);
   windowManager.open(nodeId);persistWorkspace();
 }
 function cleanupDetail(){
-  clearTimeout(previewTimer);previewTimer=null;previewId=null;previewLocked=false;
+  clearTimeout(previewTimer);previewTimer=null;previewId=null;
   if(previewFrame!==null){cancelAnimationFrame(previewFrame);previewFrame=null;}
   const was=restoringWorkspace;restoringWorkspace=true;
   try{windowManager?.closeAll();}finally{restoringWorkspace=was;}
@@ -2087,7 +2089,7 @@ function openCardModal(nodeId) {
 
     function showTooltip(event,d){
       clearTimeout(previewTimer);
-      if(!d||previewLocked||previewId===d.id)return;
+      if(!d||previewId===d.id)return;
       const id=d.id;previewTimer=setTimeout(()=>{previewTimer=null;renderCardPreview(id);},200);
     }
     function moveTooltip(event){return;}
@@ -3259,7 +3261,7 @@ function openCardModal(nodeId) {
       for(const key of ['recent','edited','favorites','history'])workspace[key]=workspace[key].filter(id=>id!==node.id);
       workspace.cursor=workspace.history.length-1;
       if(workspace.active===node.id)workspace.active=null;
-      if(previewId===node.id){previewId=null;previewLocked=false;els.detailPanel.innerHTML='<div class="empty">卡片已刪除。</div>';}
+      if(previewId===node.id){previewId=null;els.detailPanel.innerHTML='<div class="empty">卡片已刪除。</div>';}
       renderWorkspace();persistWorkspace();
       alert('卡片已刪除。');
     }

@@ -19,12 +19,14 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     const w=windows.get(id);if(!w)return;
     w.dispose?.();w.observer?.disconnect();w.el.remove();windows.delete(id);notify();
   }
-  function minimize(id){const w=windows.get(id);if(w){w.el.hidden=true;notify();}}
-  function maximize(id){
+  function minimize(id){
+    const w=windows.get(id);if(!w||w.el.hidden)return;
+    if(w.el.contains(document.activeElement))document.activeElement.blur();
+    w.el.hidden=true;w.el.classList.remove('active');notify();
+  }
+  function toggle(id){
     const w=windows.get(id);if(!w)return;
-    if(w.restore){place(w,w.restore);w.restore=null;w.el.classList.remove('maximized');}
-    else{w.restore=rect(w);place(w,{left:0,top:0,width:layer.clientWidth,height:layer.clientHeight});w.el.classList.add('maximized');}
-    activate(id);
+    if(w.el.hidden)activate(id);else minimize(id);
   }
   function button(text,title,action){const b=document.createElement('button');b.type='button';b.textContent=text;b.title=title;b.setAttribute('aria-label',title);b.addEventListener('click',action);return b;}
   function open(id,saved){
@@ -32,16 +34,15 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     const el=document.createElement('section');el.className='card-editor-window';el.setAttribute('role','region');el.setAttribute('aria-label',titleFor(id));
     const header=document.createElement('header');header.className='card-window-header';
     const label=document.createElement('strong');label.className='card-window-title';label.textContent=titleFor(id);
-    header.append(label,button('−','最小化',()=>minimize(id)),button('□','最大化／還原',()=>maximize(id)),button('×','關閉卡片',()=>close(id)));
+    header.append(label,button('−','最小化',()=>minimize(id)),button('×','關閉卡片',()=>close(id)));
     const body=document.createElement('div');body.className='panel-body card-window-body';el.append(header,body);layer.append(el);
-    const w={id,el,label,body,dispose:null,observer:null,restore:null};windows.set(id,w);
+    const w={id,el,label,body,dispose:null,observer:null};windows.set(id,w);
     const d=(windows.size-1)%7*28;
     place(w,saved||{left:24+d,top:20+d,width:Math.min(520,layer.clientWidth*.7),height:Math.min(620,layer.clientHeight*.88)});
     el.addEventListener('pointerdown',()=>{if(!el.classList.contains('active'))activate(id);},true);
     el.addEventListener('focusin',()=>{if(!el.classList.contains('active'))activate(id);});
-    header.addEventListener('dblclick',e=>{if(!e.target.closest('button'))maximize(id);});
     header.addEventListener('pointerdown',e=>{
-      if(e.button!==0||e.target.closest('button')||w.restore)return;
+      if(e.button!==0||e.target.closest('button'))return;
       e.preventDefault();header.setPointerCapture(e.pointerId);
       const start=rect(w),x=e.clientX,y=e.clientY;
       const move=ev=>place(w,{...start,left:start.left+ev.clientX-x,top:start.top+ev.clientY-y});
@@ -57,9 +58,9 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
   function tile(){
     const list=[...windows.values()];if(!list.length)return;
     const cols=Math.ceil(Math.sqrt(list.length)),rows=Math.ceil(list.length/cols),width=layer.clientWidth/cols,height=layer.clientHeight/rows;
-    list.forEach((w,i)=>{w.restore=null;w.el.classList.remove('maximized');w.el.hidden=false;place(w,{left:i%cols*width,top:Math.floor(i/cols)*height,width,height});});notify();
+    list.forEach((w,i)=>{w.el.hidden=false;place(w,{left:i%cols*width,top:Math.floor(i/cols)*height,width,height});});notify();
   }
-  function clampAll(){for(const w of windows.values()){if(!w.el.hidden)place(w,w.restore?{left:0,top:0,width:layer.clientWidth,height:layer.clientHeight}:rect(w));}}
+  function clampAll(){for(const w of windows.values()){if(!w.el.hidden)place(w,rect(w));}}
   function snapshot(){return [...windows.values()].map(w=>({id:w.id,...rect(w),minimized:w.el.hidden}));}
-  return {windows,open,activate,close,closeAll,minimize,maximize,tile,clampAll,snapshot,refreshTitle};
+  return {windows,open,activate,close,closeAll,minimize,toggle,tile,clampAll,snapshot,refreshTitle};
 }
