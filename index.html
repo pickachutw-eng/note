@@ -9,13 +9,13 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=1.3.3.1" />
+  <link rel="stylesheet" href="assets/css/styles.css?v=1.3.7" />
 
 </head>
 <body>
   <div class="topbar">
     <div class="topbar-title">
-      <h1>卡片地圖 <small class="build-version">v1.3.3.1-preview</small></h1>
+      <h1>卡片地圖 <small class="build-version">v1.3.7-preview</small></h1>
     </div>
     <div class="topbar-actions">
       <div class="topbar-search">
@@ -47,6 +47,8 @@
             <button id="loadDemoBtn">顯示 Firebase 卡片庫</button>
             <button id="exportFirebaseZipBtn">匯出 Firebase 卡片 ZIP</button>
             <button id="clearBtn" class="danger">清空</button>
+            <button type="button" id="openDraftsBtn">本機草稿</button>
+            <button type="button" id="openTrashBtn">垃圾桶</button>
           </div>
           <input id="folderInput" class="file-input" type="file" webkitdirectory directory multiple accept=".md,text/markdown" />
           <div class="hint">可由本機資料夾批次讀入 Markdown，或直接讀取 Firebase Realtime Database 的卡片庫。</div>
@@ -155,6 +157,12 @@
   <div id="cardWindowLayer" class="card-window-layer" aria-label="卡片編輯視窗"></div>
   <div id="cardWindowDock" class="card-window-dock" aria-label="已開啟卡片"></div>
 
+  <dialog id="cardRecoveryDialog" class="recovery-dialog" aria-labelledby="recoveryTitle">
+    <header class="recovery-header"><h2 id="recoveryTitle" data-recovery-title>本機草稿</h2><button type="button" data-recovery-close>關閉</button></header>
+    <p data-recovery-status class="recovery-status" role="status" aria-live="polite"></p>
+    <div class="recovery-grid"><div data-recovery-list class="recovery-list"></div><div data-recovery-detail class="recovery-detail"></div></div>
+  </dialog>
+
   <div class="modal" id="searchModal">
     <div class="modal-card">
       <div class="modal-top">
@@ -210,7 +218,7 @@
   </div>
 
 
-  <script type="module" src="assets/js/app.js?v=1.3.3.1"></script>
+  <script type="module" src="assets/js/app.js?v=1.3.7"></script>
 
 </body>
 </html>

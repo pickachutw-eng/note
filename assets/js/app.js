@@ -1,8 +1,9 @@
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
 import { state } from './state.js';
-import { createWindowManager } from './window-manager.js?v=1.3.3.1';
-import {editorToMarkdown,splitFrontmatter,editableBody,replaceBody,createRenderCache,replaceMeta,safeDecode} from './markdown-editor.js?v=1.3.3.1';
+import { createWindowManager } from './window-manager.js?v=1.3.7';
+import {sameRecord,validKey,assertKey,compareWrite,moveToTrash,restoreTrash,validDraft,readLocalDrafts} from './card-recovery.js?v=1.3.7';
+import {editorToMarkdown,splitFrontmatter,editableBody,replaceBody,createRenderCache,replaceMeta,safeDecode} from './markdown-editor.js?v=1.3.7';
 
 function initGraph() {
       const svg = d3.select('#graphSvg');
@@ -471,6 +472,7 @@ function createConceptRepelForce() {
 
 const firebaseLayoutKey = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
 let layoutStorageKey = firebaseLayoutKey;
+let firebaseLibraryLoaded=false,recoveryBusy=false;
 
 let layoutCacheKey = null, layoutCacheRaw = null, layoutCache = null;
 function readLayout() {
@@ -673,6 +675,7 @@ function parseCards(files, storageKey) {
       path: relPath,
       firebaseKey: file.firebaseKey || cardId,
       firebaseOriginal: file.firebaseOriginal || null,
+      done:parseMetaValue(rawContent,'status')==='已確認',
       tags,
       rawContent,
       content,
@@ -2280,8 +2283,10 @@ function openCardModal(nodeId) {
     }
 
     function clearAll() {
+      if(recoveryBusy)return;
       if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
       cleanupDetail();
+      firebaseLibraryLoaded=false;
       layoutStorageKey = firebaseLayoutKey;
       state.rawCards = [];
       state.nodes = [];
@@ -2316,6 +2321,7 @@ function openCardModal(nodeId) {
     }
 
     async function readFilesFromInput(fileList) {
+      if(recoveryBusy)return;
       if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
       try {
         const mdFiles = [...fileList].filter(file => file.name.toLowerCase().endsWith('.md'));
@@ -2332,6 +2338,7 @@ function openCardModal(nodeId) {
           content,
         }))));
         const folder = results[0].webkitRelativePath.split('/')[0];
+        firebaseLibraryLoaded=false;
         parseCards(results, 'cardMapLayout:v1:folder:' + folder);
         restoreWorkspace();
         if (!results.length) {
@@ -2750,6 +2757,7 @@ function openCardModal(nodeId) {
     }
 
     async function createCardAtGraphPoint(point) {
+      if(recoveryBusy)return;
       const id = makeUniqueTimestampId();
       const title = '未命名卡片';
       const type = 'concept';
@@ -2946,9 +2954,11 @@ function openCardModal(nodeId) {
 
     const pendingCardSaves = new Map();
     const draftPrefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
-    let saveStatusButton;
+    const archiveDraftPrefix='cardMapDraftArchive:v1:'+FIREBASE_CONFIG.databaseURL+'/'+FIREBASE_CARDS_PATH+':';
+    const trashPath=String(FIREBASE_CARDS_PATH).replace(/\/+$/,'')+'_trash';
+    let saveStatusButton,draftBackupWarning=false;
     function draftKeys() {
-      try { return Object.keys(localStorage).filter(key => key.startsWith(draftPrefix)); }
+      try { return Object.keys(localStorage).filter(key => key.startsWith(draftPrefix)||key.startsWith(archiveDraftPrefix)); }
       catch (_) { return []; }
     }
     function refreshSaveStatus() {
@@ -2959,7 +2969,8 @@ function openCardModal(nodeId) {
       saveStatusButton.textContent = failed ? '儲存失敗（' + failed + '）· 重試' :
         entries.length ? '儲存中（' + entries.length + '）' :
         drafts ? '有本機草稿（' + drafts + '）' : '無待儲存修改';
-      saveStatusButton.title = '點擊重試失敗的儲存，或匯出尚未確認的本機草稿';
+      if(draftBackupWarning)saveStatusButton.textContent+=' · 本機備份失敗';
+      saveStatusButton.title = '開啟本機草稿管理及儲存重試';
     }
     function queueCardSave(key, delay) {
       if (firebaseSaveTimers.has(key)) clearTimeout(firebaseSaveTimers.get(key));
@@ -2976,6 +2987,8 @@ function openCardModal(nodeId) {
       refreshSaveStatus();
       try {
         await getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key).update(entry.payload);
+        const savedNode=state.nodes.find(n=>n.firebaseKey===key);
+        if(savedNode)savedNode.firebaseOriginal={...(savedNode.firebaseOriginal||{}),...entry.payload};
         if (pendingCardSaves.get(key) === entry) {
           pendingCardSaves.delete(key);
           try {
@@ -3009,8 +3022,15 @@ function openCardModal(nodeId) {
       const previous = pendingCardSaves.get(key);
       const entry = { payload, serialized, running: !!previous?.running, failed: false, attempts: 0 };
       pendingCardSaves.set(key, entry);
-      try { localStorage.setItem(draftPrefix + key, serialized); }
-      catch (error) { console.warn('本機草稿備份失敗', error); }
+      try {
+        const localKey=draftPrefix+key,old=localStorage.getItem(localKey);
+        if(!previous&&old&&old!==serialized){
+          const archiveKey=archiveDraftPrefix+key+':'+Date.now()+':'+Math.random().toString(36).slice(2);
+          let oldPayload;try{oldPayload=JSON.parse(old);}catch(_){oldPayload={unparsed:old};}
+          localStorage.setItem(archiveKey,JSON.stringify({key,payload:oldPayload}));
+        }
+        localStorage.setItem(localKey,serialized);
+      }catch(error){draftBackupWarning=true;console.warn('本機草稿備份失敗',error);}
       if (!entry.running) queueCardSave(key, delay);
       refreshSaveStatus();
     }
@@ -3020,32 +3040,203 @@ function openCardModal(nodeId) {
       saveStatusButton.setAttribute('aria-live', 'polite');
       saveStatusButton.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:1000;padding:6px 10px;font-size:12px;';
       document.body.appendChild(saveStatusButton);
-      saveStatusButton.addEventListener('click', () => {
-        for (const [key, entry] of pendingCardSaves) {
-          if (entry.failed && !entry.running) { entry.attempts = 0; queueCardSave(key, 0); }
-        }
-        const drafts = {};
-        for (const key of draftKeys()) {
-          try { drafts[key.slice(draftPrefix.length)] = JSON.parse(localStorage.getItem(key)); } catch (_) {}
-        }
-        if (Object.keys(drafts).length && confirm('是否匯出本機未確認草稿？不會覆蓋 Firebase 資料。')) {
-          const url = URL.createObjectURL(new Blob([JSON.stringify(drafts, null, 2)], {type:'application/json'}));
-          const link = document.createElement('a');
-          link.href = url; link.download = 'card-drafts-' + Date.now() + '.json'; link.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }
-      });
+      saveStatusButton.addEventListener('click',()=>openRecoveryDialog('drafts'));
+      document.getElementById('openDraftsBtn')?.addEventListener('click',()=>openRecoveryDialog('drafts'));
+      document.getElementById('openTrashBtn')?.addEventListener('click',()=>openRecoveryDialog('trash'));
       window.addEventListener('online', () => {
         for (const [key, entry] of pendingCardSaves) {
           if (!entry.running) { entry.attempts = 0; queueCardSave(key, 0); }
         }
       });
       window.addEventListener('beforeunload', event => {
-        if (!pendingCardSaves.size) return;
+        if (!pendingCardSaves.size&&!recoveryBusy) return;
         event.preventDefault();
         event.returnValue = '';
       });
       refreshSaveStatus();
+    }
+
+
+    function downloadRecoveryJSON(value,name){
+      const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
+      const link=document.createElement('a');link.href=url;link.download=name+'-'+Date.now()+'.json';link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+    function getDraftEntries(){try{return readLocalDrafts(localStorage,draftPrefix,archiveDraftPrefix);}catch(error){throw Error('無法讀取本機草稿：'+error.message);}}
+    function removeDraftEntry(entry){
+      if(localStorage.getItem(entry.storageKey)===entry.serialized)localStorage.removeItem(entry.storageKey);
+      refreshSaveStatus();
+    }
+    function recoveryDialog(){
+      return document.getElementById('cardRecoveryDialog');
+    }
+    function recoveryMessage(text){
+      recoveryDialog().querySelector('[data-recovery-status]').textContent=text;
+    }
+    function recoveryButton(label,action){
+      return workspaceButton(label,()=>Promise.resolve().then(action).catch(error=>recoveryMessage(error.message||String(error))));
+    }
+    function recoveryContent(){
+      const dialog=recoveryDialog();
+      dialog.querySelector('[data-recovery-list]').replaceChildren();
+      dialog.querySelector('[data-recovery-detail]').replaceChildren();
+      return dialog;
+    }
+    async function withRecoveryLock(fn){
+      if(recoveryBusy)throw Error('另一項資料操作仍在進行。');
+      // Commit the currently focused field before checking pending writes.
+      if(document.activeElement?.closest('.card-editor-window'))document.activeElement.blur();
+      if(pendingCardSaves.size)throw Error('仍有待儲存卡片，請先完成儲存或重試。');
+      recoveryBusy=true;
+      const dialog=recoveryDialog();
+      const roots=[els.app,document.querySelector('.topbar'),document.getElementById('cardWindowLayer'),document.getElementById('cardWindowDock')].filter(Boolean);
+      const oldInert=roots.map(el=>el.inert);roots.forEach(el=>el.inert=true);
+      const close=dialog.querySelector('[data-recovery-close]');close.disabled=true;
+      try{return await fn();}
+      finally{roots.forEach((el,i)=>el.inert=oldInert[i]);close.disabled=false;recoveryBusy=false;}
+    }
+    function applyRecoveredCard(key,payload,position=null){
+      if(!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey)return false;
+      const file=normalizeFirebaseCards({[key]:payload})[0];
+      if(!file)return false;
+      const raw=file.content,id=extractCardId(raw,key),title=extractTitle(raw,file.name);
+      const existing=state.nodes.find(n=>n.firebaseKey===key);
+      if(state.nodeMap.has(id)&&state.nodeMap.get(id)!==existing)throw Error('雲端已復原，但目前地圖有重複卡片 ID，請重新載入。');
+      if(existing&&existing.id!==id)throw Error('雲端已復原，卡片 ID 已變更，請重新載入。');
+      const type=parseCardType(raw),links=extractInternalLinks(raw);
+      const next={id,title,folder:file.webkitRelativePath.split('/').slice(0,-1).join('/')||'root',
+        path:file.webkitRelativePath,firebaseKey:key,firebaseOriginal:payload,tags:extractTags(raw),rawContent:raw,
+        content:getBodyAfterMeta(raw),type,done:parseMetaValue(raw,'status')==='已確認',links,refCount:links.length,
+        citeCount:0,incoming:[],outgoing:[],neighbors:new Set()};
+      const node=existing||next;
+      if(existing)Object.assign(existing,next);
+      else{
+        state.nodes.push(node);if(state.rawCards!==state.nodes)state.rawCards.push(node);
+        state.nodeMap.set(id,node);
+      }
+      node.group=computeGroup(node,state.groupMode);
+      rebuildLinkState();
+      if(!existing){
+        if(Array.isArray(position)&&position.length===2&&position.every(Number.isFinite)){[node.x,node.y]=position;saveLayout([node]);}
+        else{node.x=state.width/2;node.y=state.height/2;arrangeLocalGraph(node,{isNew:true});saveLayout([node]);}
+      }
+      updateGroups();applyFiltersAndRender();updateStats();
+      previewCache.delete(id);windowManager?.refreshTitle(id);refreshOpenEditors();if(previewId)queuePreviewRefresh();
+      renderWorkspace();persistWorkspace();return true;
+    }
+    function recoveryCardSummary(container,heading,value,key){
+      const title=document.createElement('h4');title.textContent=heading;container.append(title);
+      const pre=document.createElement('pre');
+      pre.textContent=value===null?'（雲端目前沒有這張卡片）':(typeof value?.rawContent==='string'?value.rawContent:JSON.stringify(value,null,2));
+      container.append(pre);
+      if(value?.updatedAt){const time=document.createElement('small');time.textContent='更新時間：'+value.updatedAt;container.append(time);}
+    }
+    function renderDraftList(){
+      const dialog=recoveryContent(),list=dialog.querySelector('[data-recovery-list]'),entries=getDraftEntries();
+      dialog.querySelector('[data-recovery-title]').textContent='本機草稿';
+      const actions=document.createElement('div');actions.className='recovery-actions';
+      actions.append(recoveryButton('重試待儲存',()=>{
+        for(const [key,entry] of pendingCardSaves)if(!entry.running){entry.attempts=0;queueCardSave(key,0);}
+        recoveryMessage('已要求重試待儲存資料。');renderDraftList();
+      }),recoveryButton('匯出全部',()=>downloadRecoveryJSON(entries,'card-drafts')));
+      list.append(actions);
+      if(!entries.length){const e=document.createElement('p');e.textContent='目前沒有本機草稿。';list.append(e);}
+      for(const entry of entries){
+        const label=entry.payload?.title||entry.payload?.id||entry.key;
+        list.append(recoveryButton(label+(entry.archived?'（舊草稿）':'')+(pendingCardSaves.has(entry.key)?' · 待儲存':'')+(!entry.valid?' · 格式異常':''),()=>showDraft(entry)));
+      }
+    }
+    async function showDraft(entry){
+      const dialog=recoveryDialog(),detail=dialog.querySelector('[data-recovery-detail]');
+      detail.replaceChildren();recoveryCardSummary(detail,'本機草稿',entry.payload,entry.key);
+      const actions=document.createElement('div');actions.className='recovery-actions';
+      actions.append(recoveryButton('匯出此草稿',()=>downloadRecoveryJSON(entry,'card-draft')));
+      if(!pendingCardSaves.has(entry.key))actions.append(recoveryButton('捨棄本機草稿',()=>{
+        if(confirm('確定捨棄這份本機草稿？不會修改雲端。')){removeDraftEntry(entry);renderDraftList();recoveryMessage('已捨棄本機草稿。');}
+      }));
+      detail.append(actions);if(!entry.valid)return;
+      let cloud;
+      try{cloud=(await getFirebaseDatabase().ref(FIREBASE_CARDS_PATH+'/'+assertKey(entry.key)).once('value')).val();}
+      catch(error){recoveryMessage('無法讀取雲端版本：'+error.message);return;}
+      if(!detail.contains(actions))return; // The user switched selection while the network was busy.
+      recoveryCardSummary(detail,'目前雲端版本',cloud,entry.key);
+      const note=document.createElement('p');note.textContent='建議先復原為新卡片，不會覆蓋原卡。只有明確確認後才會以草稿取代原卡；若雲端版本在比對後改變，復原將中止。';detail.append(note);
+      const restoreActions=document.createElement('div');restoreActions.className='recovery-actions';
+      restoreActions.append(recoveryButton('復原為新卡片',async()=>{
+        if(!confirm('建立新的復原卡片？原卡及其雲端內容不會改變。'))return;
+        await withRecoveryLock(async()=>{
+          const db=getFirebaseDatabase(),key=db.ref(FIREBASE_CARDS_PATH).push().key;assertKey(key);
+          const original=entry.payload.rawContent,title=extractTitle(original,entry.payload.title||entry.payload.id);
+          const newTitle=title+'（草稿復原 '+key.slice(-6)+'）';
+          const raw=replaceMeta(replaceBody(original,newTitle,editableBody(original,title)),'id',key);
+          const payload={...entry.payload,id:key,title:newTitle,rawContent:raw,content:editableBody(raw,newTitle),updatedAt:new Date().toISOString()};
+          const result=await compareWrite(db.ref(FIREBASE_CARDS_PATH+'/'+key),null,payload);
+          // Copy recovery retains the old draft until the user explicitly discards it.
+          const applied=applyRecoveredCard(key,result);renderDraftList();
+          recoveryMessage(applied?'已復原為新卡片；原草稿保留。':'已在雲端建立復原卡片，請重新載入 Firebase 卡片庫。原草稿保留。');
+        });
+      }));
+      const cloudId=cloud===null?entry.payload.id:String(cloud.id||cloud.cardId||cloud._id||entry.key);
+      if(cloudId===entry.payload.id)restoreActions.append(recoveryButton('復原至原卡',async()=>{
+        if(!confirm('將以這份草稿取代剛才顯示的原卡內容。確定復原？'))return;
+        await withRecoveryLock(async()=>{
+          if(localStorage.getItem(entry.storageKey)!==entry.serialized)throw Error('本機草稿已改變，請重新選取。');
+          const db=getFirebaseDatabase(),ref=db.ref(FIREBASE_CARDS_PATH+'/'+entry.key);
+          // Retain a backup of the compared cloud version before any replacement.
+          if(cloud!==null){
+            const backup=db.ref(trashPath).push();
+            await backup.set({originalKey:entry.key,payload:cloud,deletedAt:new Date().toISOString(),state:'before-draft-restore'});
+          }
+          const payload={...(cloud&&typeof cloud==='object'?cloud:{}),...entry.payload,updatedAt:new Date().toISOString()};
+          const result=await compareWrite(ref,cloud,payload);
+          removeDraftEntry(entry);
+          const applied=applyRecoveredCard(entry.key,result);renderDraftList();
+          recoveryMessage(applied?'草稿已復原至原卡。':'草稿已復原至雲端，請重新載入 Firebase 卡片庫。');
+        });
+      }));
+      detail.append(restoreActions);
+    }
+    async function renderTrashList(){
+      const dialog=recoveryContent(),list=dialog.querySelector('[data-recovery-list]');
+      dialog.querySelector('[data-recovery-title]').textContent='雲端垃圾桶';
+      list.textContent='讀取垃圾桶中…';
+      const db=getFirebaseDatabase(),data=(await db.ref(trashPath).once('value')).val()||{};
+      list.replaceChildren();
+      const entries=Object.entries(data).filter(([id,r])=>validKey(id)&&r&&validKey(r.originalKey)&&r.payload!=null&&!r.restoredAt).sort((a,b)=>String(b[1].deletedAt||'').localeCompare(String(a[1].deletedAt||'')));
+      list.append(recoveryButton('匯出全部備份',()=>downloadRecoveryJSON(data,'card-trash')));
+      if(!entries.length){const e=document.createElement('p');e.textContent='目前沒有待復原的備份。';list.append(e);}
+      for(const [id,record] of entries){
+        const label=record.payload?.title||record.originalKey;
+        list.append(recoveryButton(label+' · '+(record.state==='deleted'?'已刪除':record.state==='before-draft-restore'?'草稿復原前備份':'待確認備份'),()=>showTrash(id,record)));
+      }
+    }
+    function showTrash(id,record){
+      const detail=recoveryDialog().querySelector('[data-recovery-detail]');detail.replaceChildren();
+      recoveryCardSummary(detail,'備份內容',record.payload,record.originalKey);
+      const info=document.createElement('p');info.textContent='備份時間：'+(record.deletedAt||'未知')+'。若原卡已存在，將拒絕復原，不會覆蓋。';detail.append(info);
+      const actions=document.createElement('div');actions.className='recovery-actions';
+      actions.append(recoveryButton('匯出備份',()=>downloadRecoveryJSON(record,'card-trash-item')),recoveryButton('復原原卡',async()=>{
+        if(!confirm('確定將這張卡片復原至原本的鍵值？不會覆蓋既有卡片。'))return;
+        await withRecoveryLock(async()=>{
+          const result=await restoreTrash(getFirebaseDatabase(),FIREBASE_CARDS_PATH,trashPath,id,record);
+          const applied=applyRecoveredCard(result.key,result.payload,result.position);
+          await renderTrashList();
+          recoveryMessage((applied?'已復原卡片與原有連結。':'已復原至雲端，請重新載入 Firebase 卡片庫。')+(result.marked?'':' 備份標記更新失敗，原備份仍保留。'));
+        });
+      }));detail.append(actions);
+    }
+    function openRecoveryDialog(mode){
+      const dialog=recoveryDialog();
+      if(recoveryBusy)return;
+      if(!dialog.open){dialog.showModal();}
+      recoveryMessage('');
+      if(mode==='drafts'){try{renderDraftList();}catch(error){recoveryMessage(error.message);}}
+      else renderTrashList().catch(error=>recoveryMessage('讀取垃圾桶失敗：'+error.message+'。請確認 Firebase 安全規則允許該路徑。'));
+    }
+    function initRecoveryDialog(){
+      const dialog=recoveryDialog();
+      dialog.querySelector('[data-recovery-close]').addEventListener('click',()=>{if(!recoveryBusy)dialog.close();});
+      dialog.addEventListener('cancel',e=>{if(recoveryBusy)e.preventDefault();});
     }
 
     function renameNodeId(node, nextId) {
@@ -3147,6 +3338,7 @@ function openCardModal(nodeId) {
       return true;
     }
     function updateDetailField(nodeId, field, value) {
+      if(recoveryBusy)return;
       let node = state.nodeMap.get(nodeId);
       if (!node) return;
       const rawValue = String(value ?? '').trim();
@@ -3221,7 +3413,9 @@ function openCardModal(nodeId) {
     async function deleteCard(nodeId) {
       const node = state.nodeMap.get(nodeId);
       if (!node) return;
-      const confirmed = confirm(`確定要刪除「${node.title || node.id}」嗎？這個動作會從 Firebase 卡片庫移除，且無法復原。`);
+      if(recoveryBusy)return;
+      if(!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey){alert('請先載入 Firebase 卡片庫，再執行雲端刪除。');return;}
+      const confirmed = confirm(`確定將「${node.title || node.id}」移至垃圾桶？備份成功後才會移除原卡。`);
       if (!confirmed) return;
 
       const key = escapeFirebaseKey(node.firebaseKey || node.id);
@@ -3230,9 +3424,10 @@ function openCardModal(nodeId) {
         return;
       }
 
+      let moved;
       try {
-        const db = getFirebaseDatabase();
-        await db.ref(`${FIREBASE_CARDS_PATH}/${key}`).remove();
+        if(!node.firebaseOriginal)throw Error('尚未取得已確認的雲端版本，請重新載入。');
+        moved=await withRecoveryLock(()=>moveToTrash(getFirebaseDatabase(),FIREBASE_CARDS_PATH,trashPath,key,node.firebaseOriginal,hasPosition(node)?[node.x,node.y]:null));
       } catch (error) {
         console.error('刪除 Firebase 卡片失敗：', error);
         alert(`刪除卡片時發生錯誤：${error?.message || error}`);
@@ -3264,9 +3459,9 @@ function openCardModal(nodeId) {
       for(const key of ['recent','edited','favorites','history'])workspace[key]=workspace[key].filter(id=>id!==node.id);
       workspace.cursor=workspace.history.length-1;
       if(workspace.active===node.id)workspace.active=null;
-      if(previewId===node.id){previewId=null;els.detailPanel.innerHTML='<div class="empty">卡片已刪除。</div>';}
-      renderWorkspace();persistWorkspace();
-      alert('卡片已刪除。');
+      if(previewId===node.id){previewId=null;workspace.preview=null;els.detailPanel.innerHTML='<div class="empty">卡片已移至垃圾桶。</div>';}
+      graphSelection.delete(node.id);refreshGraphSelection();renderWorkspace();persistWorkspace();
+      alert(moved.marked?'卡片已移至垃圾桶，可於設定面板復原。':'卡片已移除，備份仍保留；垃圾桶狀態標記更新失敗。');
     }
 
     function normalizeCardTypeForMarkdown(type = '') {
@@ -3346,6 +3541,7 @@ function openCardModal(nodeId) {
     }
 
     async function loadFirebaseCards() {
+      if(recoveryBusy)return;
       if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
       const btn = els.loadDemoBtn;
       const oldText = btn.textContent;
@@ -3362,12 +3558,14 @@ function openCardModal(nodeId) {
 
         if (!files.length) {
           clearAll();
+          firebaseLibraryLoaded=true;
           cleanupDetail();
           els.detailPanel.innerHTML = `<div class="empty">Firebase 路徑 /${escapeHtml(FIREBASE_CARDS_PATH)} 沒有讀到卡片資料。</div>`;
           return;
         }
 
         parseCards(files, firebaseLayoutKey);
+        firebaseLibraryLoaded=true;
         cleanupDetail();
         els.detailPanel.innerHTML = `<div class="empty">已從 Firebase Realtime Database 載入 ${files.length} 張卡片。點擊圖上的節點即可在右欄查看內容。</div>`;
         restoreWorkspace();
@@ -3628,6 +3826,7 @@ function openCardModal(nodeId) {
     initGraph();
     bindEvents();
     initSaveStatus();
+    initRecoveryDialog();
     initWorkspace();
     initGraphTools();
     initColumnResizer();
