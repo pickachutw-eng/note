@@ -1,7 +1,8 @@
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
 import { state } from './state.js';
-import { createWindowManager } from './window-manager.js?v=1.3.2';
+import { createWindowManager } from './window-manager.js?v=1.3.3';
+import {editorToMarkdown,splitFrontmatter,editableBody,replaceBody,createRenderCache} from './markdown-editor.js?v=1.3.3';
 
 function initGraph() {
       const svg = d3.select('#graphSvg');
@@ -309,23 +310,8 @@ function extractFirstMarkdownH1(content) {
       return [...new Set(links.filter(Boolean))];
     }
 
-    function getBodyAfterMeta(content) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n');
-      if (normalized.includes('\n---\n')) {
-        return normalized.split('\n---\n').slice(1).join('\n---\n').trim();
-      }
-      if (normalized.includes('\n---')) {
-        return normalized.split('\n---').slice(1).join('\n---').trim();
-      }
-      return normalized.trim();
-    }
-
-    function stripLeadingTitleHeading(content, title) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n').trim();
-      const escapedTitle = String(title || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').trim();
-      const pattern = new RegExp(`^#\\s*${escapedTitle}\\s*\n+`, 'i');
-      return normalized.replace(pattern, '').trim();
-    }
+    function getBodyAfterMeta(content){return splitFrontmatter(content).body.trim();}
+    function stripLeadingTitleHeading(content,title){return editableBody(String(content||'').trim(),title).trim();}
 
     function parseMetaValue(content, key) {
       const normalized = String(content || '').replace(/\r\n?/g, '\n');
@@ -1351,6 +1337,12 @@ function dedupeLinks(links) {
     let workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};
 let workspaceBar,workspaceMenu,workspaceToggle,windowManager;
 let previewId=null,previewTimer=null,previewFrame=null,restoringWorkspace=false;
+const previewCache=createRenderCache(renderMarkdown);
+const editorViews=new Map();let editorRefreshFrame=null;
+function refreshOpenEditors(){
+  if(editorRefreshFrame!==null)return;
+  editorRefreshFrame=requestAnimationFrame(()=>{editorRefreshFrame=null;for(const refresh of editorViews.values())refresh();});
+}
 function workspaceKey(){return 'cardMapWorkspace:v2:'+layoutStorageKey;}
 function persistWorkspace(){
   if(restoringWorkspace)return;
@@ -1364,10 +1356,11 @@ function restoreWorkspace(){
     windowManager?.closeAll();
     try{workspace={...empty,...JSON.parse(localStorage.getItem(workspaceKey())||localStorage.getItem('cardMapWorkspace:v1:'+layoutStorageKey)||'{}')};}catch(_){workspace=empty;}
     for(const key of ['recent','edited','favorites','history'])workspace[key]=Array.isArray(workspace[key])?workspace[key].filter(id=>state.nodeMap.has(id)):[];
-    const desired=workspace.active;
+    const desired=workspace.active,desiredPreview=workspace.preview||desired;
     for(const r of Array.isArray(workspace.windows)?workspace.windows:[]){if(r&&state.nodeMap.has(r.id))windowManager.open(r.id,r);}
     previewId=null;
-    if(state.nodeMap.has(desired)){workspace.active=desired;state.selectedNodeId=desired;renderCardPreview(desired,true,false);}
+    if(state.nodeMap.has(desired)){workspace.active=desired;state.selectedNodeId=desired;}
+    if(state.nodeMap.has(desiredPreview))renderCardPreview(desiredPreview,true,false);
     else if(!state.nodeMap.has(workspace.active)){workspace.active=null;state.selectedNodeId=null;}
   }finally{restoringWorkspace=false;renderWorkspace();persistWorkspace();}
 }
@@ -1377,7 +1370,7 @@ function workspaceButton(label,action,title=label){
 function recordWorkspaceEdit(id){
   workspace.edited=[id,...workspace.edited.filter(x=>x!==id)].slice(0,50);
   windowManager?.refreshTitle(id);persistWorkspace();
-  if(previewId===id)queuePreviewRefresh();
+  refreshOpenEditors();if(previewId)queuePreviewRefresh();
 }
 function queuePreviewRefresh(){
   if(previewFrame!==null)return;
@@ -1392,12 +1385,12 @@ function renderCardPreview(id,force=false,remember=true){
     workspace.history=workspace.history.slice(-100);workspace.cursor=workspace.history.length-1;
     persistWorkspace();
   }
-  const same=previewId===id,scroll=els.detailPanel.scrollTop;previewId=id;
+  const same=previewId===id,scroll=els.detailPanel.scrollTop;previewId=id;workspace.preview=id;persistWorkspace();
   const raw=node.rawContent||'',title=extractFirstMarkdownH1(raw)||node.title||id;
   els.detailPanel.replaceChildren();
   const heading=document.createElement('h2');heading.className='map-preview-title';heading.textContent=title;
   const meta=document.createElement('div');meta.className='map-preview-meta';meta.textContent=[getTypeLabelByKey(node.type),parseMetaValue(raw,'domain')||node.folder,parseMetaValue(raw,'status')].filter(Boolean).join(' · ');
-  const body=document.createElement('div');body.className='content-box map-preview-body detail-body';body.innerHTML=renderMarkdown(stripLeadingTitleHeading(getBodyAfterMeta(raw),title))||'<div class="empty">目前沒有卡片內容。</div>';
+  const body=document.createElement('div');body.className='content-box map-preview-body detail-body';body.innerHTML=previewCache.get(id,editableBody(raw,title))||'<div class="empty">目前沒有卡片內容。</div>';
   const refs=document.createElement('div');refs.className='map-preview-refs';
   const label=document.createElement('h4');label.textContent='被以下卡片引用';refs.append(label);
   for(const rid of node.incoming||[]){const related=state.nodeMap.get(rid);if(related)refs.append(workspaceButton(related.title,()=>selectNode(rid),'開啟卡片'));}
@@ -1454,7 +1447,7 @@ function selectNode(nodeId,openModal=false,fromHistory=false){
   windowManager.open(nodeId);persistWorkspace();
 }
 function cleanupDetail(){
-  clearTimeout(previewTimer);previewTimer=null;previewId=null;
+  clearTimeout(previewTimer);previewTimer=null;previewId=null;previewCache.clear();
   if(previewFrame!==null){cancelAnimationFrame(previewFrame);previewFrame=null;}
   const was=restoringWorkspace;restoringWorkspace=true;
   try{windowManager?.closeAll();}finally{restoringWorkspace=was;}
@@ -1500,33 +1493,6 @@ function bindRenderedCardLinks(root) {
 
 function scheduleDetailContentHeightAdjust(){windowManager?.clampAll();}
 
-function editorPlainTextToMarkdown(root){
-  if(!root) return '';
-  const clone=root.cloneNode(true);
-  clone.querySelectorAll('.internal-card-link').forEach(el=>{ const t=el.getAttribute('data-target')||el.textContent.replace(/^\[|\]$/g,''); el.replaceWith(document.createTextNode('[['+t.trim()+']]')); });
-  clone.querySelectorAll('table').forEach(table=>{
-    const rows = Array.from(table.querySelectorAll('tr')).map(tr =>
-      Array.from(tr.querySelectorAll('th,td')).map(cell =>
-        cell.innerText.replace(/\u00a0/g,' ').replace(/\s*\n\s*/g,'<br>').replace(/\|/g,'\\|').trim()
-      )
-    ).filter(row => row.length);
-    if(!rows.length) { table.remove(); return; }
-    const width = Math.max(...rows.map(r => r.length));
-    const normalized = rows.map(r => Array.from({length: width}, (_, i) => r[i] || ''));
-    const header = normalized[0];
-    const body = normalized.slice(1);
-    const md = [
-      '| ' + header.join(' | ') + ' |',
-      '| ' + header.map(()=>'---').join(' | ') + ' |',
-      ...body.map(row => '| ' + row.join(' | ') + ' |')
-    ].join('\n');
-    table.replaceWith(document.createTextNode('\n\n' + md + '\n\n'));
-  });
-  clone.querySelectorAll('h1,h2,h3,h4').forEach(h=>{ const lv=Number(h.tagName.slice(1)); h.prepend(document.createTextNode('#'.repeat(lv)+' ')); h.append(document.createTextNode('\n\n')); });
-  clone.querySelectorAll('li').forEach(li=>{ li.prepend(document.createTextNode('- ')); li.append(document.createTextNode('\n')); });
-  clone.querySelectorAll('p,div,blockquote').forEach(el=>el.append(document.createTextNode('\n\n')));
-  return clone.innerText.replace(/\u00a0/g,' ').replace(/\n{3,}/g,'\n\n').trim();
-}
 function runWysiwygCommand(command,value=null){ document.execCommand(command,false,value); }
 function normalizePastedTableRows(rows){
   const cleanRows = rows
@@ -1576,7 +1542,7 @@ function mountCardEditor(nodeId,root) {
   const statusRaw = parseMetaValue(raw, 'status') || (node.done ? '已確認' : '待確認');
   const isDone = statusRaw === '已確認' || node.done === true;
   const displayH1Title = extractFirstMarkdownH1(raw) || node.title || node.id;
-  const bodyHtml = renderMarkdown(stripLeadingTitleHeading(getBodyAfterMeta(raw), displayH1Title));
+  const bodyHtml = renderMarkdown(editableBody(raw,displayH1Title));
   const incomingNodes = (node.incoming || []).map(id => state.nodeMap.get(id)).filter(Boolean);
   const incomingHtml = incomingNodes.length
     ? incomingNodes.map(refNode => `<span role="button" tabindex="0" class="incoming-card-link" data-target-id="${escapeHtml(refNode.id)}">[${escapeHtml(refNode.title)}]</span>`).join(' ')
@@ -1611,7 +1577,8 @@ function mountCardEditor(nodeId,root) {
         <button type="button" class="wysiwyg-btn" data-wysiwyg="insertUnorderedList">• List</button>
       </div>
       <div data-editor-id="detailContentPreview" class="content-box wysiwyg-editing" style="margin-top:0;" contenteditable="true" spellcheck="false">${bodyHtml || '<p></p>'}</div>
-      <textarea data-editor-id="detailContentInput" style="display:none;">${escapeHtml(stripLeadingTitleHeading(getBodyAfterMeta(raw), displayH1Title))}</textarea>
+      <textarea data-editor-id="detailContentInput" class="card-markdown-source" hidden spellcheck="false" aria-label="Markdown 原始碼"></textarea>
+      <button type="button" data-editor-id="markdownMode" class="card-markdown-mode">Markdown 原始碼</button>
     </div>
 
     <div data-editor-id="incomingLinksCard" class="detail-card" style="margin-top:14px;">
@@ -1667,14 +1634,17 @@ function mountCardEditor(nodeId,root) {
   const contentEditBtn = root.querySelector('[data-editor-id="contentEditBtn"]');
   const contentPreviewBtn = root.querySelector('[data-editor-id="contentPreviewBtn"]');
   let lastEditorHtml=contentPreview?.innerHTML;
+  let savedBody=editableBody(raw,displayH1Title),sourceMode=false,composing=false;
+  contentInput.value=savedBody;
 
   const syncWysiwygToMarkdown = () => {
-    if (signal.aborted) return;
-    if (!contentInput || !contentPreview || contentPreview.innerHTML===lastEditorHtml) return;
+    if(signal.aborted||sourceMode||composing)return;
+    if(!contentInput||!contentPreview||contentPreview.innerHTML===lastEditorHtml)return;
     lastEditorHtml=contentPreview.innerHTML;
-    const markdown = editorPlainTextToMarkdown(contentPreview);
-    contentInput.value = markdown;
-    updateDetailField(currentNodeId, 'content', markdown);
+    const markdown=editorToMarkdown(contentPreview);
+    if(markdown===savedBody)return;
+    savedBody=markdown;contentInput.value=markdown;
+    updateDetailField(currentNodeId,'content',markdown);
     
   };
   let savedWysiwygRange = null;
@@ -1705,7 +1675,7 @@ function mountCardEditor(nodeId,root) {
     if (signal.aborted) return;
     if (!contentEditorPanel || !contentPreview || contentPreview.getAttribute('contenteditable') !== 'true') return;
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !selectionInsidePreview()) { hideFloatingToolbar(); return; }
+    if (sourceMode||contentPreview.closest('.card-editor-window')?.hidden||!sel || sel.rangeCount === 0 || sel.isCollapsed || !selectionInsidePreview()) { hideFloatingToolbar(); return; }
     const range = sel.getRangeAt(0);
     const rect = getSelectionRect(range);
     if (!rect) { hideFloatingToolbar(); return; }
@@ -1758,8 +1728,27 @@ function mountCardEditor(nodeId,root) {
     contentPreview.setAttribute('contenteditable','true');
     contentPreview.classList.add('wysiwyg-editing');
     bindRenderedCardLinks(contentPreview);
-    
+    lastEditorHtml=contentPreview.innerHTML;
   }
+  const modeBtn=root.querySelector('[data-editor-id="markdownMode"]');
+  function saveSource(){
+    if(!sourceMode||signal.aborted||composing||contentInput.value===savedBody)return;
+    savedBody=contentInput.value;updateDetailField(currentNodeId,'content',savedBody);
+  }
+  function loadRich(){
+    contentPreview.innerHTML=renderMarkdown(savedBody)||'<p></p>';
+    bindRenderedCardLinks(contentPreview);lastEditorHtml=contentPreview.innerHTML;
+  }
+  modeBtn.addEventListener('click',()=>{
+    if(sourceMode){saveSource();sourceMode=false;contentInput.hidden=true;contentPreview.hidden=false;loadRich();modeBtn.textContent='Markdown 原始碼';}
+    else{syncWysiwygToMarkdown();sourceMode=true;hideFloatingToolbar();hideMentionPopover();contentInput.value=savedBody;contentPreview.hidden=true;contentInput.hidden=false;modeBtn.textContent='返回富文字';contentInput.focus();}
+  });
+  for(const editor of [contentPreview,contentInput]){
+    editor.addEventListener('compositionstart',()=>{composing=true;});
+    editor.addEventListener('compositionend',()=>{composing=false;sourceMode?saveSource():syncWysiwygToMarkdown();});
+  }
+  contentInput.addEventListener('input',saveSource);
+  contentInput.addEventListener('blur',saveSource);
   contentPreview?.addEventListener('input', () => { syncWysiwygToMarkdown(); showFloatingToolbarForSelection(); });
   contentPreview?.addEventListener('blur', () => { syncWysiwygToMarkdown(); hideFloatingToolbar(); });
   contentPreview?.addEventListener('paste', e => {
@@ -1892,7 +1881,7 @@ function mountCardEditor(nodeId,root) {
   };
 
   const updateMentionPopover = () => {
-    if (signal.aborted) return;
+    if (signal.aborted||sourceMode||composing||contentPreview.closest('.card-editor-window')?.hidden) return;
     const info = getCaretMentionInfo();
     if (!info) { hideMentionPopover(); return; }
     const q = info.query.trim().toLowerCase();
@@ -1932,7 +1921,7 @@ function mountCardEditor(nodeId,root) {
     sel.removeAllRanges();
     sel.addRange(after);
     hideMentionPopover();
-    syncWysiwygToMarkdown();
+    bindRenderedCardLinks(contentPreview);syncWysiwygToMarkdown();
     contentPreview.focus();
   }
 
@@ -2015,7 +2004,36 @@ function mountCardEditor(nodeId,root) {
       }
     });
   });
-  return ()=>{syncWysiwygToMarkdown();lifecycle.abort();};
+  const refresh=()=>{
+    if(signal.aborted||composing)return;
+    const current=state.nodeMap.get(currentNodeId);if(!current)return;
+    const next=editableBody(current.rawContent,current.title);
+    if(next!==savedBody){
+      savedBody=next;contentInput.value=next;hideFloatingToolbar();hideMentionPopover();savedWysiwygRange=null;
+      if(!sourceMode)loadRich();
+    }
+    if(document.activeElement!==h1TitleInput)h1TitleInput.value=current.title;
+    const done=root.querySelector('[data-editor-id="detailDoneSwitch"]'),slider=root.querySelector('[data-editor-id="detailDoneSlider"]'),knob=root.querySelector('[data-editor-id="detailDoneKnob"]');
+    if(done)done.checked=!!current.done;
+    if(slider)slider.style.background=current.done?'rgba(124, 229, 149, 0.85)':'rgba(255,255,255,0.18)';
+    if(knob)knob.style.left=current.done?'17px':'3px';
+    for(const input of root.querySelectorAll('.detail-field-input')){
+      if(input===document.activeElement)continue;
+      const field=input.dataset.field,value=field==='type'?current.type:parseMetaValue(current.rawContent,field)||(field==='domain'?current.folder:'')||'';
+      if(input.tagName==='SELECT'&&![...input.options].some(o=>o.value===value))input.add(new Option(value,value));
+      input.value=value;
+    }
+    const box=root.querySelector('[data-editor-id="incomingLinksCard"] .detail-content');
+    const refs=(current.incoming||[]).map(id=>state.nodeMap.get(id)).filter(Boolean);
+    const sig=JSON.stringify(refs.map(r=>[r.id,r.title]));
+    if(box&&box.dataset.signature!==sig){
+      box.dataset.signature=sig;box.replaceChildren();
+      for(const ref of refs){const link=workspaceButton('['+ref.title+']',()=>selectNode(ref.id));link.className='incoming-card-link';link.addEventListener('mouseenter',e=>showTooltip(e,ref));link.addEventListener('mouseleave',hideTooltip);box.append(link);}
+      if(!refs.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='目前沒有其他卡片引用。';box.append(empty);}
+    }
+  };
+  editorViews.set(currentNodeId,refresh);
+  return ()=>{composing=false;sourceMode?saveSource():syncWysiwygToMarkdown();editorViews.delete(currentNodeId);lifecycle.abort();};
 }
 
 function openCardModal(nodeId) {
@@ -2378,6 +2396,17 @@ function openCardModal(nodeId) {
         breaks: true,
         typographer: false
       });
+      md.inline.ruler.before('emphasis','card_underline',(s,silent)=>{
+        const start=s.pos;if(s.src.slice(start,start+2)!=='++')return false;
+        const end=s.src.indexOf('++',start+2);if(end<0||end>=s.posMax||!s.src.slice(start+2,end).trim())return false;
+        if(!silent){
+          s.push('u_open','u',1).markup='++';
+          const inner=[];md.inline.parse(s.src.slice(start+2,end),md,s.env,inner);
+          for(const t of inner)s.tokens.push(t);
+          s.push('u_close','u',-1).markup='++';
+        }
+        s.pos=end+2;return true;
+      });
       md.renderer.rules.table_open = () => '<div class="md-table-wrap"><table class="md-table">';
       md.renderer.rules.table_close = () => '</table></div>';
       markdownItRenderer = md;
@@ -2389,9 +2418,7 @@ function openCardModal(nodeId) {
       const md = getMarkdownItRenderer();
       if (md) {
         try {
-          const extracted = extractMarkdownTables(normalized);
-          const rendered = enhanceRenderedMarkdownLinks(md.render(extracted.content));
-          return restoreMarkdownTables(rendered, extracted.tables);
+          return enhanceRenderedMarkdownLinks(md.render(normalized));
         } catch (error) {
           console.warn('markdown-it 渲染失敗，改用內建簡易渲染器：', error);
         }
@@ -2447,12 +2474,13 @@ function openCardModal(nodeId) {
       }
     }
 
-    function buildInternalCardLinkElement(target, label = target) {
+    function buildInternalCardLinkElement(target, label = target, source = '') {
       const span = document.createElement('span');
       span.setAttribute('role', 'button');
       span.setAttribute('tabindex', '0');
       span.className = 'internal-card-link';
       span.dataset.target = target;
+      if(source)span.dataset.mdSource=source;
       span.textContent = `[${normalizeTitle(String(label || target))}]`;
       return span;
     }
@@ -2469,7 +2497,7 @@ function openCardModal(nodeId) {
       while ((match = wikiLinkPattern.exec(text))) {
         if (match.index > lastIndex) fragment.append(document.createTextNode(text.slice(lastIndex, match.index)));
         const target = normalizeTitle(String(match[1] || '').trim());
-        if (target) fragment.append(buildInternalCardLinkElement(target, match[2] || target));
+        if (target) fragment.append(buildInternalCardLinkElement(target, match[2] || target, match[0]));
         lastIndex = match.index + match[0].length;
       }
       if (lastIndex < text.length) fragment.append(document.createTextNode(text.slice(lastIndex)));
@@ -2484,7 +2512,9 @@ function openCardModal(nodeId) {
       template.content.querySelectorAll('a[href]').forEach(anchor => {
         const target = getMarkdownCardTargetFromHref(anchor.getAttribute('href') || '');
         if (target) {
-          anchor.replaceWith(buildInternalCardLinkElement(target, anchor.textContent || target));
+          const href=anchor.getAttribute('href')||'',label=anchor.textContent||target;
+          const source='['+label.replace(/[\[\]]/g,'\\anchor.replaceWith(buildInternalCardLinkElement(target, anchor.textContent || target));')+']('+href+')';
+          anchor.replaceWith(buildInternalCardLinkElement(target,label,source));
           return;
         }
         anchor.classList.add('external-link');
@@ -2828,22 +2858,7 @@ function openCardModal(nodeId) {
       return `# ${safeTitle}\n\n${normalized}`;
     }
 
-    function setBodyContent(content, title, body) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n');
-      const safeTitle = String(title || '').trim() || '未命名卡片';
-      const safeBody = String(body ?? '').replace(/\r\n?/g, '\n').trim();
-      const nextBody = `# ${safeTitle}\n\n${safeBody}`.trimEnd();
-
-      if (normalized.includes('\n---\n')) {
-        const [meta] = normalized.split('\n---\n');
-        return `${meta}\n---\n${nextBody}`;
-      }
-      if (normalized.includes('\n---')) {
-        const [meta] = normalized.split('\n---');
-        return `${meta}\n---\n${nextBody}`;
-      }
-      return nextBody;
-    }
+    function setBodyContent(content,title,body){return replaceBody(content,title,body);}
 
     function rebuildLinkState() {
       const aliasToId = new Map();
@@ -3096,17 +3111,18 @@ function openCardModal(nodeId) {
       const mdNew = nextName + '.md';
       const mdOldEsc = escapeRegExp(mdOld);
 
-      text = text.replace(new RegExp('\\[\\[' + oldEsc + '(#[^\\]|]+)?(?:\\|[^\\]]+)?\\]\\]', 'g'), (_, anchor = '') => '[[' + nextName + (anchor || '') + ']]');
+      text = text.replace(new RegExp('\\[\\[' + oldEsc + '(#[^\\]|]+)?(\\|[^\\]]+)?\\]\\]', 'g'), (_, anchor = '', alias = '') => '[[' + nextName + (anchor || '') + (alias || '') + ']]');
 
       text = text.replace(/\[([^\]\n]+)\]\(([^)]+?\.md(?:#[^)]+)?)\)/gi, (match, label, href) => {
         const cleanHref = String(href || '').replace(/\\([()])/g, '$1');
         const [pathPart, hashPart = ''] = cleanHref.split('#');
         const parts = pathPart.split('/');
-        const fileName = decodeURIComponent(parts.pop() || '');
+        const encodedFile=parts.pop()||'';let fileName;
+        try{fileName=decodeURIComponent(encodedFile);}catch(_){fileName=encodedFile;}
         if (normalizeTitle(fileName) !== oldName && normalizeTitle(fileName.replace(/\.md$/i, '')) !== oldName) return match;
         parts.push(encodeURIComponent(mdNew));
         const nextHref = parts.join('/') + (hashPart ? '#' + hashPart : '');
-        return '[' + nextName + '](' + nextHref + ')';
+        return '[' + (normalizeTitle(label)===oldName?nextName:label) + '](' + nextHref + ')';
       });
 
       text = text.replace(new RegExp('\\[' + mdOldEsc + '\\]', 'gi'), '[' + mdNew + ']');
@@ -3137,8 +3153,6 @@ function openCardModal(nodeId) {
           card.links = extractInternalLinks(after);
           card.refCount = card.links.length;
           card.group = computeGroup(card, state.groupMode);
-          const w=windowManager?.windows.get(card.id);
-          if(w){w.dispose?.();w.dispose=mountCardEditor(card.id,w.body);}
           scheduleFirebaseCardSave(card, 120);
         }
       });
@@ -3152,6 +3166,10 @@ function openCardModal(nodeId) {
       let node = state.nodeMap.get(nodeId);
       if (!node) return;
       const rawValue = String(value ?? '').trim();
+      if(field==='title'&&rawValue===node.title)return;
+      if(field==='type'&&rawValue===node.type)return;
+      if(field==='status'&&rawValue===(node.done?'已確認':'待確認'))return;
+      if(['domain','noteCreatedAt'].includes(field)&&rawValue===parseMetaValue(node.rawContent,field))return;
       let shouldRerenderDetail = false;
       let shouldReapplyGraph = false;
       if (field === 'id') {
@@ -3213,7 +3231,7 @@ function openCardModal(nodeId) {
       }
       updateStats();
       scheduleFirebaseCardSave(node);
-      if (shouldRerenderDetail && state.selectedNodeId === node.id) renderDetail(node.id);
+      if(shouldRerenderDetail)renderDetail(node.id);
     }
 
     async function deleteCard(nodeId) {
@@ -3240,6 +3258,7 @@ function openCardModal(nodeId) {
       state.nodes = state.nodes.filter(card => card.id !== node.id);
       state.rawCards = state.rawCards.filter(card => card.id !== node.id);
       state.nodeMap.delete(node.id);
+      previewCache.delete(node.id);refreshOpenEditors();
       saveLayout([], node);
       state.links = state.links.filter(link => sourceId(link) !== node.id && targetId(link) !== node.id);
       state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);

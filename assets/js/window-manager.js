@@ -61,6 +61,6 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     list.forEach((w,i)=>{w.el.hidden=false;place(w,{left:i%cols*width,top:Math.floor(i/cols)*height,width,height});});notify();
   }
   function clampAll(){for(const w of windows.values()){if(!w.el.hidden)place(w,rect(w));}}
-  function snapshot(){return [...windows.values()].map(w=>({id:w.id,...rect(w),minimized:w.el.hidden}));}
+  function snapshot(){return [...windows.values()].sort((a,b)=>(Number(a.el.style.zIndex)||0)-(Number(b.el.style.zIndex)||0)).map(w=>({id:w.id,...rect(w),minimized:w.el.hidden}));}
   return {windows,open,activate,close,closeAll,minimize,toggle,tile,clampAll,snapshot,refreshTitle};
 }

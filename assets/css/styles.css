@@ -1539,3 +1539,9 @@
 .card-window-dock-item.is-visible::before{background:var(--accent);}
 .card-window-dock-item.is-minimized{color:var(--muted);background:transparent;}
 .workspace-bar button:disabled{opacity:.4;cursor:default;}
+
+/* v1.3.3 Markdown source editing */
+.card-markdown-source{display:block;width:100%;min-height:260px;resize:vertical;box-sizing:border-box;font:13px/1.65 ui-monospace,Consolas,monospace;color:var(--text);background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:10px;white-space:pre-wrap;tab-size:2;}
+.card-markdown-source[hidden],.card-window-body .content-box[hidden]{display:none!important;}
+.card-markdown-mode{font-size:11px;padding:3px 8px;margin-top:6px;color:var(--muted);}
+.card-window-body .incoming-card-link{font:inherit;padding:2px 4px;margin:2px;}
