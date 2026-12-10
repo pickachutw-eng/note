@@ -9,13 +9,22 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=1.3.7" />
+  <link rel="stylesheet" href="assets/css/styles.css?v=1.3.7.1" />
 
 </head>
 <body>
   <div class="topbar">
     <div class="topbar-title">
-      <h1>卡片地圖 <small class="build-version">v1.3.7-preview</small></h1>
+      <h1>卡片地圖 <small class="build-version">v1.3.7.1-preview</small></h1>
+      <div class="chip mode-chip graph-mode-toggle">
+        <span>全域</span>
+        <label class="mode-switch" title="切換全域／鄰近網路">
+          <input type="checkbox" id="graphModeSwitch" aria-label="切換全域與鄰近網路" />
+          <span class="mode-switch-slider"></span>
+          <span class="mode-switch-knob"></span>
+        </label>
+        <span>鄰近</span>
+      </div>
     </div>
     <div class="topbar-actions">
       <div class="topbar-search">
@@ -119,17 +128,6 @@
 
     <main class="panel main-panel">
       <div class="graph-wrap" id="graphWrap">
-        <div class="graph-overlay">
-          <div class="chip mode-chip graph-mode-toggle">
-            <span>全域</span>
-            <label class="mode-switch" title="切換全域／鄰近網路">
-              <input type="checkbox" id="graphModeSwitch" aria-label="切換全域與鄰近網路" />
-              <span class="mode-switch-slider"></span>
-              <span class="mode-switch-knob"></span>
-            </label>
-            <span>鄰近</span>
-          </div>
-        </div>
         <svg id="graphSvg"></svg>
         <div id="graphContextMenu" class="graph-context-menu hidden" role="menu" aria-hidden="true">
           <button id="newCardFromMapBtn" type="button" role="menuitem">新增卡片</button>
