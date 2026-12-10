@@ -2805,6 +2805,37 @@ function openCardModal(nodeId) {
       state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
     }
 
+    function updateOutgoingLinks(card) {
+      // Preserve the same first-match alias semantics as a full rebuild.
+      const aliasToId = new Map();
+      for (const node of state.nodes) {
+        const filename = (node.path || '').split('/').pop() || '';
+        for (const value of [node.title,node.id,filename,filename.replace(/\.md$/i,'')]) {
+          const alias = normalizeLinkKey(value);
+          if (alias && !aliasToId.has(alias)) aliasToId.set(alias,node.id);
+        }
+      }
+      const old = new Set(card.outgoing || []);
+      const outgoing = (card.links || []).map(value => aliasToId.get(normalizeLinkKey(value)))
+        .filter(id => id && id !== card.id && state.nodeMap.has(id));
+      const affected = new Set([...old,...outgoing]);
+      card.outgoing = outgoing;
+      for (const id of affected) {
+        const target = state.nodeMap.get(id);
+        if (!target) continue;
+        target.incoming = (target.incoming || []).filter(source => source !== card.id);
+        for (const destination of outgoing) if (destination === id) target.incoming.push(card.id);
+        target.citeCount = target.incoming.length;
+        target.neighbors = new Set([...(target.incoming || []),...(target.outgoing || [])]);
+      }
+      card.neighbors = new Set([...(card.incoming || []),...outgoing]);
+      state.links = dedupeLinks([
+        ...state.links.filter(link => sourceId(link) !== card.id),
+        ...outgoing.map(id => ({source:card.id,target:id,kind:'internal'}))
+      ]);
+      state.visibleLinks = getVisibleLinks(state.links,state.nodeMap);
+    }
+
     function getStableAngleFromId(id = '') {
       const text = String(id || '');
       let hash = 0;
@@ -3069,7 +3100,8 @@ function openCardModal(nodeId) {
           scheduleFirebaseCardSave(node);
           return;
         }
-        rebuildLinkState();
+        if (previousTitle === node.title) updateOutgoingLinks(node);
+        else rebuildLinkState();
         const outgoingIds = new Set(node.outgoing);
         const addedLinks = [...outgoingIds].filter(id => !previousOutgoingIds.has(id));
         const removedLinks = [...previousOutgoingIds].filter(id => !outgoingIds.has(id));
