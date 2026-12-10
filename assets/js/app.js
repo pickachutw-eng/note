@@ -455,32 +455,33 @@ function applyTypeDynamics(nodes) {
 function createConceptRepelForce() {
   let nodes = [];
   function force(alpha) {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const a = nodes[i];
-      if (a.type !== 'concept') continue;
-      for (let j = i + 1; j < nodes.length; j += 1) {
-        const b = nodes[j];
-        if (b.type !== 'concept') continue;
-        let dx = (b.x || 0) - (a.x || 0);
-        let dy = (b.y || 0) - (a.y || 0);
-        let dist2 = dx * dx + dy * dy;
-        if (!dist2) {
-          dx = (Math.random() - 0.5) * 0.01;
-          dy = (Math.random() - 0.5) * 0.01;
-          dist2 = dx * dx + dy * dy;
+    const points = nodes.filter(n => n.type === 'concept').map((node, index) => ({
+      node, index, x: node.x || 0, y: node.y || 0, radius: getNodeRadiusByType(node)
+    }));
+    const maxRadius = points.reduce((max,p) => Math.max(max,p.radius),0);
+    const tree = d3.quadtree(points, p => p.x, p => p.y);
+    for (const a of points) {
+      const reach = a.radius + maxRadius + 70;
+      tree.visit((quad,x0,y0,x1,y1) => {
+        if (x0 > a.x+reach || x1 < a.x-reach || y0 > a.y+reach || y1 < a.y-reach) return true;
+        if (!quad.length) {
+          for (let leaf = quad; leaf; leaf = leaf.next) {
+            const b = leaf.data;
+            if (b.index <= a.index) continue;
+            let dx = b.x-a.x, dy = b.y-a.y;
+            if (!dx && !dy) { dx = 0.005; dy = 0.005; }
+            const target = a.radius+b.radius+70;
+            const dist2 = dx*dx+dy*dy;
+            if (dist2 >= target*target) continue;
+            const dist = Math.sqrt(dist2);
+            const strength = (target-dist)/target*0.22*alpha;
+            const vx = dx/dist*strength, vy = dy/dist*strength;
+            b.node.vx += vx; b.node.vy += vy;
+            a.node.vx -= vx; a.node.vy -= vy;
+          }
         }
-        const dist = Math.sqrt(dist2);
-        const target = getNodeRadiusByType(a) + getNodeRadiusByType(b) + 70;
-        if (dist < target) {
-          const strength = (target - dist) / target * 0.22 * alpha;
-          const ux = dx / dist;
-          const uy = dy / dist;
-          b.vx += ux * strength;
-          b.vy += uy * strength;
-          a.vx -= ux * strength;
-          a.vy -= uy * strength;
-        }
-      }
+        return false;
+      });
     }
   }
   force.initialize = _ => { nodes = _ || []; };
@@ -490,10 +491,17 @@ function createConceptRepelForce() {
 const firebaseLayoutKey = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
 let layoutStorageKey = firebaseLayoutKey;
 
+let layoutCacheKey = null, layoutCacheRaw = null, layoutCache = null;
 function readLayout() {
   if (!layoutStorageKey) return new Map();
   try {
-    return new Map(Object.entries(JSON.parse(localStorage.getItem(layoutStorageKey) || '{}')));
+    const raw = localStorage.getItem(layoutStorageKey) || '{}';
+    if (layoutCacheKey !== layoutStorageKey || layoutCacheRaw !== raw || !layoutCache) {
+      layoutCache = new Map(Object.entries(JSON.parse(raw)));
+      layoutCacheKey = layoutStorageKey;
+      layoutCacheRaw = raw;
+    }
+    return layoutCache;
   } catch (error) {
     return new Map();
   }
@@ -513,7 +521,11 @@ function saveLayout(nodes, removedNode = null) {
     for (const node of nodes) {
       if (hasPosition(node)) positions.set(layoutId(node), [node.x, node.y]);
     }
-    localStorage.setItem(layoutStorageKey, JSON.stringify(Object.fromEntries(positions)));
+    const raw = JSON.stringify(Object.fromEntries(positions));
+    localStorage.setItem(layoutStorageKey, raw);
+    layoutCacheKey = layoutStorageKey;
+    layoutCacheRaw = raw;
+    layoutCache = positions;
   } catch (error) {
     console.warn('無法儲存卡片地圖位置', error);
   }
@@ -938,11 +950,15 @@ function dedupeLinks(links) {
       updateCenterChip();
     }
 
+    const searchCache = new WeakMap();
     function matchesQuery(node, q) {
-      return [node.title, node.content, node.folder, ...(node.tags || [])]
-        .join(' ')
-        .toLowerCase()
-        .includes(q);
+      const tags = (node.tags || []).join(' ');
+      let cached = searchCache.get(node);
+      if (!cached || cached.title !== node.title || cached.content !== node.content || cached.folder !== node.folder || cached.tags !== tags) {
+        cached = {title:node.title, content:node.content, folder:node.folder, tags, text:[node.title,node.content,node.folder,tags].join(' ').toLowerCase()};
+        searchCache.set(node,cached);
+      }
+      return cached.text.includes(q);
     }
 
     function nodeIsHighlighted(node) {
@@ -993,13 +1009,31 @@ function dedupeLinks(links) {
           return g;
         });
 
+      let dragFrame = 0;
+      const movedNodes = new Set();
+      const flushDrag = () => {
+        dragFrame = 0;
+        const incident = d => movedNodes.has(sourceId(d)) || movedNodes.has(targetId(d));
+        nodeSel.filter(d => movedNodes.has(d.id)).attr('transform', d => `translate(${d.x},${d.y})`);
+        linkSel.filter(incident).each(function(d) {
+          const p = getLinkEndpoints(d);
+          d3.select(this).attr('x1',p.x1).attr('y1',p.y1).attr('x2',p.x2).attr('y2',p.y2);
+        });
+        arrowSel.filter(incident).attr('points', getArrowPoints);
+        movedNodes.clear();
+      };
       nodeSel.call(d3.drag()
         .on('drag', (event, node) => {
           node.x = event.x;
           node.y = event.y;
-          tickGraph();
+          movedNodes.add(node.id);
+          if (!dragFrame) dragFrame = requestAnimationFrame(flushDrag);
         })
-        .on('end', dragEnded));
+        .on('end', (event,node) => {
+          if (dragFrame) cancelAnimationFrame(dragFrame);
+          flushDrag();
+          dragEnded(event,node);
+        }));
 
       nodeSel.select('.node-shape')
         .attr('d', d => {
@@ -1023,7 +1057,10 @@ function dedupeLinks(links) {
         .classed('type-judgment', d => d.type === 'judgment')
         .on('click', (event, d) => {
           event.stopPropagation();
-          selectNode(d.id, false);
+          if (event.shiftKey && workspace.active && workspace.active !== d.id) {
+            if (!workspace.tabs.includes(d.id)) workspace.tabs.push(d.id);
+            workspace.compare=d.id;persistWorkspace();renderWorkspace();
+          } else selectNode(d.id, false);
         })
         .on('mouseenter', function(event, d) {
           d3.select(this.parentNode).classed('hovering', true);
@@ -1245,13 +1282,104 @@ function dedupeLinks(links) {
       }
     }
 
-    function selectNode(nodeId, openModal = false) {
-      state.selectedNodeId = nodeId;
-      renderDetail(nodeId);
-      if (openModal) openCardModal(nodeId);
-      focusNode(nodeId);
-    }
-
+    let workspace = {tabs:[], recent:[], edited:[], favorites:[], history:[], cursor:-1, active:null, compare:null};
+let workspaceBar, comparePane, workspaceMenu, workspaceToggle;
+function workspaceKey() { return 'cardMapWorkspace:v1:' + layoutStorageKey; }
+function persistWorkspace() {
+  try { localStorage.setItem(workspaceKey(), JSON.stringify(workspace)); } catch (_) {}
+}
+function restoreWorkspace() {
+  const empty = {tabs:[],recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,compare:null};
+  try { workspace = {...empty,...JSON.parse(localStorage.getItem(workspaceKey()) || '{}')}; } catch (_) { workspace = empty; }
+  for (const key of ['tabs','recent','edited','favorites','history']) {
+    workspace[key] = Array.isArray(workspace[key]) ? workspace[key].filter(id => state.nodeMap.has(id)) : [];
+  }
+  workspace.cursor = workspace.history.lastIndexOf(workspace.active);
+  if (!state.nodeMap.has(workspace.compare)) workspace.compare = null;
+  if (state.nodeMap.has(workspace.active)) selectNode(workspace.active,false,true);
+  else { workspace.active = null; renderWorkspace(); }
+}
+function workspaceButton(label, action, title = label) {
+  const button = document.createElement('button');
+  button.type = 'button'; button.textContent = label; button.title = title;
+  button.addEventListener('click',action); return button;
+}
+function recordWorkspaceEdit(id) {
+  workspace.edited = [id,...workspace.edited.filter(x => x !== id)].slice(0,50);
+  persistWorkspace();
+}
+function renderWorkspace() {
+  if (!workspaceBar) return;
+  workspaceBar.replaceChildren();
+  const controls = document.createElement('div'); controls.className = 'workspace-controls';
+  controls.append(workspaceButton('‹',()=>navigateWorkspace(-1),'上一張卡片'),workspaceButton('›',()=>navigateWorkspace(1),'下一張卡片'),
+    workspaceButton(workspace.favorites.includes(workspace.active)?'★':'☆',()=>{
+      const id = workspace.active; if (!id) return;
+      workspace.favorites = workspace.favorites.includes(id)?workspace.favorites.filter(x=>x!==id):[id,...workspace.favorites];
+      persistWorkspace(); renderWorkspace();
+    },'收藏目前卡片'),workspaceButton('最近／收藏',()=>{workspaceMenu.hidden=!workspaceMenu.hidden;}),workspaceButton('收合',()=>setWorkspaceCollapsed(true)));
+  workspaceBar.append(controls);
+  const tabs = document.createElement('div'); tabs.className='workspace-tabs';
+  for (const id of workspace.tabs) {
+    const node=state.nodeMap.get(id); if (!node) continue;
+    const tab=document.createElement('span'); tab.className='workspace-tab'+(id===workspace.active?' active':'');
+    tab.draggable=true;
+    tab.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/x-card-tab',id);});
+    tab.addEventListener('dragover',e=>e.preventDefault());
+    tab.addEventListener('drop',e=>{e.preventDefault();const from=e.dataTransfer.getData('text/x-card-tab');if(!workspace.tabs.includes(from)||from===id)return;const next=workspace.tabs.filter(x=>x!==from);next.splice(next.indexOf(id),0,from);workspace.tabs=next;persistWorkspace();renderWorkspace();});
+    tab.append(workspaceButton(node.title,()=>selectNode(id),'切換卡片'),workspaceButton('⇄',()=>{workspace.compare=id;persistWorkspace();renderWorkspace();},'並列預覽'),workspaceButton('×',()=>{
+      workspace.tabs=workspace.tabs.filter(x=>x!==id);
+      if(workspace.compare===id)workspace.compare=null;
+      if(workspace.active===id){const next=workspace.tabs.at(-1);if(next){selectNode(next);return;}workspace.active=null;state.selectedNodeId=null;cleanupDetail();els.detailPanel.replaceChildren();}
+      persistWorkspace();renderWorkspace();
+    },'關閉分頁'));tabs.append(tab);
+  }
+  workspaceBar.append(tabs);
+  workspaceMenu.replaceChildren();
+  for(const [label,ids] of [['收藏',workspace.favorites],['最近閱讀',workspace.recent],['最近編輯',workspace.edited]]) {
+    const heading=document.createElement('strong');heading.textContent=label;workspaceMenu.append(heading);
+    for(const id of ids.slice(0,15)){const node=state.nodeMap.get(id);if(node)workspaceMenu.append(workspaceButton(node.title,()=>{workspaceMenu.hidden=true;selectNode(id);}));}
+  }
+  const compare=state.nodeMap.get(workspace.compare);
+  comparePane.hidden=!compare || workspace.compare===workspace.active;
+  comparePane.replaceChildren();
+  if(!comparePane.hidden){
+    const heading=document.createElement('div');heading.className='workspace-controls';
+    const title=document.createElement('strong');title.textContent=compare.title;
+    heading.append(title,workspaceButton('編輯此卡',()=>{const old=workspace.active;workspace.compare=old;selectNode(compare.id);}),workspaceButton('×',()=>{workspace.compare=null;persistWorkspace();renderWorkspace();}));
+    const body=document.createElement('div');body.className='workspace-preview';body.innerHTML=renderMarkdown(stripLeadingTitleHeading(getBodyAfterMeta(compare.rawContent||''),compare.title));
+    comparePane.append(heading,body);bindRenderedCardLinks(body);
+  }
+}
+function navigateWorkspace(delta) {
+  const next=workspace.cursor+delta;
+  if(next<0||next>=workspace.history.length)return;
+  workspace.cursor=next;selectNode(workspace.history[next],false,true);
+}
+function setWorkspaceCollapsed(collapsed) {
+  els.detailPanel.hidden=collapsed;workspaceBar.hidden=collapsed;comparePane.hidden=collapsed||!workspace.compare||workspace.compare===workspace.active;
+  workspaceMenu.hidden=true;workspaceToggle.hidden=!collapsed;
+  if(els.columnResizer)els.columnResizer.hidden=collapsed;
+  els.app.classList.toggle('workspace-collapsed',collapsed);
+  handleResize();
+}
+function initWorkspace() {
+  workspaceBar=document.createElement('div');workspaceBar.className='workspace-bar';
+  workspaceMenu=document.createElement('div');workspaceMenu.className='workspace-menu';workspaceMenu.hidden=true;
+  comparePane=document.createElement('section');comparePane.className='workspace-compare';comparePane.hidden=true;
+  workspaceToggle=workspaceButton('展開卡片區',()=>setWorkspaceCollapsed(false));workspaceToggle.className='workspace-toggle';workspaceToggle.hidden=true;
+  els.detailPanel.before(workspaceBar,workspaceMenu);els.detailPanel.after(comparePane);document.body.append(workspaceToggle);
+  renderWorkspace();
+}
+function selectNode(nodeId, openModal = false, fromHistory = false) {
+  if(!state.nodeMap.has(nodeId))return;
+  if(!workspace.tabs.includes(nodeId))workspace.tabs.push(nodeId);
+  if(!fromHistory && workspace.active!==nodeId){workspace.history=workspace.history.slice(0,workspace.cursor+1);workspace.history.push(nodeId);workspace.history=workspace.history.slice(-100);workspace.cursor=workspace.history.length-1;}
+  workspace.active=nodeId;workspace.recent=[nodeId,...workspace.recent.filter(x=>x!==nodeId)].slice(0,50);
+  state.selectedNodeId=nodeId;
+  if(workspaceBar?.hidden)setWorkspaceCollapsed(false);
+  renderDetail(nodeId);renderWorkspace();persistWorkspace();focusNode(nodeId);
+}
 
 function bindRenderedCardLinks(root) {
   if (!root) return;
@@ -1418,9 +1546,16 @@ function insertHtmlAtCurrentSelection(html){
   if (!html) return;
   document.execCommand('insertHTML', false, html);
 }
+let disposeDetail = () => {};
+function cleanupDetail() { disposeDetail(); disposeDetail = () => {}; }
 function renderDetail(nodeId) {
+  cleanupDetail();
+  const lifecycle = new AbortController();
+  const signal = lifecycle.signal;
+  disposeDetail = () => lifecycle.abort();
   const node = state.nodeMap.get(nodeId);
   if (!node) {
+    cleanupDetail();
     els.detailPanel.innerHTML = '<div class="empty">找不到卡片。</div>';
     return;
   }
@@ -1524,6 +1659,7 @@ function renderDetail(nodeId) {
   const contentPreviewBtn = document.getElementById('contentPreviewBtn');
 
   const syncWysiwygToMarkdown = () => {
+    if (signal.aborted) return;
     if (!contentInput || !contentPreview) return;
     const markdown = editorPlainTextToMarkdown(contentPreview);
     contentInput.value = markdown;
@@ -1559,6 +1695,7 @@ function renderDetail(nodeId) {
     return null;
   };
   const showFloatingToolbarForSelection = () => {
+    if (signal.aborted) return;
     if (!contentEditorPanel || !contentPreview || contentPreview.getAttribute('contenteditable') !== 'true') return;
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !selectionInsidePreview()) { hideFloatingToolbar(); return; }
@@ -1642,14 +1779,14 @@ function renderDetail(nodeId) {
   document.addEventListener('selectionchange', () => {
     if (!contentPreview || contentPreview.getAttribute('contenteditable') !== 'true') return;
     setTimeout(showFloatingToolbarForSelection, 0);
-  });
+  }, { signal });
   document.addEventListener('mousedown', e => {
     if (!contentEditorPanel || !contentPreview) return;
     if (contentEditorPanel.contains(e.target) || contentPreview.contains(e.target)) return;
     hideFloatingToolbar();
-  });
-  window.addEventListener('scroll', hideFloatingToolbar, true);
-  window.addEventListener('resize', hideFloatingToolbar);
+  }, { signal });
+  window.addEventListener('scroll', hideFloatingToolbar, { capture: true, signal });
+  window.addEventListener('resize', hideFloatingToolbar, { signal });
   contentEditorPanel?.querySelectorAll('[data-wysiwyg]').forEach(btn=>btn.addEventListener('click',()=>{restoreWysiwygSelection();contentPreview?.focus();runWysiwygCommand(btn.dataset.wysiwyg,btn.dataset.value||null);syncWysiwygToMarkdown();setTimeout(showFloatingToolbarForSelection,0);}));
 
 
@@ -1660,6 +1797,12 @@ function renderDetail(nodeId) {
   mentionPopover.className = 'card-mention-popover';
   mentionPopover.setAttribute('aria-hidden', 'true');
   document.body.appendChild(mentionPopover);
+  signal.addEventListener('abort', () => {
+    hideFloatingToolbar();
+    savedWysiwygRange = null;
+    contentEditorPanel?.remove();
+    mentionPopover.remove();
+  }, { once: true });
 
   const getTextOffsetRange = (root, start, end) => {
     const range = document.createRange();
@@ -1741,6 +1884,7 @@ function renderDetail(nodeId) {
   };
 
   const updateMentionPopover = () => {
+    if (signal.aborted) return;
     const info = getCaretMentionInfo();
     if (!info) { hideMentionPopover(); return; }
     const q = info.query.trim().toLowerCase();
@@ -2159,6 +2303,7 @@ function openCardModal(nodeId) {
       updateStats();
       updateCenterChip();
       updateModeChip();
+      cleanupDetail();
       els.detailPanel.innerHTML = '<div class="empty">尚未選取卡片。匯入資料後，點擊圖上的節點即可在右欄查看內容。</div>';
       state.gLinks.selectAll('*').remove();
       state.gNodes.selectAll('*').remove();
@@ -2168,8 +2313,10 @@ function openCardModal(nodeId) {
     async function readFilesFromInput(fileList) {
       try {
         const mdFiles = [...fileList].filter(file => file.name.toLowerCase().endsWith('.md'));
+        cleanupDetail();
         els.detailPanel.innerHTML = `<div class="empty">正在讀取 ${mdFiles.length} 張 Markdown 卡片……</div>`;
         if (!mdFiles.length) {
+          cleanupDetail();
           els.detailPanel.innerHTML = '<div class="empty">沒有讀到 .md 卡片檔案。請確認選取的是包含 Markdown 卡片的資料夾。</div>';
           return;
         }
@@ -2180,11 +2327,14 @@ function openCardModal(nodeId) {
         }))));
         const folder = results[0].webkitRelativePath.split('/')[0];
         parseCards(results, 'cardMapLayout:v1:folder:' + folder);
+        restoreWorkspace();
         if (!results.length) {
+          cleanupDetail();
           els.detailPanel.innerHTML = '<div class="empty">沒有可載入的卡片。</div>';
         }
       } catch (error) {
         console.error('讀取卡片失敗：', error);
+        cleanupDetail();
         els.detailPanel.innerHTML = `<div class="empty">讀取卡片時發生錯誤：${escapeHtml(error?.message || String(error))}</div>`;
         alert(`讀取卡片時發生錯誤：${error?.message || error}`);
       }
@@ -2750,6 +2900,37 @@ function openCardModal(nodeId) {
       state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
     }
 
+    function updateOutgoingLinks(card) {
+      // Preserve the same first-match alias semantics as a full rebuild.
+      const aliasToId = new Map();
+      for (const node of state.nodes) {
+        const filename = (node.path || '').split('/').pop() || '';
+        for (const value of [node.title,node.id,filename,filename.replace(/\.md$/i,'')]) {
+          const alias = normalizeLinkKey(value);
+          if (alias && !aliasToId.has(alias)) aliasToId.set(alias,node.id);
+        }
+      }
+      const old = new Set(card.outgoing || []);
+      const outgoing = (card.links || []).map(value => aliasToId.get(normalizeLinkKey(value)))
+        .filter(id => id && id !== card.id && state.nodeMap.has(id));
+      const affected = new Set([...old,...outgoing]);
+      card.outgoing = outgoing;
+      for (const id of affected) {
+        const target = state.nodeMap.get(id);
+        if (!target) continue;
+        target.incoming = (target.incoming || []).filter(source => source !== card.id);
+        for (const destination of outgoing) if (destination === id) target.incoming.push(card.id);
+        target.citeCount = target.incoming.length;
+        target.neighbors = new Set([...(target.incoming || []),...(target.outgoing || [])]);
+      }
+      card.neighbors = new Set([...(card.incoming || []),...outgoing]);
+      state.links = dedupeLinks([
+        ...state.links.filter(link => sourceId(link) !== card.id),
+        ...outgoing.map(id => ({source:card.id,target:id,kind:'internal'}))
+      ]);
+      state.visibleLinks = getVisibleLinks(state.links,state.nodeMap);
+    }
+
     function getStableAngleFromId(id = '') {
       const text = String(id || '');
       let hash = 0;
@@ -2779,21 +2960,108 @@ function openCardModal(nodeId) {
       };
     }
 
+    const pendingCardSaves = new Map();
+    const draftPrefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
+    let saveStatusButton;
+    function draftKeys() {
+      try { return Object.keys(localStorage).filter(key => key.startsWith(draftPrefix)); }
+      catch (_) { return []; }
+    }
+    function refreshSaveStatus() {
+      if (!saveStatusButton) return;
+      const entries = [...pendingCardSaves.values()];
+      const failed = entries.filter(entry => entry.failed).length;
+      const drafts = draftKeys().length;
+      saveStatusButton.textContent = failed ? '儲存失敗（' + failed + '）· 重試' :
+        entries.length ? '儲存中（' + entries.length + '）' :
+        drafts ? '有本機草稿（' + drafts + '）' : '無待儲存修改';
+      saveStatusButton.title = '點擊重試失敗的儲存，或匯出尚未確認的本機草稿';
+    }
+    function queueCardSave(key, delay) {
+      if (firebaseSaveTimers.has(key)) clearTimeout(firebaseSaveTimers.get(key));
+      firebaseSaveTimers.set(key, setTimeout(() => {
+        firebaseSaveTimers.delete(key);
+        flushCardSave(key);
+      }, delay));
+    }
+    async function flushCardSave(key) {
+      const entry = pendingCardSaves.get(key);
+      if (!entry || entry.running) return;
+      entry.running = true;
+      entry.failed = false;
+      refreshSaveStatus();
+      try {
+        await getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key).update(entry.payload);
+        if (pendingCardSaves.get(key) === entry) {
+          pendingCardSaves.delete(key);
+          try {
+            if (localStorage.getItem(draftPrefix + key) === entry.serialized)
+              localStorage.removeItem(draftPrefix + key);
+          } catch (_) {}
+        }
+      } catch (error) {
+        console.error('Firebase 即時儲存失敗：', error);
+        entry.failed = true;
+        entry.attempts++;
+      } finally {
+        entry.running = false;
+        const latest = pendingCardSaves.get(key);
+        if (latest && latest !== entry) {
+          latest.running = false;
+          queueCardSave(key, 0);
+        } else if (latest && latest.failed && latest.attempts < 4) {
+          queueCardSave(key, Math.min(30000, 1000 * 2 ** latest.attempts));
+        }
+        refreshSaveStatus();
+      }
+    }
     function scheduleFirebaseCardSave(node, delay = 420) {
       if (!node) return;
       const key = escapeFirebaseKey(node.firebaseKey || node.id);
       node.firebaseKey = key;
-      if (firebaseSaveTimers.has(key)) clearTimeout(firebaseSaveTimers.get(key));
-      const timer = setTimeout(async () => {
-        firebaseSaveTimers.delete(key);
-        try {
-          const db = getFirebaseDatabase();
-          await db.ref(`${FIREBASE_CARDS_PATH}/${key}`).update(buildFirebasePayload(node));
-        } catch (error) {
-          console.error('Firebase 即時儲存失敗：', error);
+      recordWorkspaceEdit(node.id);
+      const payload = buildFirebasePayload(node);
+      const serialized = JSON.stringify(payload);
+      const previous = pendingCardSaves.get(key);
+      const entry = { payload, serialized, running: !!previous?.running, failed: false, attempts: 0 };
+      pendingCardSaves.set(key, entry);
+      try { localStorage.setItem(draftPrefix + key, serialized); }
+      catch (error) { console.warn('本機草稿備份失敗', error); }
+      if (!entry.running) queueCardSave(key, delay);
+      refreshSaveStatus();
+    }
+    function initSaveStatus() {
+      saveStatusButton = document.createElement('button');
+      saveStatusButton.type = 'button';
+      saveStatusButton.setAttribute('aria-live', 'polite');
+      saveStatusButton.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:1000;padding:6px 10px;font-size:12px;';
+      document.body.appendChild(saveStatusButton);
+      saveStatusButton.addEventListener('click', () => {
+        for (const [key, entry] of pendingCardSaves) {
+          if (entry.failed && !entry.running) { entry.attempts = 0; queueCardSave(key, 0); }
         }
-      }, delay);
-      firebaseSaveTimers.set(key, timer);
+        const drafts = {};
+        for (const key of draftKeys()) {
+          try { drafts[key.slice(draftPrefix.length)] = JSON.parse(localStorage.getItem(key)); } catch (_) {}
+        }
+        if (Object.keys(drafts).length && confirm('是否匯出本機未確認草稿？不會覆蓋 Firebase 資料。')) {
+          const url = URL.createObjectURL(new Blob([JSON.stringify(drafts, null, 2)], {type:'application/json'}));
+          const link = document.createElement('a');
+          link.href = url; link.download = 'card-drafts-' + Date.now() + '.json'; link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+      });
+      window.addEventListener('online', () => {
+        for (const [key, entry] of pendingCardSaves) {
+          if (!entry.running) { entry.attempts = 0; queueCardSave(key, 0); }
+        }
+      });
+      window.addEventListener('beforeunload', event => {
+        if (!pendingCardSaves.size) return;
+        event.preventDefault();
+        event.returnValue = '';
+      });
+      refreshSaveStatus();
     }
 
     function renameNodeId(node, nextId) {
@@ -2914,11 +3182,22 @@ function openCardModal(nodeId) {
         node.rawContent = setMetaValue(node.rawContent || '', 'domain', rawValue);
       } else if (field === 'content') {
         const previousOutgoingIds = new Set(node.outgoing);
+        const previousLinks = JSON.stringify(node.links || []);
+        const previousTitle = node.title;
+        const previousRaw = node.rawContent;
         node.rawContent = setBodyContent(node.rawContent || '', node.title, value);
         node.title = extractTitle(node.rawContent || '', node.id) || node.title || '未命名卡片';
         node.links = extractInternalLinks(node.rawContent || '');
         node.refCount = node.links.length;
-        rebuildLinkState();
+        if (node.rawContent === previousRaw) return;
+        if (previousLinks === JSON.stringify(node.links) && previousTitle === node.title) {
+          node.content = getBodyAfterMeta(node.rawContent || '');
+          if (state.searchQuery.trim()) applyFiltersAndRender();
+          scheduleFirebaseCardSave(node);
+          return;
+        }
+        if (previousTitle === node.title) updateOutgoingLinks(node);
+        else rebuildLinkState();
         const outgoingIds = new Set(node.outgoing);
         const addedLinks = [...outgoingIds].filter(id => !previousOutgoingIds.has(id));
         const removedLinks = [...previousOutgoingIds].filter(id => !outgoingIds.has(id));
@@ -2956,9 +3235,9 @@ function openCardModal(nodeId) {
       if (!confirmed) return;
 
       const key = escapeFirebaseKey(node.firebaseKey || node.id);
-      if (firebaseSaveTimers.has(key)) {
-        clearTimeout(firebaseSaveTimers.get(key));
-        firebaseSaveTimers.delete(key);
+      if (pendingCardSaves.has(key)) {
+        alert('此卡片仍有未確認的儲存，請先完成儲存再刪除。');
+        return;
       }
 
       try {
@@ -2990,6 +3269,7 @@ function openCardModal(nodeId) {
       updateStats();
       updateCenterChip();
       hideTooltip();
+      cleanupDetail();
       els.detailPanel.innerHTML = '<div class="empty">卡片已刪除。</div>';
       alert('卡片已刪除。');
     }
@@ -3076,6 +3356,7 @@ function openCardModal(nodeId) {
       try {
         btn.disabled = true;
         btn.textContent = '讀取 Firebase 中…';
+        cleanupDetail();
         els.detailPanel.innerHTML = '<div class="empty">正在讀取 Firebase Realtime Database 卡片庫……</div>';
 
         const db = getFirebaseDatabase();
@@ -3085,16 +3366,20 @@ function openCardModal(nodeId) {
 
         if (!files.length) {
           clearAll();
+          cleanupDetail();
           els.detailPanel.innerHTML = `<div class="empty">Firebase 路徑 /${escapeHtml(FIREBASE_CARDS_PATH)} 沒有讀到卡片資料。</div>`;
           return;
         }
 
         parseCards(files, firebaseLayoutKey);
+        cleanupDetail();
         els.detailPanel.innerHTML = `<div class="empty">已從 Firebase Realtime Database 載入 ${files.length} 張卡片。點擊圖上的節點即可在右欄查看內容。</div>`;
-        openCardListModal();
+        restoreWorkspace();
+        if (!workspace.active) openCardListModal();
       } catch (error) {
         console.error('讀取 Firebase 卡片庫失敗：', error);
         const message = error?.message || String(error);
+        cleanupDetail();
         els.detailPanel.innerHTML = `<div class="empty">讀取 Firebase 卡片庫時發生錯誤：${escapeHtml(message)}</div>`;
         alert(`讀取 Firebase 卡片庫時發生錯誤：${message}`);
       } finally {
@@ -3259,6 +3544,7 @@ function openCardModal(nodeId) {
     }
 
     function bindEvents() {
+      let searchTimer;
       els.folderInput.addEventListener('change', async (e) => {
         if (!e.target.files?.length) return;
         await readFilesFromInput(e.target.files);
@@ -3305,7 +3591,8 @@ function openCardModal(nodeId) {
 
       els.searchInput.addEventListener('input', (e) => {
         state.searchQuery = e.target.value || '';
-        applyFiltersAndRender();
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(applyFiltersAndRender, 120);
       });
 
       els.filterMode.addEventListener('change', (e) => {
@@ -3344,6 +3631,8 @@ function openCardModal(nodeId) {
 
     initGraph();
     bindEvents();
+    initSaveStatus();
+    initWorkspace();
     initColumnResizer();
     restoreDetailWidth();
     updateCenterChip();
