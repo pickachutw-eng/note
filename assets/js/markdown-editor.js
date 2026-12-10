@@ -92,3 +92,14 @@ export function createRenderCache(render,{maxEntries=120,maxChars=2000000}={}){
   }
   return {get,clear(){entries.clear();size=0;},delete(key){const x=entries.get(key);if(x){size-=x.size;entries.delete(key);}}};
 }
+
+export function replaceMeta(raw,key,value){
+  if(!/^[A-Za-z][A-Za-z0-9_-]*$/.test(key))throw Error('Invalid metadata key');
+  const {meta,body}=splitFrontmatter(raw);
+  const val=String(value??'').replace(/[\r\n]+/g,' ').trim();
+  const lines=meta?meta.replace(/\n$/,'').split('\n').slice(1,-1):[];
+  const index=lines.findIndex(line=>new RegExp('^'+key+'[ \t]*:','i').test(line));
+  if(index>=0)lines[index]=key+': '+val;else lines.push(key+': '+val);
+  return '---\n'+lines.join('\n')+'\n---\n'+body;
+}
+export function safeDecode(value){try{return decodeURIComponent(String(value||''));}catch(_){return String(value||'');}}

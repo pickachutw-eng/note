@@ -1,8 +1,8 @@
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
 import { state } from './state.js';
-import { createWindowManager } from './window-manager.js?v=1.3.3';
-import {editorToMarkdown,splitFrontmatter,editableBody,replaceBody,createRenderCache} from './markdown-editor.js?v=1.3.3';
+import { createWindowManager } from './window-manager.js?v=1.3.3.1';
+import {editorToMarkdown,splitFrontmatter,editableBody,replaceBody,createRenderCache,replaceMeta,safeDecode} from './markdown-editor.js?v=1.3.3.1';
 
 function initGraph() {
       const svg = d3.select('#graphSvg');
@@ -286,18 +286,18 @@ function extractFirstMarkdownH1(content) {
       const text = String(content || '');
       const links = [];
 
-      const markdownLinkMatches = [...text.matchAll(/\[([^\[\]\n]+)\]\((.+?\.md(?:#.+?)?)\)/gi)];
+      const markdownLinkMatches = [...text.matchAll(/\[([^\[\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(?:\s+"[^"\n]*")?\)/gi)];
       markdownLinkMatches.forEach(m => {
-        const href = String(m[2] || '').replace(/\\([()])/g, '$1').split('#')[0].trim();
+        const href = String(m[2] || '').replace(/^<|>$/g,'').replace(/\\([()])/g, '$1').split('#')[0].trim();
         const fileName = href.split('/').pop() || '';
-        const value = normalizeTitle(decodeURIComponent(fileName));
+        const value = normalizeTitle(safeDecode(fileName));
         if (value) links.push(value);
       });
 
       const directMdMatches = [...text.matchAll(/\[([^\[\]\n]+?\.md)\]/gi)];
       directMdMatches.forEach(m => {
         const fileName = String(m[1] || '').split('/').pop() || '';
-        const value = normalizeTitle(decodeURIComponent(fileName));
+        const value = normalizeTitle(safeDecode(fileName));
         if (value) links.push(value);
       });
 
@@ -313,17 +313,11 @@ function extractFirstMarkdownH1(content) {
     function getBodyAfterMeta(content){return splitFrontmatter(content).body.trim();}
     function stripLeadingTitleHeading(content,title){return editableBody(String(content||'').trim(),title).trim();}
 
-    function parseMetaValue(content, key) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n');
-      const metaBlock = normalized.includes('\n---')
-        ? normalized.split('\n---')[0]
-        : normalized;
-      const line = metaBlock
-        .split('\n')
-        .map(line => line.trim())
-        .find(line => new RegExp(`^${key}\s*:`).test(line));
-      if (!line) return '';
-      return line.replace(new RegExp(`^${key}\s*:`), '').trim().replace(/^['"]|['"]$/g, '');
+    function parseMetaValue(content,key){
+      const {meta}=splitFrontmatter(content);
+      if(!meta)return '';
+      const line=meta.split('\n').find(line=>new RegExp('^'+escapeRegExp(key)+'[ \t]*:','i').test(line));
+      return line?line.slice(line.indexOf(':')+1).trim().replace(/^['"]|['"]$/g,''):'';
     }
 
     function stripFrontmatter(content) {
@@ -1338,6 +1332,8 @@ function dedupeLinks(links) {
 let workspaceBar,workspaceMenu,workspaceToggle,windowManager;
 let previewId=null,previewTimer=null,previewFrame=null,restoringWorkspace=false;
 const previewCache=createRenderCache(renderMarkdown);
+let previewSignature=null;
+function getPreviewSignature(node){return JSON.stringify([node.rawContent,node.title,node.type,node.folder,(node.incoming||[]).map(id=>[id,state.nodeMap.get(id)?.title])]);}
 const editorViews=new Map();let editorRefreshFrame=null;
 function refreshOpenEditors(){
   if(editorRefreshFrame!==null)return;
@@ -1374,7 +1370,7 @@ function recordWorkspaceEdit(id){
 }
 function queuePreviewRefresh(){
   if(previewFrame!==null)return;
-  previewFrame=requestAnimationFrame(()=>{previewFrame=null;if(previewId&&state.nodeMap.has(previewId))renderCardPreview(previewId,true,false);});
+  previewFrame=requestAnimationFrame(()=>{previewFrame=null;const node=state.nodeMap.get(previewId);if(node&&getPreviewSignature(node)!==previewSignature)renderCardPreview(previewId,true,false);});
 }
 function renderCardPreview(id,force=false,remember=true){
   const node=state.nodeMap.get(id);if(!node)return;
@@ -1383,10 +1379,10 @@ function renderCardPreview(id,force=false,remember=true){
     workspace.history=workspace.history.slice(0,workspace.cursor+1);
     if(workspace.history.at(-1)!==id)workspace.history.push(id);
     workspace.history=workspace.history.slice(-100);workspace.cursor=workspace.history.length-1;
-    persistWorkspace();
   }
   const same=previewId===id,scroll=els.detailPanel.scrollTop;previewId=id;workspace.preview=id;persistWorkspace();
   const raw=node.rawContent||'',title=extractFirstMarkdownH1(raw)||node.title||id;
+  previewSignature=getPreviewSignature(node);
   els.detailPanel.replaceChildren();
   const heading=document.createElement('h2');heading.className='map-preview-title';heading.textContent=title;
   const meta=document.createElement('div');meta.className='map-preview-meta';meta.textContent=[getTypeLabelByKey(node.type),parseMetaValue(raw,'domain')||node.folder,parseMetaValue(raw,'status')].filter(Boolean).join(' · ');
@@ -1447,7 +1443,7 @@ function selectNode(nodeId,openModal=false,fromHistory=false){
   windowManager.open(nodeId);persistWorkspace();
 }
 function cleanupDetail(){
-  clearTimeout(previewTimer);previewTimer=null;previewId=null;previewCache.clear();
+  clearTimeout(previewTimer);previewTimer=null;previewId=null;previewSignature=null;previewCache.clear();
   if(previewFrame!==null){cancelAnimationFrame(previewFrame);previewFrame=null;}
   const was=restoringWorkspace;restoringWorkspace=true;
   try{windowManager?.closeAll();}finally{restoringWorkspace=was;}
@@ -2468,7 +2464,7 @@ function openCardModal(nodeId) {
       const fileName = cleanHref.split('/').pop() || '';
       if (!fileName) return '';
       try {
-        return normalizeTitle(decodeURIComponent(fileName));
+        return normalizeTitle(safeDecode(fileName));
       } catch (_) {
         return normalizeTitle(fileName);
       }
@@ -2481,7 +2477,7 @@ function openCardModal(nodeId) {
       span.className = 'internal-card-link';
       span.dataset.target = target;
       if(source)span.dataset.mdSource=source;
-      span.textContent = `[${normalizeTitle(String(label || target))}]`;
+      span.textContent = `[${String(label || target).trim()}]`;
       return span;
     }
 
@@ -2513,7 +2509,7 @@ function openCardModal(nodeId) {
         const target = getMarkdownCardTargetFromHref(anchor.getAttribute('href') || '');
         if (target) {
           const href=anchor.getAttribute('href')||'',label=anchor.textContent||target;
-          const source='['+label.replace(/[\[\]]/g,'\\anchor.replaceWith(buildInternalCardLinkElement(target, anchor.textContent || target));')+']('+href+')';
+          const source='['+label.replace(/[\[\]]/g,'\\$&')+'](<'+href.replace(/>/g,'%3E')+'>)';
           anchor.replaceWith(buildInternalCardLinkElement(target,label,source));
           return;
         }
@@ -2680,13 +2676,13 @@ function openCardModal(nodeId) {
       out = out.replace(/\[([^\[\]\n]+)\]\((.+?\.md(?:#.+?)?)\)/gi, (_, label, href) => {
         const cleanHref = String(href || '').replace(/\\([()])/g, '$1').split('#')[0].trim();
         const fileName = cleanHref.split('/').pop() || '';
-        const target = normalizeTitle(decodeURIComponent(fileName));
+        const target = normalizeTitle(safeDecode(fileName));
         const cleanLabel = normalizeTitle(String(label || target));
         return `<span role="button" tabindex="0" class="internal-card-link" data-target="${escapeHtml(target)}">[${escapeHtml(cleanLabel)}]</span>`;
       });
       out = out.replace(/\[([^\[\]\n]+?\.md)\](?!\()/gi, (_, fileLabel) => {
         const fileName = String(fileLabel || '').split('/').pop() || '';
-        const target = normalizeTitle(decodeURIComponent(fileName));
+        const target = normalizeTitle(safeDecode(fileName));
         const cleanLabel = normalizeTitle(fileName);
         return `<span role="button" tabindex="0" class="internal-card-link" data-target="${escapeHtml(target)}">[${escapeHtml(cleanLabel)}]</span>`;
       });
@@ -2830,20 +2826,7 @@ function openCardModal(nodeId) {
       }).join('');
     }
 
-    function setMetaValue(content, key, value) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n');
-      const safeValue = String(value ?? '').trim();
-      const parts = normalized.includes('\n---') ? normalized.split('\n---') : [normalized, ''];
-      let metaBlock = parts[0] || '';
-      const rest = parts.length > 1 ? parts.slice(1).join('\n---') : '';
-      const linePattern = new RegExp(`^${key}\\s*:.*$`, 'im');
-      if (linePattern.test(metaBlock)) {
-        metaBlock = metaBlock.replace(linePattern, `${key}: ${safeValue}`);
-      } else {
-        metaBlock = `${metaBlock.trim()}\n${key}: ${safeValue}`.trim();
-      }
-      return rest ? `${metaBlock}\n---${rest}` : `${metaBlock}\n---\n`;
-    }
+    function setMetaValue(content,key,value){return replaceMeta(content,key,value);}
 
     function setLeadingTitle(content, title) {
       const normalized = String(content || '').replace(/\r\n?/g, '\n');
@@ -3113,8 +3096,9 @@ function openCardModal(nodeId) {
 
       text = text.replace(new RegExp('\\[\\[' + oldEsc + '(#[^\\]|]+)?(\\|[^\\]]+)?\\]\\]', 'g'), (_, anchor = '', alias = '') => '[[' + nextName + (anchor || '') + (alias || '') + ']]');
 
-      text = text.replace(/\[([^\]\n]+)\]\(([^)]+?\.md(?:#[^)]+)?)\)/gi, (match, label, href) => {
-        const cleanHref = String(href || '').replace(/\\([()])/g, '$1');
+      text = text.replace(/\[([^\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(\s+"[^"\n]*")?\)/gi, (match, label, href, linkTitle='') => {
+        const angle=href.startsWith('<')&&href.endsWith('>');
+        const cleanHref = String(href || '').replace(/^<|>$/g,'').replace(/\\([()])/g, '$1');
         const [pathPart, hashPart = ''] = cleanHref.split('#');
         const parts = pathPart.split('/');
         const encodedFile=parts.pop()||'';let fileName;
@@ -3122,7 +3106,7 @@ function openCardModal(nodeId) {
         if (normalizeTitle(fileName) !== oldName && normalizeTitle(fileName.replace(/\.md$/i, '')) !== oldName) return match;
         parts.push(encodeURIComponent(mdNew));
         const nextHref = parts.join('/') + (hashPart ? '#' + hashPart : '');
-        return '[' + (normalizeTitle(label)===oldName?nextName:label) + '](' + nextHref + ')';
+        return '[' + (normalizeTitle(label)===oldName?nextName:label) + '](' + (angle?'<'+nextHref+'>':nextHref) + linkTitle + ')';
       });
 
       text = text.replace(new RegExp('\\[' + mdOldEsc + '\\]', 'gi'), '[' + mdNew + ']');
