@@ -38,7 +38,7 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     const body=document.createElement('div');body.className='panel-body card-window-body';el.append(header,body);layer.append(el);
     const w={id,el,label,body,dispose:null,observer:null};windows.set(id,w);
     const d=(windows.size-1)%7*28;
-    place(w,saved||{left:24+d,top:20+d,width:Math.min(520,layer.clientWidth*.7),height:Math.min(620,layer.clientHeight*.88)});
+    place(w,{left:24+d,top:20+d,width:Math.min(520,layer.clientWidth*.7),height:Math.min(620,layer.clientHeight*.88),...(saved||{})});
     el.addEventListener('pointerdown',()=>{if(!el.classList.contains('active'))activate(id);},true);
     el.addEventListener('focusin',()=>{if(!el.classList.contains('active'))activate(id);});
     header.addEventListener('pointerdown',e=>{

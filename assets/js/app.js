@@ -1,8 +1,8 @@
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
 import { state } from './state.js';
-import { createWindowManager } from './window-manager.js?v=1.3.7';
-import {createMetadataSync,validPosition,validView,captureView,viewTransform,sharedWorkspace,mergeWorkspace} from './workspace-sync.js?v=1.4.4';
+import { createWindowManager } from './window-manager.js?v=1.4.4.1';
+import {createMetadataSync,validPosition,validView,captureView,viewTransform,sharedWorkspace,mergeWorkspace} from './workspace-sync.js?v=1.4.4.1';
 import {sameRecord,validKey,assertKey,compareWrite,moveToTrash,restoreTrash,validDraft,readLocalDrafts} from './card-recovery.js?v=1.3.7';
 import {editorToMarkdown,splitFrontmatter,editableBody,replaceBody,createRenderCache,replaceMeta,safeDecode} from './markdown-editor.js?v=1.3.7';
 
@@ -2299,8 +2299,8 @@ function openCardModal(nodeId) {
       els.linkStatsModal?.classList.remove('show');
     }
 
-    function clearAll() {
-      if(recoveryBusy||syncBusy)return;
+    function clearAll(internal=false) {
+      if(recoveryBusy||syncBusy||(syncSuspended&&internal!==true))return;
       if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
       cleanupDetail();
       firebaseLibraryLoaded=false;
@@ -2338,7 +2338,7 @@ function openCardModal(nodeId) {
     }
 
     async function readFilesFromInput(fileList) {
-      if(recoveryBusy||syncBusy)return;
+      if(recoveryBusy||syncBusy||syncSuspended)return;
       if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
       try {
         const mdFiles = [...fileList].filter(file => file.name.toLowerCase().endsWith('.md'));
@@ -3558,12 +3558,15 @@ function openCardModal(nodeId) {
     }
 
     async function loadFirebaseCards() {
-      if(recoveryBusy||syncBusy)return;
+      if(recoveryBusy||syncBusy||syncSuspended)return;
+      if(document.activeElement?.closest('.card-editor-window'))document.activeElement.blur();
       if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
       const btn = els.loadDemoBtn;
       const oldText = btn.textContent;
+      const roots=[els.app,document.querySelector('.topbar'),document.getElementById('cardWindowLayer'),document.getElementById('cardWindowDock')].filter(Boolean);
+      const inert=roots.map(x=>x.inert);
       try {
-        syncSuspended=true;firebaseLibraryLoaded=false;
+        syncSuspended=true;firebaseLibraryLoaded=false;roots.forEach(x=>x.inert=true);updateSyncStatus();
         btn.disabled = true;
         btn.textContent = '讀取 Firebase 中…';
         cleanupDetail();
@@ -3575,7 +3578,7 @@ function openCardModal(nodeId) {
         const files = normalizeFirebaseCards(data);
 
         if (!files.length) {
-          clearAll();
+          clearAll(true);
           firebaseLibraryLoaded=true;
           cleanupDetail();
           els.detailPanel.innerHTML = `<div class="empty">Firebase 路徑 /${escapeHtml(FIREBASE_CARDS_PATH)} 沒有讀到卡片資料。</div>`;
@@ -3599,7 +3602,7 @@ function openCardModal(nodeId) {
         els.detailPanel.innerHTML = `<div class="empty">讀取 Firebase 卡片庫時發生錯誤：${escapeHtml(message)}</div>`;
         alert(`讀取 Firebase 卡片庫時發生錯誤：${message}`);
       } finally {
-        syncSuspended=false;metadataSync?.schedule();updateSyncStatus();renderBookmarks();
+        roots.forEach((x,i)=>x.inert=inert[i]);syncSuspended=false;metadataSync?.schedule();updateSyncStatus();renderBookmarks();
         btn.disabled = false;
         btn.textContent = oldText;
       }
@@ -3631,7 +3634,7 @@ function applyGraphView(view){
     putJSON(localViewKey(),currentGraphView());return true;
   }finally{syncApplying=prev;}
 }
-function restoreLocalView(){applyGraphView(getJSON(localViewKey(),null));}
+function restoreLocalView(){if(!applyGraphView(getJSON(localViewKey(),null)))state.svg.interrupt().call(state.zoom.transform,d3.zoomIdentity);}
 function localBookmarks(){
   const raw=getJSON(bookmarkKey(),{}),out={};
   for(const [id,b] of Object.entries(raw||{}))if(validKey(id)&&b&&typeof b.name==='string'&&validView(b.view))out[id]=b;
@@ -3651,6 +3654,7 @@ function renderBookmarks(){
   }
 }
 function addViewBookmark(){
+  if(syncSuspended||syncBusy)return;
   if(!state.nodes.length)return alert('請先載入卡片庫。');
   const view=currentGraphView();if(!view)return;
   const name=prompt('請輸入視角書籤名稱：',state.nodeMap.get(state.localGraphRootId)?.title||'知識地圖視角')?.trim();
@@ -3666,7 +3670,7 @@ function updateSyncStatus(s=metadataSync?.status()){
   toggle.textContent=s.enabled?'停用雲端同步':'啟用雲端同步';
   const msg=!s.enabled?'未啟用；使用本機記憶。':s.conflict?'同步衝突：已保留本機待同步資料，請備份後下載雲端。':s.running?'同步寫入中…':s.error?'同步失敗：'+s.error:s.count?'有 '+s.count+' 筆待同步資料':s.ready?'已連接雲端配置':'尚未連接雲端配置';
   status.textContent=msg+(s.storageFailed?'（本機佇列保存失敗）':'');
-  const ready=firebaseLibraryLoaded&&layoutStorageKey===firebaseLayoutKey&&!syncBusy;
+  const ready=firebaseLibraryLoaded&&layoutStorageKey===firebaseLayoutKey&&!syncBusy&&!syncSuspended;
   toggle.disabled=!ready||s.running;
   document.getElementById('pullCloudSyncBtn').disabled=!ready||!s.enabled||s.running;
   document.getElementById('flushCloudSyncBtn').disabled=!ready||!s.enabled||s.running;
@@ -3702,7 +3706,7 @@ function seedCloudMetadata(){
   metadataSync.commitStages();
 }
 async function runSyncAction(action){
-  if(syncBusy||recoveryBusy||!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey)return;
+  if(syncBusy||syncSuspended||recoveryBusy||!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey)return;
   if(document.activeElement?.closest('.card-editor-window'))document.activeElement.blur();
   if(pendingCardSaves.size){alert('請先完成卡片儲存，再同步工作區。');return;}
   syncBusy=true;
@@ -3714,7 +3718,7 @@ async function runSyncAction(action){
   finally{roots.forEach((x,i)=>x.inert=inert[i]);syncBusy=false;updateSyncStatus();}
 }
 async function toggleMetadataSync(){
-  if(metadataSync.status().enabled){metadataSync.setEnabled(false);return;}
+  if(metadataSync.status().enabled){if(metadataSync.status().running)return;metadataSync.setEnabled(false);return;}
   await runSyncAction(async()=>{
     const pulled=await metadataSync.pull();
     if(pulled.exists){
@@ -3749,7 +3753,7 @@ function initMetadataSync(){
   document.getElementById('pullCloudSyncBtn').addEventListener('click',pullMetadata);
   document.getElementById('flushCloudSyncBtn').addEventListener('click',flushMetadata);
   document.getElementById('exportSyncBackupBtn').addEventListener('click',()=>{
-    try{const backup=getJSON(syncStorageKey+':backup',null);downloadRecoveryJSON({previousBackup:backup,current:backupLocalMetadata()},'card-workspace-backup');}catch(e){alert(e.message);}
+    try{const backup=getJSON(syncStorageKey+':backup',null);const current={positions:Object.fromEntries(readLayout()),view:getJSON(localViewKey(),null),workspace:{...workspace,windows:windowManager.snapshot()},bookmarks:localBookmarks(),sync:metadataSync.exportState()};downloadRecoveryJSON({previousBackup:backup,current},'card-workspace-backup');}catch(e){alert(e.message);}
   });
   document.getElementById('addViewBookmarkBtn').addEventListener('click',addViewBookmark);
   window.addEventListener('online',()=>{if(canSync()&&metadataSync.status().ready)metadataSync.schedule();});

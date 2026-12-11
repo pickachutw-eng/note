@@ -34,7 +34,7 @@ export function mergeWorkspace(local,remote,hasCard){
 }
 export function createMetadataSync({storage,key,getRef,onStatus=()=>{},delay=800}){
   let saved={};try{saved=JSON.parse(storage.getItem(key)||'{}')||{};}catch(_){}
-  let enabled=!!saved.enabled,baseline=readSections(saved.baseline),pending=empty(),ready=false,running=false,timer=null,conflict=false,error='',storageFailed=false;
+  let enabled=!!saved.enabled,baseline=readSections(saved.baseline),pending=empty(),ready=false,running=false,timer=null,conflict=false,error='',storageFailed=false,stagedDirty=false;
   for(const section of sections)for(const [k,e] of Object.entries(saved.pending?.[section]||{}))if(keyOK(k)&&e&&[e.expected,e.value].every(v=>v===null||typeof v==='string'))pending[section][k]={expected:e.expected,value:e.value};
   const count=()=>sections.reduce((n,s)=>n+Object.keys(pending[s]).length,0);
   function status(){return {enabled,ready,running,conflict,error,count:count(),storageFailed};}
@@ -68,12 +68,15 @@ export function createMetadataSync({storage,key,getRef,onStatus=()=>{},delay=800
   function stage(section,key,value){
     if(!enabled||!sections.includes(section)||!keyOK(key))return false;
     const next=encode(value),previous=pending[section][key],expected=previous?previous.expected:(own(baseline[section],key)?baseline[section][key]:null);
+    if(previous&&previous.value===next)return false;
+    if(!previous&&next===expected)return false;
+    stagedDirty=true;
     // Retain the entry during a write; a later change must be compared to the acknowledged value.
     if(next===expected&&!running)delete pending[section][key];
     else pending[section][key]={expected,value:next};
     return true;
   }
-  function commitStages(){persist();schedule();}
+  function commitStages(){if(stagedDirty){stagedDirty=false;persist();schedule();}}
   async function flush(){
     clearTimeout(timer);
     if(!enabled||!ready||running||conflict||!count())return status();
@@ -95,8 +98,8 @@ export function createMetadataSync({storage,key,getRef,onStatus=()=>{},delay=800
         },undefined,false);
         if(!result.committed){conflict=true;break;}
         const confirmed=result.snapshot.val()||{};
-        baseline[s]=readSections({[s]:confirmed})[s];
         for(const [k,e] of batch){
+          if(own(confirmed,k))baseline[s][k]=confirmed[k];else delete baseline[s][k];
           const latest=pending[s][k];
           if(!latest)continue;
           if(latest.value===e.value)delete pending[s][k];
