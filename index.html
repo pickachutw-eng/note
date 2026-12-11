@@ -9,13 +9,22 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
-  <link rel="stylesheet" href="assets/css/styles.css" />
+  <link rel="stylesheet" href="assets/css/styles.css?v=1.4.4" />
 
 </head>
 <body>
   <div class="topbar">
     <div class="topbar-title">
-      <h1>卡片地圖</h1>
+      <h1>卡片地圖 <small class="build-version">v1.4.4.1-preview</small></h1>
+      <div class="chip mode-chip graph-mode-toggle">
+        <span>全域</span>
+        <label class="mode-switch" title="切換全域／鄰近網路">
+          <input type="checkbox" id="graphModeSwitch" aria-label="切換全域與鄰近網路" />
+          <span class="mode-switch-slider"></span>
+          <span class="mode-switch-knob"></span>
+        </label>
+        <span>鄰近</span>
+      </div>
     </div>
     <div class="topbar-actions">
       <div class="topbar-search">
@@ -47,6 +56,8 @@
             <button id="loadDemoBtn">顯示 Firebase 卡片庫</button>
             <button id="exportFirebaseZipBtn">匯出 Firebase 卡片 ZIP</button>
             <button id="clearBtn" class="danger">清空</button>
+            <button type="button" id="openDraftsBtn">本機草稿</button>
+            <button type="button" id="openTrashBtn">垃圾桶</button>
           </div>
           <input id="folderInput" class="file-input" type="file" webkitdirectory directory multiple accept=".md,text/markdown" />
           <div class="hint">可由本機資料夾批次讀入 Markdown，或直接讀取 Firebase Realtime Database 的卡片庫。</div>
@@ -57,6 +68,22 @@
           </div>
         </div>
 
+        <div class="control-group">
+          <label>跨裝置工作區同步</label>
+          <div class="btn-row">
+            <button type="button" id="enableCloudSyncBtn">啟用雲端同步</button>
+            <button type="button" id="pullCloudSyncBtn">下載雲端</button>
+            <button type="button" id="flushCloudSyncBtn">立即同步</button>
+            <button type="button" id="exportSyncBackupBtn">匯出配置備份</button>
+          </div>
+          <div id="cloudSyncStatus" class="hint" role="status" aria-live="polite">未啟用；使用本機記憶。</div>
+          <div class="hint">同步座標、視角、開啟清單與閱讀紀錄；視窗尺寸與位置仍由本機保存。</div>
+        </div>
+        <div class="control-group">
+          <label>視角書籤</label>
+          <button type="button" id="addViewBookmarkBtn">儲存目前視角</button>
+          <div id="viewBookmarks" class="view-bookmarks"></div>
+        </div>
         <input id="searchInput" type="hidden" />
 
         <div class="control-group">
@@ -117,17 +144,6 @@
 
     <main class="panel main-panel">
       <div class="graph-wrap" id="graphWrap">
-        <div class="graph-overlay">
-          <div class="chip mode-chip graph-mode-toggle">
-            <span>全域</span>
-            <label class="mode-switch" title="切換全域／鄰近網路">
-              <input type="checkbox" id="graphModeSwitch" aria-label="切換全域與鄰近網路" />
-              <span class="mode-switch-slider"></span>
-              <span class="mode-switch-knob"></span>
-            </label>
-            <span>鄰近</span>
-          </div>
-        </div>
         <svg id="graphSvg"></svg>
         <div id="graphContextMenu" class="graph-context-menu hidden" role="menu" aria-hidden="true">
           <button id="newCardFromMapBtn" type="button" role="menuitem">新增卡片</button>
@@ -143,11 +159,23 @@
     <div class="column-resizer" id="columnResizer" aria-label="調整右欄寬度" title="拖曳調整右欄寬度"></div>
 
     <aside class="panel detail">
+      <div id="mapPreviewBar" class="workspace-bar"></div>
+      <div id="mapPreviewMenu" class="workspace-menu" hidden></div>
       <div class="panel-body" id="detailPanel">
         <div class="empty">尚未選取卡片。匯入資料後，點擊圖上的節點即可在右欄查看內容。</div>
       </div>
     </aside>
   </div>
+
+  <button type="button" id="mapPreviewToggle" class="workspace-toggle" hidden>展開預覽</button>
+  <div id="cardWindowLayer" class="card-window-layer" aria-label="卡片編輯視窗"></div>
+  <div id="cardWindowDock" class="card-window-dock" aria-label="已開啟卡片"></div>
+
+  <dialog id="cardRecoveryDialog" class="recovery-dialog" aria-labelledby="recoveryTitle">
+    <header class="recovery-header"><h2 id="recoveryTitle" data-recovery-title>本機草稿</h2><button type="button" data-recovery-close>關閉</button></header>
+    <p data-recovery-status class="recovery-status" role="status" aria-live="polite"></p>
+    <div class="recovery-grid"><div data-recovery-list class="recovery-list"></div><div data-recovery-detail class="recovery-detail"></div></div>
+  </dialog>
 
   <div class="modal" id="searchModal">
     <div class="modal-card">
@@ -204,7 +232,7 @@
   </div>
 
 
-  <script type="module" src="assets/js/app.js"></script>
+  <script type="module" src="assets/js/app.js?v=1.4.4.1"></script>
 
 </body>
 </html>

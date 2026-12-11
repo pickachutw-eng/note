@@ -10,7 +10,7 @@
       --danger: #ff7c99;
       --node: #8fb4ff;
       --node-dim: #50617f;
-      --link: rgba(180, 200, 255, 0.22);
+      --link: rgba(180, 200, 255, 0.66);
       --shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
       --radius: 16px;
     }
@@ -902,7 +902,7 @@
       max-height: none;
     }
 
-    #detailContentInput {
+    [data-editor-id="detailContentInput"] {
       min-height: 300px;
     }
 
@@ -1328,7 +1328,8 @@
 
     .link-line {
       stroke: var(--link);
-      stroke-width: 1.1;
+      stroke-width: 1.8;
+      stroke-linecap: round;
     }
 
     .arrowhead-shape {
@@ -1491,3 +1492,87 @@
 .workspace-collapsed { grid-template-columns:minmax(0,1fr) !important; }
 .workspace-collapsed .panel.detail { display:none !important; }
 .workspace-bar[hidden],.workspace-menu[hidden],.workspace-compare[hidden],.workspace-toggle[hidden] { display:none !important; }
+
+/* v1.4 graph interactions */
+.graph-tools { position:absolute; left:10px; bottom:10px; z-index:8; display:flex; flex-wrap:wrap; align-items:center; gap:5px; max-width:calc(100% - 20px); padding:6px; border-radius:8px; background:var(--panel, #202735); color:var(--text, #fff); }
+.graph-tools button { font-size:12px; padding:4px 7px; }
+.graph-tools output { font-size:12px; }
+.node.multi-selected .node-shape { stroke:#ffcf66 !important; stroke-width:4px !important; }
+.graph-selection-box { fill:rgba(110,160,255,.15); stroke:#85aaff; stroke-dasharray:4 3; pointer-events:none; }
+
+/* v1.3.1 Map-first preview and floating card editors */
+.build-version{font-size:10px;font-weight:normal;color:var(--muted);}
+.panel.detail #detailPanel{flex:1;min-height:0;overflow:auto;}
+.map-preview-title{margin:0 0 5px;font-size:18px;overflow-wrap:anywhere;}
+.map-preview-meta{font-size:12px;color:var(--muted);margin-bottom:12px;}
+.map-preview-body.content-box{height:auto;max-height:none;min-height:0;overflow:visible;overflow-wrap:anywhere;}
+.map-preview-body img{max-width:100%;height:auto;}
+.map-preview-refs{display:flex;flex-wrap:wrap;gap:5px;margin-top:14px;align-items:center;}
+.map-preview-refs h4{width:100%;margin:0 0 4px;font-size:12px;color:var(--muted);}
+.map-preview-refs button{font-size:12px;text-align:left;}
+.card-window-layer{position:fixed;inset:74px 12px 46px;pointer-events:none;z-index:15;}
+.card-editor-window{position:absolute;display:flex;flex-direction:column;min-width:0;min-height:0;max-width:100%;max-height:100%;resize:both;overflow:hidden;pointer-events:auto;background:var(--panel,#fff);color:var(--text,#222);border:1px solid var(--line,#aaa);border-radius:10px;box-shadow:0 12px 34px rgba(0,0,0,.24);}
+.card-editor-window.active{border-color:var(--accent,#527bb9);box-shadow:0 12px 40px rgba(0,0,0,.32);}
+.card-editor-window[hidden]{display:none!important;}
+.card-window-header{display:flex;align-items:center;gap:5px;flex:0 0 auto;padding:6px 8px;cursor:grab;touch-action:none;user-select:none;border-bottom:1px solid var(--line);background:var(--panel);}
+.card-window-header:active{cursor:grabbing;}
+.card-window-title{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px;}
+.card-window-header button{flex:0 0 auto;padding:3px 8px;}
+.card-window-body{flex:1;min-height:0;overflow:auto;}
+.card-window-body .content-box{height:auto!important;max-height:none;min-height:200px;overflow:visible;}
+.card-window-body .content-box img{max-width:100%;height:auto;}
+.card-window-dock{position:fixed;bottom:8px;left:12px;right:150px;z-index:16;display:flex;align-items:center;gap:5px;overflow-x:auto;padding:5px;background:var(--panel);border:1px solid var(--line);border-radius:8px;font-size:12px;white-space:nowrap;}
+.card-window-dock-item{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 0 auto;}
+.card-window-dock button{padding:4px 8px;font-size:12px;}
+@media(max-width:1024px){.card-window-layer{inset:90px 4px 46px;}.card-window-dock{left:4px;right:120px;}}
+
+/* v1.3.2 visual refinements */
+.card-window-body{scrollbar-width:thin;scrollbar-color:rgba(155,177,215,.34) transparent;overscroll-behavior:contain;}
+.card-window-body::-webkit-scrollbar{width:6px;height:6px;}
+.card-window-body::-webkit-scrollbar-track{background:transparent;}
+.card-window-body::-webkit-scrollbar-thumb{background:rgba(155,177,215,.34);border-radius:10px;}
+.card-window-body::-webkit-scrollbar-thumb:hover{background:rgba(155,177,215,.6);}
+.card-window-body::-webkit-scrollbar-corner{background:transparent;}
+.card-window-dock-item{position:relative;padding-left:14px!important;}
+.card-window-dock-item::before{content:'';position:absolute;width:5px;height:5px;border-radius:50%;left:5px;top:50%;transform:translateY(-50%);background:var(--muted);}
+.card-window-dock-item.is-visible{border-color:rgba(110,168,255,.65);background:rgba(110,168,255,.16);}
+.card-window-dock-item.is-visible::before{background:var(--accent);}
+.card-window-dock-item.is-minimized{color:var(--muted);background:transparent;}
+.workspace-bar button:disabled{opacity:.4;cursor:default;}
+
+/* v1.3.3 Markdown source editing */
+.card-markdown-source{display:block;width:100%;min-height:260px;resize:vertical;box-sizing:border-box;font:13px/1.65 ui-monospace,Consolas,monospace;color:var(--text);background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:10px;white-space:pre-wrap;tab-size:2;}
+.card-markdown-source[hidden],.card-window-body .content-box[hidden]{display:none!important;}
+.card-markdown-mode{font-size:11px;padding:3px 8px;margin-top:6px;color:var(--muted);}
+.card-window-body .incoming-card-link{font:inherit;padding:2px 4px;margin:2px;}
+
+/* v1.3.7 recovery center */
+.recovery-dialog{width:min(900px,94vw);max-height:86vh;border:1px solid var(--line);border-radius:12px;background:#172138;color:var(--text);padding:16px;box-shadow:var(--shadow);}
+.recovery-dialog::backdrop{background:rgba(0,0,0,.55);}
+.recovery-header{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.recovery-header h2{font-size:18px;margin:0;}
+.recovery-status{min-height:20px;font-size:13px;color:var(--muted);white-space:pre-wrap;}
+.recovery-grid{display:grid;grid-template-columns:minmax(160px,1fr) minmax(0,2.2fr);gap:12px;}
+.recovery-list,.recovery-detail{min-width:0;max-height:64vh;overflow:auto;scrollbar-width:thin;scrollbar-color:rgba(155,177,215,.34) transparent;}
+.recovery-list{display:flex;flex-direction:column;gap:6px;}
+.recovery-list>button{text-align:left;white-space:normal;overflow-wrap:anywhere;}
+.recovery-actions{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;}
+.recovery-detail h4{font-size:13px;margin:12px 0 5px;}
+.recovery-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:rgba(0,0,0,.2);padding:10px;border-radius:6px;font-size:12px;}
+.recovery-detail small,.recovery-detail p{font-size:12px;color:var(--muted);}
+@media(max-width:650px){.recovery-grid{grid-template-columns:1fr;}.recovery-list{max-height:24vh;}.recovery-detail{max-height:46vh;}}
+
+/* v1.3.7.1 Graph mode switch belongs to the top bar, not the SVG overlay. */
+.topbar-title{flex-direction:row;align-items:center;gap:12px;flex:0 0 auto;}
+.topbar-title h1{white-space:nowrap;}
+.topbar-title .graph-mode-toggle{flex:0 0 auto;white-space:nowrap;box-shadow:none;background:rgba(255,255,255,.04);}
+.topbar-title .mode-switch{cursor:pointer;}
+@media(max-width:1024px){.topbar{align-items:center;}.topbar-actions{width:auto;flex:1 1 auto;min-width:0;flex-wrap:nowrap;}.topbar-search{flex:1 1 180px;min-width:0;}}
+@media(max-width:580px){.topbar{gap:6px;padding:6px 8px;}.topbar-title{flex-direction:column;align-items:flex-start;gap:3px;}.topbar-title h1{font-size:13px;}.topbar-title .graph-mode-toggle{padding:3px 6px;gap:5px;}.topbar-search{gap:4px;}.topbar-search input{padding:7px 8px;}}
+
+/* v1.4 workspace sync */
+.view-bookmarks{display:flex;flex-direction:column;gap:6px;margin-top:8px;max-height:200px;overflow:auto;scrollbar-width:thin;}
+.bookmark-row{display:flex;gap:4px;align-items:center;}
+.bookmark-row button:first-child{flex:1;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.bookmark-row button:last-child{flex:0 0 auto;}
+#cloudSyncStatus{overflow-wrap:anywhere;}
