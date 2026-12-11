@@ -1569,3 +1569,10 @@
 .topbar-title .mode-switch{cursor:pointer;}
 @media(max-width:1024px){.topbar{align-items:center;}.topbar-actions{width:auto;flex:1 1 auto;min-width:0;flex-wrap:nowrap;}.topbar-search{flex:1 1 180px;min-width:0;}}
 @media(max-width:580px){.topbar{gap:6px;padding:6px 8px;}.topbar-title{flex-direction:column;align-items:flex-start;gap:3px;}.topbar-title h1{font-size:13px;}.topbar-title .graph-mode-toggle{padding:3px 6px;gap:5px;}.topbar-search{gap:4px;}.topbar-search input{padding:7px 8px;}}
+
+/* v1.4 workspace sync */
+.view-bookmarks{display:flex;flex-direction:column;gap:6px;margin-top:8px;max-height:200px;overflow:auto;scrollbar-width:thin;}
+.bookmark-row{display:flex;gap:4px;align-items:center;}
+.bookmark-row button:first-child{flex:1;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.bookmark-row button:last-child{flex:0 0 auto;}
+#cloudSyncStatus{overflow-wrap:anywhere;}

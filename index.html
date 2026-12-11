@@ -9,13 +9,13 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=1.3.7.1" />
+  <link rel="stylesheet" href="assets/css/styles.css?v=1.4.4" />
 
 </head>
 <body>
   <div class="topbar">
     <div class="topbar-title">
-      <h1>卡片地圖 <small class="build-version">v1.3.7.1-preview</small></h1>
+      <h1>卡片地圖 <small class="build-version">v1.4.4-preview</small></h1>
       <div class="chip mode-chip graph-mode-toggle">
         <span>全域</span>
         <label class="mode-switch" title="切換全域／鄰近網路">
@@ -68,6 +68,22 @@
           </div>
         </div>
 
+        <div class="control-group">
+          <label>跨裝置工作區同步</label>
+          <div class="btn-row">
+            <button type="button" id="enableCloudSyncBtn">啟用雲端同步</button>
+            <button type="button" id="pullCloudSyncBtn">下載雲端</button>
+            <button type="button" id="flushCloudSyncBtn">立即同步</button>
+            <button type="button" id="exportSyncBackupBtn">匯出配置備份</button>
+          </div>
+          <div id="cloudSyncStatus" class="hint" role="status" aria-live="polite">未啟用；使用本機記憶。</div>
+          <div class="hint">同步座標、視角、開啟清單與閱讀紀錄；視窗尺寸與位置仍由本機保存。</div>
+        </div>
+        <div class="control-group">
+          <label>視角書籤</label>
+          <button type="button" id="addViewBookmarkBtn">儲存目前視角</button>
+          <div id="viewBookmarks" class="view-bookmarks"></div>
+        </div>
         <input id="searchInput" type="hidden" />
 
         <div class="control-group">
@@ -216,7 +232,7 @@
   </div>
 
 
-  <script type="module" src="assets/js/app.js?v=1.3.7"></script>
+  <script type="module" src="assets/js/app.js?v=1.4.4"></script>
 
 </body>
 </html>
