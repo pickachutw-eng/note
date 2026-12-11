@@ -9,13 +9,13 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=1.4.4" />
+  <link rel="stylesheet" href="assets/css/styles.css?v=1.4.6" />
 
 </head>
 <body>
   <div class="topbar">
     <div class="topbar-title">
-      <h1>卡片地圖 <small class="build-version">v1.4.4.1-preview</small></h1>
+      <h1>卡片地圖 <small class="build-version">v1.4.6-preview</small></h1>
       <div class="chip mode-chip graph-mode-toggle">
         <span>全域</span>
         <label class="mode-switch" title="切換全域／鄰近網路">
@@ -31,6 +31,7 @@
         <input id="topbarSearchInput" type="text" placeholder="全文檢索卡片內容" />
         <button id="topbarSearchBtn" class="icon-btn search-icon-btn" aria-label="全文檢索" title="全文檢索"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg></button>
       </div>
+      <details class="topbar-bookmarks" id="bookmarkMenu"><summary title="視角書籤" aria-label="視角書籤">◇</summary><div class="bookmark-popover"><strong>視角書籤</strong><button type="button" id="addViewBookmarkBtn">儲存目前視角</button><div id="viewBookmarks" class="view-bookmarks"></div></div></details>
       <button id="openSettingsBtn" class="icon-btn primary gear-btn" aria-label="開啟設置" title="設置">⚙</button>
     </div>
   </div>
@@ -42,51 +43,19 @@
       <div class="panel-header">
         <div class="sidebar-header-row">
           <div class="panel-title-wrap">
-            <h1>設定面板</h1>
-            <p>從本機匯入 Markdown 卡片，解析 internal links，自動生成力導向網絡。</p>
+            <h1>設定</h1>
           </div>
           <button id="closeSettingsBtn" class="icon-btn ghost" aria-label="關閉設置">✕</button>
         </div>
       </div>
-      <div class="panel-body">
-        <div class="control-group">
-          <label>匯入卡片資料夾</label>
-          <div class="btn-row">
-            <label class="file-label primary" for="folderInput">選取資料夾</label>
-            <button id="loadDemoBtn">顯示 Firebase 卡片庫</button>
-            <button id="exportFirebaseZipBtn">匯出 Firebase 卡片 ZIP</button>
-            <button id="clearBtn" class="danger">清空</button>
-            <button type="button" id="openDraftsBtn">本機草稿</button>
-            <button type="button" id="openTrashBtn">垃圾桶</button>
-          </div>
-          <input id="folderInput" class="file-input" type="file" webkitdirectory directory multiple accept=".md,text/markdown" />
-          <div class="hint">可由本機資料夾批次讀入 Markdown，或直接讀取 Firebase Realtime Database 的卡片庫。</div>
-          <div class="stats">
+      <div class="settings-layout"><nav class="settings-nav" aria-label="設定分類"><button type="button" data-settings-tab="overview" aria-pressed="true">系統概覽</button><button type="button" data-settings-tab="map" aria-pressed="false">地圖設定</button><button type="button" data-settings-tab="data" aria-pressed="false">資料管理</button><button type="button" data-settings-tab="sync" aria-pressed="false">雲端同步</button><button type="button" data-settings-tab="recovery" aria-pressed="false">備份與復原</button></nav><div class="panel-body settings-content">
+<section class="settings-section" data-settings-page="overview" ><h2>系統概覽</h2>          <div class="stats">
             <button type="button" class="stat-card stat-card-button" id="cardListBtn" title="查看目前讀取的卡片列表"><div class="value" id="statNodes">0</div><div class="label">卡片數</div></button>
             <button type="button" class="stat-card stat-card-button" id="linkStatsBtn" title="查看卡片連結統計"><div class="value" id="statLinks">0</div><div class="label">連結數</div></button>
             <div class="stat-card"><div class="value" id="statGroups">0</div><div class="label">群組數</div></div>
           </div>
-        </div>
-
-        <div class="control-group">
-          <label>跨裝置工作區同步</label>
-          <div class="btn-row">
-            <button type="button" id="enableCloudSyncBtn">啟用雲端同步</button>
-            <button type="button" id="pullCloudSyncBtn">下載雲端</button>
-            <button type="button" id="flushCloudSyncBtn">立即同步</button>
-            <button type="button" id="exportSyncBackupBtn">匯出配置備份</button>
-          </div>
-          <div id="cloudSyncStatus" class="hint" role="status" aria-live="polite">未啟用；使用本機記憶。</div>
-          <div class="hint">同步座標、視角、開啟清單與閱讀紀錄；視窗尺寸與位置仍由本機保存。</div>
-        </div>
-        <div class="control-group">
-          <label>視角書籤</label>
-          <button type="button" id="addViewBookmarkBtn">儲存目前視角</button>
-          <div id="viewBookmarks" class="view-bookmarks"></div>
-        </div>
-        <input id="searchInput" type="hidden" />
-
-        <div class="control-group">
+<div class="setting-row"><div><strong>資料來源</strong><div class="hint">目前載入的卡片庫</div></div><span id="settingsDataSource">尚未載入</span></div><div class="setting-row"><div><strong>雲端同步</strong><div class="hint">工作區配置狀態</div></div><span id="settingsSyncSummary">未啟用</span></div><div class="setting-row"><div><strong>系統版本</strong><div class="hint">目前開發版本</div></div><span>v1.4.6-preview</span></div></section>
+<section class="settings-section" data-settings-page="map" hidden><h2>地圖設定</h2>        <div class="control-group">
           <div class="row">
             <div>
               <label for="filterMode">顯示模式</label>
@@ -124,9 +93,7 @@
           </div>
         </div>
 
-        <div class="control-group">
-          <label>Force 參數</label>
-          <label for="chargeRange">排斥力</label>
+<details class="settings-advanced"><summary>進階排版參數</summary><div class="control-group">          <label for="chargeRange">排斥力</label>
           <input id="chargeRange" type="range" min="-600" max="-20" step="10" value="-180" />
           <label for="linkDistanceRange">連線距離</label>
           <input id="linkDistanceRange" type="range" min="30" max="240" step="5" value="90" />
@@ -138,8 +105,11 @@
             <button id="applyForceBtn" class="primary">套用參數</button>
             <button id="resetForceBtn">重設</button>
           </div>
-        </div>
-      </div>
+</div></details></section>
+<section class="settings-section" data-settings-page="data" hidden><h2>資料管理</h2><div class="setting-row"><div><strong>Firebase 卡片庫</strong><div class="hint">重新讀取雲端卡片</div></div><button id="loadDemoBtn">重新載入</button></div><div class="setting-row"><div><strong>匯入 Markdown</strong><div class="hint">從本機資料夾讀取</div></div><label class="file-label primary" for="folderInput">選取資料夾</label></div><input id="folderInput" class="file-input" type="file" webkitdirectory directory multiple accept=".md,text/markdown" /><div class="setting-row"><div><strong>匯出卡片</strong><div class="hint">下載完整 Markdown ZIP</div></div><button id="exportFirebaseZipBtn">匯出 ZIP</button></div><h3 class="settings-danger-title">工作區操作</h3><div class="setting-row"><div><strong>清空目前工作區</strong><div class="hint">只清除目前載入的工作區，不刪除雲端卡片</div></div><button id="clearBtn" class="danger">清空</button></div></section>
+<section class="settings-section" data-settings-page="sync" hidden><h2>雲端同步</h2><div class="setting-row"><div><strong>工作區同步</strong><div class="hint">手動啟用或停用雲端配置同步</div></div><button type="button" id="enableCloudSyncBtn">啟用雲端同步</button></div><div id="cloudSyncStatus" class="settings-status" role="status" aria-live="polite">未啟用；使用本機記憶。</div><h3>同步範圍</h3><p class="hint">地圖座標、視角、開啟清單、閱讀紀錄及視角書籤。視窗位置與尺寸仍由本機保存。</p><div class="btn-row"><button type="button" id="pullCloudSyncBtn">下載雲端配置</button><button type="button" id="flushCloudSyncBtn" class="primary">立即同步</button></div></section>
+<section class="settings-section" data-settings-page="recovery" hidden><h2>備份與復原</h2><div class="setting-row"><div><strong>本機草稿</strong><div class="hint">查看與復原未完成的編輯</div></div><button type="button" id="openDraftsBtn">開啟草稿</button></div><div class="setting-row"><div><strong>垃圾桶</strong><div class="hint">查看與還原已刪除卡片</div></div><button type="button" id="openTrashBtn">開啟垃圾桶</button></div><div class="setting-row"><div><strong>配置備份</strong><div class="hint">匯出工作區與同步配置</div></div><button type="button" id="exportSyncBackupBtn">匯出備份</button></div></section>
+<input id="searchInput" type="hidden" /></div></div>
     </aside>
 
     <main class="panel main-panel">
@@ -232,7 +202,7 @@
   </div>
 
 
-  <script type="module" src="assets/js/app.js?v=1.4.4.1"></script>
+  <script type="module" src="assets/js/app.js?v=1.4.6"></script>
 
 </body>
 </html>
