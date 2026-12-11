@@ -3670,6 +3670,7 @@ function updateSyncStatus(s=metadataSync?.status()){
   toggle.textContent=s.enabled?'停用雲端同步':'啟用雲端同步';
   const msg=!s.enabled?'未啟用；使用本機記憶。':s.conflict?'同步衝突：已保留本機待同步資料，請備份後下載雲端。':s.running?'同步寫入中…':s.error?'同步失敗：'+s.error:s.count?'有 '+s.count+' 筆待同步資料':s.ready?'已連接雲端配置':'尚未連接雲端配置';
   status.textContent=msg+(s.storageFailed?'（本機佇列保存失敗）':'');
+  const summary=document.getElementById('settingsSyncSummary');if(summary)summary.textContent=status.textContent;
   const ready=firebaseLibraryLoaded&&layoutStorageKey===firebaseLayoutKey&&!syncBusy&&!syncSuspended;
   toggle.disabled=!ready||s.running;
   document.getElementById('pullCloudSyncBtn').disabled=!ready||!s.enabled||s.running;
@@ -3923,7 +3924,22 @@ function initMetadataSync(){
         e.target.value = '';
       });
 
-      els.openSettingsBtn.addEventListener('click', toggleSidebar);
+      const settingsTabs=[...document.querySelectorAll('[data-settings-tab]')];
+      const settingsPages=[...document.querySelectorAll('[data-settings-page]')];
+      const selectSettingsPage=id=>{
+        settingsTabs.forEach(tab=>tab.setAttribute('aria-pressed',String(tab.dataset.settingsTab===id)));
+        settingsPages.forEach(page=>page.hidden=page.dataset.settingsPage!==id);
+      };
+      settingsTabs.forEach(tab=>tab.addEventListener('click',()=>selectSettingsPage(tab.dataset.settingsTab)));
+      const bookmarkMenu=document.getElementById('bookmarkMenu');
+      document.addEventListener('click',e=>{if(bookmarkMenu.open&&!bookmarkMenu.contains(e.target))bookmarkMenu.open=false;});
+      document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(bookmarkMenu.open)bookmarkMenu.open=false;else if(document.body.classList.contains('sidebar-open')&&!document.querySelector('dialog[open]')&&!document.querySelector('.modal.open'))closeSidebar();}});
+      els.openSettingsBtn.addEventListener('click', ()=>{
+        bookmarkMenu.open=false;
+        document.getElementById('settingsDataSource').textContent=firebaseLibraryLoaded?'Firebase':state.nodes.length?'本機':'尚未載入';
+        document.getElementById('settingsSyncSummary').textContent=document.getElementById('cloudSyncStatus').textContent;
+        toggleSidebar();
+      });
       els.closeSettingsBtn.addEventListener('click', closeSidebar);
       els.sidebarBackdrop.addEventListener('click', closeSidebar);
       els.topbarSearchBtn.addEventListener('click', performTopbarSearch);
