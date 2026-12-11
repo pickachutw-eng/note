@@ -8,8 +8,17 @@ export function sameRecord(a,b){
 export function validKey(key){return typeof key==='string'&&key.length>0&&!/[.#$\[\]\/\u0000-\u001f\u007f]/.test(key);}
 export function assertKey(key){if(!validKey(key))throw Error('無效的 Firebase 卡片鍵值');return key;}
 export async function compareWrite(ref,expected,next){
-  const result=await ref.transaction(current=>sameRecord(current,expected)?next:undefined,undefined,false);
-  if(!result.committed)throw Error('資料已由其他操作變更，未寫入。請重新讀取後再試。');
+  // RTDB may invoke the first transaction callback with null even after once('value').
+  // Submit a null no-op to let the server resolve the actual value and retry.
+  // Never write the proposed replacement until the expected record matches.
+  let matched=false;
+  const result=await ref.transaction(current=>{
+    matched=sameRecord(current,expected);
+    if(matched)return next;
+    if(current===null&&expected!==null)return null;
+    return undefined;
+  },undefined,false);
+  if(!result.committed||!matched)throw Error('資料已由其他操作變更，未寫入。請重新讀取後再試。');
   return result.snapshot.val();
 }
 export async function moveToTrash(db,cardsPath,trashPath,key,expected,position=null){
