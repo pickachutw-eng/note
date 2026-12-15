@@ -32,12 +32,13 @@ function initGraph() {
       state.zoom = d3.zoom()
         .filter((event) => {
           if (event.type === 'wheel') return true;
-          if (event.type === 'mousedown') return event.button === 2;
+          if (event.type === 'mousedown') return event.button === 0 && !event.target.closest('g.node');
           return true;
         })
+        .clickDistance(5)
         .scaleExtent([0.02, 4])
         .on('start', (event) => {
-          if (event.sourceEvent?.button === 2) {
+          if (event.sourceEvent?.button === 0) {
             svg.classed('pan-ready', false).classed('panning', true);
             showMinimap(true);
           }
@@ -52,48 +53,6 @@ function initGraph() {
         .on('zoom', (event) => {
           state.gRoot.attr('transform', event.transform);
           updateMinimapViewport();
-        });
-
-      svg
-        .on('contextmenu', (event) => event.preventDefault())
-        .on('mousedown.cursorpan', (event) => {
-          hideGraphContextMenu();
-          if (event.button === 2) {
-            const [mx, my] = d3.pointer(event, svg.node());
-            const graphPoint = screenToGraphPoint(mx, my);
-            state.rightClickMenu.start = { clientX: event.clientX, clientY: event.clientY };
-            state.rightClickMenu.point = graphPoint;
-            state.rightClickMenu.moved = false;
-            svg.classed('pan-ready', true);
-            showMinimap(true);
-          }
-        })
-        .on('mousemove.cursorpan', (event) => {
-          const start = state.rightClickMenu.start;
-          if (!start) return;
-          const dx = event.clientX - start.clientX;
-          const dy = event.clientY - start.clientY;
-          if (Math.hypot(dx, dy) > 6) state.rightClickMenu.moved = true;
-        })
-        .on('mouseup.cursorpan', (event) => {
-          const start = state.rightClickMenu.start;
-          const wasRightButton = event.button === 2 && !!start;
-          const shouldOpenMenu = wasRightButton && !state.rightClickMenu.moved;
-          svg.classed('pan-ready', false).classed('panning', false);
-          hideMinimapSoon();
-          if (shouldOpenMenu) {
-            event.preventDefault();
-            event.stopPropagation();
-            showGraphContextMenu(event, state.rightClickMenu.point);
-          }
-          state.rightClickMenu.start = null;
-          state.rightClickMenu.moved = false;
-        })
-        .on('mouseleave.cursorpan', () => {
-          state.rightClickMenu.start = null;
-          state.rightClickMenu.moved = false;
-          svg.classed('pan-ready', false).classed('panning', false);
-          hideMinimapSoon();
         });
 
       svg.call(state.zoom);
@@ -114,13 +73,52 @@ function initGraph() {
       if (!wrap || wrap.dataset.contextMenuReady === '1') return;
       wrap.dataset.contextMenuReady = '1';
 
-      // 用原生 pointer/contextmenu 事件補強 D3 zoom 的右鍵攔截。
-      // 右鍵拖曳仍交給 D3 負責平移；只有位移很小的右鍵單擊才開啟選單。
-      wrap.addEventListener('pointerdown', handleGraphRightPointerDown, true);
-      wrap.addEventListener('pointermove', handleGraphRightPointerMove, true);
-      wrap.addEventListener('pointerup', handleGraphRightPointerUp, true);
-      wrap.addEventListener('pointercancel', resetGraphRightClickState, true);
-      wrap.addEventListener('contextmenu', handleGraphContextMenuNative, true);
+      const svg=state.svg.node();
+      let gesture=null;
+      const bounds=(start,end)=>[Math.min(start[0],end[0]),Math.min(start[1],end[1]),Math.max(start[0],end[0]),Math.max(start[1],end[1])];
+      const move=event=>{
+        if(!gesture||event.pointerId!==gesture.id)return;
+        const p=d3.pointer(event,svg);
+        if(!gesture.moved&&Math.hypot(event.clientX-gesture.clientX,event.clientY-gesture.clientY)>6){
+          gesture.moved=true;
+          gesture.rect=state.svg.append('rect').attr('class','graph-selection-box');
+          hideTooltip();
+        }
+        if(gesture.moved){
+          const [x,y,r,b]=bounds(gesture.start,p);
+          gesture.rect.attr('x',x).attr('y',y).attr('width',r-x).attr('height',b-y);
+        }
+      };
+      const finish=event=>{
+        if(!gesture||event.pointerId!==gesture.id)return;
+        if(event.type==='pointerup')move(event);
+        const g=gesture;gesture=null;g.rect?.remove();
+        window.removeEventListener('pointermove',move,true);
+        window.removeEventListener('pointerup',finish,true);
+        window.removeEventListener('pointercancel',finish,true);
+        window.removeEventListener('blur',cancel);
+        if(event.type==='pointercancel')return;
+        if(g.moved){
+          const [l,t,r,b]=bounds(g.start,d3.pointer(event,svg)),transform=d3.zoomTransform(svg);
+          graphSelection.clear();
+          for(const n of state.activeNodes){const [x,y]=transform.apply([n.x,n.y]);if(x>=l&&x<=r&&y>=t&&y<=b)graphSelection.add(n.id);}
+          refreshGraphSelection();
+        }else showGraphContextMenu(event,g.point);
+      };
+      const cancel=()=>{if(gesture)finish({type:'pointercancel',pointerId:gesture.id});};
+      svg.addEventListener('pointerdown',event=>{
+        if(event.button!==2||gesture)return;
+        event.preventDefault();event.stopPropagation();hideGraphContextMenu();
+        gesture={id:event.pointerId,start:d3.pointer(event,svg),clientX:event.clientX,clientY:event.clientY,point:getGraphPointFromClient(event),moved:false,rect:null};
+        window.addEventListener('pointermove',move,true);
+        window.addEventListener('pointerup',finish,true);
+        window.addEventListener('pointercancel',finish,true);
+        window.addEventListener('blur',cancel);
+      },true);
+      svg.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();});
+      svg.addEventListener('click',event=>{
+        if(event.button===0&&!event.target.closest('g.node')){graphSelection.clear();refreshGraphSelection();}
+      });
     }
 
     function getGraphPointFromClient(event) {
@@ -130,47 +128,6 @@ function initGraph() {
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
       return screenToGraphPoint(x, y);
-    }
-
-    function handleGraphRightPointerDown(event) {
-      if (event.button !== 2) return;
-      if (els.graphContextMenu?.contains(event.target)) return;
-      hideGraphContextMenu();
-      state.rightClickMenu.start = { clientX: event.clientX, clientY: event.clientY };
-      state.rightClickMenu.point = getGraphPointFromClient(event);
-      state.rightClickMenu.moved = false;
-    }
-
-    function handleGraphRightPointerMove(event) {
-      const start = state.rightClickMenu.start;
-      if (!start) return;
-      const dx = event.clientX - start.clientX;
-      const dy = event.clientY - start.clientY;
-      if (Math.hypot(dx, dy) > 6) state.rightClickMenu.moved = true;
-    }
-
-    function handleGraphRightPointerUp(event) {
-      if (event.button !== 2 || !state.rightClickMenu.start) return;
-      if (!state.rightClickMenu.moved) {
-        event.preventDefault();
-        // 立即顯示，並讓後續 contextmenu 事件只負責阻止瀏覽器預設選單。
-        showGraphContextMenu(event, state.rightClickMenu.point || getGraphPointFromClient(event));
-      }
-    }
-
-    function handleGraphContextMenuNative(event) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (els.graphContextMenu?.contains(event.target)) return;
-      const point = state.rightClickMenu.point || getGraphPointFromClient(event);
-      if (!state.rightClickMenu.moved) showGraphContextMenu(event, point);
-      resetGraphRightClickState({ keepPoint: true });
-    }
-
-    function resetGraphRightClickState(options = {}) {
-      state.rightClickMenu.start = null;
-      state.rightClickMenu.moved = false;
-      if (!options.keepPoint) state.rightClickMenu.point = null;
     }
 
     function screenToGraphPoint(x, y) {
@@ -991,44 +948,10 @@ function dedupeLinks(links) {
     }
     function initGraphTools() {
       graphTools=document.createElement('div');graphTools.className='graph-tools';
-      graphTools.append(document.createElement('output'),
-        workspaceButton('全選',()=>{state.activeNodes.forEach(n=>graphSelection.add(n.id));refreshGraphSelection();}),
-        workspaceButton('取消選取',()=>{graphSelection.clear();refreshGraphSelection();}),
-        workspaceButton('批次分類',()=>{
-          const type=prompt('輸入卡片類型：concept / question / source / judgment');
-          if(!['concept','question','source','judgment'].includes(type))return;
-          for(const id of graphSelection){const n=state.nodeMap.get(id);if(!n)continue;n.type=type;n.rawContent=setMetaValue(n.rawContent||'','type',getTypeLabelByKey(type));scheduleFirebaseCardSave(n);}
-          applyFiltersAndRender();updateStats();if(state.selectedNodeId)renderDetail(state.selectedNodeId);
-        }),
-        workspaceButton('復原移動',undoGraphMove),
-        workspaceButton('連結兩卡',()=>{
-          const ids=[...graphSelection].filter(id=>state.nodeMap.has(id));
-          if(ids.length!==2){alert('請依序選取來源卡片及目標卡片');return;}
-          const a=state.nodeMap.get(ids[0]),b=state.nodeMap.get(ids[1]);
-          if(!b.title || /[\[\]\r\n]/.test(b.title)){alert('目標標題不適用於目前的 Markdown 連結格式');return;}
-          if(!confirm('建立 '+a.title+' → '+b.title+' 的連結？'))return;
-          const body=stripLeadingTitleHeading(getBodyAfterMeta(a.rawContent||''),a.title);
-          updateDetailField(a.id,'content',body+'\n\n[['+b.title+']]');
-          if(state.selectedNodeId===a.id)renderDetail(a.id);
-        }));
+      graphTools.append(document.createElement('output'));
+      graphTools.querySelector('output').setAttribute('aria-live','polite');
       state.svg.node().parentElement.append(graphTools);
       refreshGraphSelection();
-      const svg=state.svg.node();
-      svg.addEventListener('pointerdown',event=>{
-        if(!event.shiftKey||event.button!==0||event.target.closest('g.node'))return;
-        event.preventDefault();event.stopImmediatePropagation();
-        const start=d3.pointer(event,svg);
-        const rect=state.svg.append('rect').attr('class','graph-selection-box').attr('x',start[0]).attr('y',start[1]).attr('width',0).attr('height',0);
-        const move=e=>{const p=d3.pointer(e,svg);rect.attr('x',Math.min(start[0],p[0])).attr('y',Math.min(start[1],p[1])).attr('width',Math.abs(p[0]-start[0])).attr('height',Math.abs(p[1]-start[1]));};
-        const finish=e=>{
-          window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);rect.remove();
-          if(e.type==='pointercancel')return;
-          const p=d3.pointer(e,svg),t=d3.zoomTransform(svg);
-          for(const n of state.activeNodes){const [x,y]=t.apply([n.x,n.y]);if(x>=Math.min(start[0],p[0])&&x<=Math.max(start[0],p[0])&&y>=Math.min(start[1],p[1])&&y<=Math.max(start[1],p[1]))graphSelection.add(n.id);}
-          refreshGraphSelection();
-        };
-        window.addEventListener('pointermove',move);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);
-      },true);
       document.addEventListener('keydown',e=>{if(e.key==='Escape'){graphSelection.clear();refreshGraphSelection();}});
     }
 
