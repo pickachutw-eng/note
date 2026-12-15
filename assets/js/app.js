@@ -1388,6 +1388,7 @@ function initWorkspace(){
   window.addEventListener('resize',()=>windowManager.clampAll());
   renderWorkspace();
 }
+const editorContextJump=new Map();
 function selectNode(nodeId,openModal=false,fromHistory=false){
   if(!state.nodeMap.has(nodeId))return;
   clearTimeout(previewTimer);previewTimer=null;workspace.active=nodeId;state.selectedNodeId=nodeId;
@@ -1857,7 +1858,7 @@ function mountCardEditor(nodeId,root) {
       ? mentionMatches.map((card, index) => `
         <button type="button" class="card-mention-item ${index === mentionActiveIndex ? 'active' : ''}" data-index="${index}">
           <svg class="card-mention-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>
-          <span>${escapeHtml(card.title || card.id)}</span>
+          <span style="min-width:0;display:block;text-align:left"><strong>${escapeHtml(card.title || card.id)}</strong><small style="display:block;opacity:.7;white-space:normal;overflow-wrap:anywhere">${escapeHtml(getTypeLabelByKey(card.type))} · ${escapeHtml(String(card.content||"").replace(/\s+/g," ").slice(0,90))}</small></span>
         </button>`).join('')
       : '<div class="card-mention-empty">找不到相符卡片</div>';
     mentionPopover.innerHTML = `<div class="card-mention-hint">Cards</div>${itemsHtml}`;
@@ -1873,10 +1874,11 @@ function mountCardEditor(nodeId,root) {
     if (!info) { hideMentionPopover(); return; }
     const q = info.query.trim().toLowerCase();
     mentionRange = info.range.cloneRange();
-    mentionMatches = state.nodes
-      .filter(card => card && card.title)
-      .filter(card => !q || card.title.toLowerCase().includes(q) || String(card.id || '').toLowerCase().includes(q))
-      .slice(0, 8);
+    mentionMatches = state.nodes.filter(card=>card?.title&&card.id!==currentNodeId).map(card=>{
+      const title=card.title.toLowerCase(),aliases=[card.id,card.path?.split('/').pop(),parseMetaValue(card.rawContent||'','aliases')].join(' ').toLowerCase();
+      const score=!q?1:title===q?6:title.startsWith(q)?5:title.includes(q)?4:aliases.includes(q)?3:String(card.content||'').toLowerCase().includes(q)?2:0;
+      return {card,score};
+    }).filter(item=>item.score).sort((a,b)=>b.score-a.score).slice(0,8).map(item=>item.card);
     mentionActiveIndex = Math.min(mentionActiveIndex, Math.max(mentionMatches.length - 1, 0));
     renderMentionPopover();
     mentionPopover.classList.add('show');
@@ -2012,15 +2014,41 @@ function mountCardEditor(nodeId,root) {
     }
     const box=root.querySelector('[data-editor-id="incomingLinksCard"] .detail-content');
     const refs=(current.incoming||[]).map(id=>state.nodeMap.get(id)).filter(Boolean);
-    const sig=JSON.stringify(refs.map(r=>[r.id,r.title]));
+    const contexts=refs.map(ref=>{
+      const keys=new Set([current.id,current.title,current.path?.split('/').pop()].filter(Boolean).map(normalizeLinkKey));
+      const lines=editableBody(ref.rawContent||'',ref.title).split('\n');
+      return {ref,lines:lines.map((line,index)=>({line,index})).filter(({line})=>extractInternalLinks(line).some(target=>keys.has(normalizeLinkKey(target)))).slice(0,5)};
+    });
+    const sig=JSON.stringify(contexts.map(({ref,lines})=>[ref.id,ref.title,lines]));
     if(box&&box.dataset.signature!==sig){
       box.dataset.signature=sig;box.replaceChildren();
-      for(const ref of refs){const link=workspaceButton('['+ref.title+']',()=>selectNode(ref.id));link.className='incoming-card-link';link.addEventListener('mouseenter',e=>showTooltip(e,ref));link.addEventListener('mouseleave',hideTooltip);box.append(link);}
+      for(const {ref,lines} of contexts){
+        const section=document.createElement('div');section.style.cssText='margin:8px 0;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.1)';
+        const link=workspaceButton('['+ref.title+']',()=>selectNode(ref.id));link.className='incoming-card-link';section.append(link);
+        for(const {line,index} of lines){
+          const snippet=workspaceButton(line.trim().slice(0,240),()=>{selectNode(ref.id);editorContextJump.get(ref.id)?.(index,line);});
+          snippet.style.cssText='display:block;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;margin:4px 0;font-size:12px;opacity:.85';
+          section.append(snippet);
+        }
+        box.append(section);
+      }
       if(!refs.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='目前沒有其他卡片引用。';box.append(empty);}
     }
   };
+  editorContextJump.set(currentNodeId,(index,line)=>{
+    if(composing)return;
+    if(!sourceMode)modeBtn.click();
+    const lines=contentInput.value.split('\n');
+    if(lines[index]!==line)index=lines.indexOf(line);
+    if(index<0)return;
+    const start=lines.slice(0,index).reduce((n,value)=>n+value.length+1,0);
+    contentInput.focus();contentInput.setSelectionRange(start,start+line.length);
+    const height=parseFloat(getComputedStyle(contentInput).lineHeight)||20;
+    contentInput.scrollTop=Math.max(0,index*height-contentInput.clientHeight/3);
+  });
   editorViews.set(currentNodeId,refresh);
-  return ()=>{composing=false;sourceMode?saveSource():syncWysiwygToMarkdown();editorViews.delete(currentNodeId);lifecycle.abort();};
+  refresh();
+  return ()=>{composing=false;sourceMode?saveSource():syncWysiwygToMarkdown();editorViews.delete(currentNodeId);editorContextJump.delete(currentNodeId);lifecycle.abort();};
 }
 
 function openCardModal(nodeId) {
