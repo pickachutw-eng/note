@@ -1526,6 +1526,8 @@ function mountCardEditor(nodeId,root) {
       </div>
       <div data-editor-id="detailContentPreview" class="content-box wysiwyg-editing" style="margin-top:0;" contenteditable="true" spellcheck="false">${bodyHtml || '<p></p>'}</div>
       <textarea data-editor-id="detailContentInput" class="card-markdown-source" hidden spellcheck="false" aria-label="Markdown 原始碼"></textarea>
+      <button type="button" data-editor-id="bodyUndo" class="card-markdown-mode" title="Ctrl/Cmd+Z" disabled>復原</button>
+      <button type="button" data-editor-id="bodyRedo" class="card-markdown-mode" title="Ctrl/Cmd+Shift+Z" disabled>重做</button>
       <button type="button" data-editor-id="markdownMode" class="card-markdown-mode">Markdown 原始碼</button>
     </div>
 
@@ -1584,14 +1586,43 @@ function mountCardEditor(nodeId,root) {
   let lastEditorHtml=contentPreview?.innerHTML;
   let savedBody=editableBody(raw,displayH1Title),sourceMode=false,composing=false;
   contentInput.value=savedBody;
+  const undoStack=[],redoStack=[];
+  const undoBtn=root.querySelector('[data-editor-id="bodyUndo"]'),redoBtn=root.querySelector('[data-editor-id="bodyRedo"]');
+  let lastHistoryAt=0,lastHistoryKind='';
+  function refreshHistory(){undoBtn.disabled=!undoStack.length;redoBtn.disabled=!redoStack.length;}
+  function rememberBody(kind){
+    const now=Date.now();
+    if(kind!=='typing'||lastHistoryKind!==kind||now-lastHistoryAt>700||!undoStack.length){
+      undoStack.push(savedBody);if(undoStack.length>50)undoStack.shift();
+    }
+    lastHistoryAt=now;lastHistoryKind=kind;redoStack.length=0;refreshHistory();
+  }
+  function resetHistory(){undoStack.length=redoStack.length=0;lastHistoryKind='';refreshHistory();}
+  function travelHistory(redo){
+    if(composing||signal.aborted)return;
+    sourceMode?saveSource():syncWysiwygToMarkdown();
+    const from=redo?redoStack:undoStack,to=redo?undoStack:redoStack;
+    if(!from.length)return;
+    to.push(savedBody);if(to.length>50)to.shift();
+    savedBody=from.pop();contentInput.value=savedBody;
+    lastHistoryKind='';hideFloatingToolbar();hideMentionPopover();savedWysiwygRange=null;
+    if(!sourceMode)loadRich();
+    updateDetailField(currentNodeId,'content',savedBody);
+    refreshHistory();
+    const editor=sourceMode?contentInput:contentPreview;editor.focus();
+    if(sourceMode)contentInput.setSelectionRange(savedBody.length,savedBody.length);
+    else {const range=document.createRange();range.selectNodeContents(editor);range.collapse(false);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);}
+  }
+  undoBtn.addEventListener('click',()=>travelHistory(false));
+  redoBtn.addEventListener('click',()=>travelHistory(true));
 
-  const syncWysiwygToMarkdown = () => {
+  const syncWysiwygToMarkdown = (kind='edit') => {
     if(signal.aborted||sourceMode||composing)return;
     if(!contentInput||!contentPreview||contentPreview.innerHTML===lastEditorHtml)return;
     lastEditorHtml=contentPreview.innerHTML;
     const markdown=editorToMarkdown(contentPreview);
     if(markdown===savedBody)return;
-    savedBody=markdown;contentInput.value=markdown;
+    rememberBody(kind);savedBody=markdown;contentInput.value=markdown;
     updateDetailField(currentNodeId,'content',markdown);
     
   };
@@ -1679,9 +1710,9 @@ function mountCardEditor(nodeId,root) {
     lastEditorHtml=contentPreview.innerHTML;
   }
   const modeBtn=root.querySelector('[data-editor-id="markdownMode"]');
-  function saveSource(){
+  function saveSource(kind='edit'){
     if(!sourceMode||signal.aborted||composing||contentInput.value===savedBody)return;
-    savedBody=contentInput.value;updateDetailField(currentNodeId,'content',savedBody);
+    rememberBody(kind);savedBody=contentInput.value;updateDetailField(currentNodeId,'content',savedBody);
   }
   function loadRich(){
     contentPreview.innerHTML=renderMarkdown(savedBody)||'<p></p>';
@@ -1692,12 +1723,20 @@ function mountCardEditor(nodeId,root) {
     else{syncWysiwygToMarkdown();sourceMode=true;hideFloatingToolbar();hideMentionPopover();contentInput.value=savedBody;contentPreview.hidden=true;contentInput.hidden=false;modeBtn.textContent='返回富文字';contentInput.focus();}
   });
   for(const editor of [contentPreview,contentInput]){
-    editor.addEventListener('compositionstart',()=>{composing=true;});
+    editor.addEventListener('keydown',e=>{
+      if(composing||e.isComposing||!(e.ctrlKey||e.metaKey)||e.altKey)return;
+      const key=e.key.toLowerCase();
+      if(key==='z'||key==='y'){e.preventDefault();e.stopPropagation();travelHistory(key==='y'||e.shiftKey);}
+    });
+    editor.addEventListener('beforeinput',e=>{
+      if(e.inputType==='historyUndo'||e.inputType==='historyRedo'){if(e.cancelable){e.preventDefault();travelHistory(e.inputType==='historyRedo');}}
+    });
+    editor.addEventListener('compositionstart',()=>{composing=true;lastHistoryKind='';});
     editor.addEventListener('compositionend',()=>{composing=false;sourceMode?saveSource():syncWysiwygToMarkdown();});
   }
-  contentInput.addEventListener('input',saveSource);
+  contentInput.addEventListener('input',e=>saveSource(e.inputType==='insertText'||e.inputType==='deleteContentBackward'?'typing':'edit'));
   contentInput.addEventListener('blur',saveSource);
-  contentPreview?.addEventListener('input', () => { syncWysiwygToMarkdown(); showFloatingToolbarForSelection(); });
+  contentPreview?.addEventListener('input', e => { syncWysiwygToMarkdown(e.inputType==='insertText'||e.inputType==='deleteContentBackward'?'typing':'edit'); showFloatingToolbarForSelection(); });
   contentPreview?.addEventListener('blur', () => { syncWysiwygToMarkdown(); hideFloatingToolbar(); });
   contentPreview?.addEventListener('paste', e => {
     if (!contentPreview || contentPreview.getAttribute('contenteditable') !== 'true') return;
@@ -1957,7 +1996,7 @@ function mountCardEditor(nodeId,root) {
     const current=state.nodeMap.get(currentNodeId);if(!current)return;
     const next=editableBody(current.rawContent,current.title);
     if(next!==savedBody){
-      savedBody=next;contentInput.value=next;hideFloatingToolbar();hideMentionPopover();savedWysiwygRange=null;
+      resetHistory();savedBody=next;contentInput.value=next;hideFloatingToolbar();hideMentionPopover();savedWysiwygRange=null;
       if(!sourceMode)loadRich();
     }
     if(document.activeElement!==h1TitleInput)h1TitleInput.value=current.title;
