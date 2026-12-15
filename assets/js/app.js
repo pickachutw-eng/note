@@ -2935,9 +2935,23 @@ function openCardModal(nodeId) {
       entry.failed = false;
       refreshSaveStatus();
       try {
-        await getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key).update(entry.payload);
+        const ref = getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key);
+        const node = state.nodes.find(n=>n.firebaseKey===key);
+        if(!node) throw Error('找不到待儲存卡片');
+        const expected = node.firebaseOriginal ?? null;
+        const current = (await ref.once('value')).val();
+        if (!sameRecord(current, expected)) {
+          entry.conflict = true;
+          throw Error('雲端卡片已變更，已保留本機草稿。');
+        }
+        let saved;
+        try { saved = await compareWrite(ref, expected, {...(current || {}), ...entry.payload}); }
+        catch (error) {
+          if (!sameRecord((await ref.once('value')).val(), expected)) entry.conflict = true;
+          throw error;
+        }
         const savedNode=state.nodes.find(n=>n.firebaseKey===key);
-        if(savedNode)savedNode.firebaseOriginal={...(savedNode.firebaseOriginal||{}),...entry.payload};
+        if(savedNode)savedNode.firebaseOriginal=saved;
         if (pendingCardSaves.get(key) === entry) {
           pendingCardSaves.delete(key);
           try {
@@ -2952,7 +2966,17 @@ function openCardModal(nodeId) {
       } finally {
         entry.running = false;
         const latest = pendingCardSaves.get(key);
-        if (latest && latest !== entry) {
+        if (latest && entry.conflict) {
+          latest.running = false;
+          latest.failed = true;
+          latest.conflict = true;
+          try {
+            if (localStorage.getItem(draftPrefix + key) === latest.serialized) {
+              pendingCardSaves.delete(key);
+              alert('雲端卡片已變更或刪除，未覆蓋雲端。請由本機草稿比較或復原，並重新載入卡片庫。');
+            }
+          } catch (_) {}
+        } else if (latest && latest !== entry) {
           latest.running = false;
           queueCardSave(key, 0);
         } else if (latest && latest.failed && latest.attempts < 4) {
