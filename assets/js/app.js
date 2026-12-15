@@ -32,13 +32,13 @@ function initGraph() {
       state.zoom = d3.zoom()
         .filter((event) => {
           if (event.type === 'wheel') return true;
-          if (event.type === 'mousedown') return event.button === 0 && !event.target.closest('g.node');
+          if (event.type === 'mousedown') return event.button === 2;
           return true;
         })
         .clickDistance(5)
         .scaleExtent([0.02, 4])
         .on('start', (event) => {
-          if (event.sourceEvent?.button === 0) {
+          if (event.sourceEvent?.button === 2) {
             svg.classed('pan-ready', false).classed('panning', true);
             showMinimap(true);
           }
@@ -74,7 +74,7 @@ function initGraph() {
       wrap.dataset.contextMenuReady = '1';
 
       const svg=state.svg.node();
-      let gesture=null;
+      let gesture=null, suppressClick=false;
       const bounds=(start,end)=>[Math.min(start[0],end[0]),Math.min(start[1],end[1]),Math.max(start[0],end[0]),Math.max(start[1],end[1])];
       const move=event=>{
         if(!gesture||event.pointerId!==gesture.id)return;
@@ -103,11 +103,13 @@ function initGraph() {
           graphSelection.clear();
           for(const n of state.activeNodes){const [x,y]=transform.apply([n.x,n.y]);if(x>=l&&x<=r&&y>=t&&y<=b)graphSelection.add(n.id);}
           refreshGraphSelection();
-        }else showGraphContextMenu(event,g.point);
+          suppressClick=true;
+        }else {graphSelection.clear();refreshGraphSelection();}
       };
       const cancel=()=>{if(gesture)finish({type:'pointercancel',pointerId:gesture.id});};
       svg.addEventListener('pointerdown',event=>{
-        if(event.button!==2||gesture)return;
+        suppressClick=false;
+        if(event.button!==0||event.target.closest('g.node')||gesture)return;
         event.preventDefault();event.stopPropagation();hideGraphContextMenu();
         gesture={id:event.pointerId,start:d3.pointer(event,svg),clientX:event.clientX,clientY:event.clientY,point:getGraphPointFromClient(event),moved:false,rect:null};
         window.addEventListener('pointermove',move,true);
@@ -115,10 +117,17 @@ function initGraph() {
         window.addEventListener('pointercancel',finish,true);
         window.addEventListener('blur',cancel);
       },true);
+      let rightStart=null;
+      svg.addEventListener('pointerdown',event=>{if(event.button===2)rightStart={id:event.pointerId,x:event.clientX,y:event.clientY,point:getGraphPointFromClient(event),moved:false};},true);
+      window.addEventListener('pointermove',event=>{if(rightStart&&event.pointerId===rightStart.id&&Math.hypot(event.clientX-rightStart.x,event.clientY-rightStart.y)>6)rightStart.moved=true;},true);
+      window.addEventListener('pointerup',event=>{if(!rightStart||event.pointerId!==rightStart.id||event.button!==2)return;const g=rightStart;rightStart=null;if(!g.moved&&Math.hypot(event.clientX-g.x,event.clientY-g.y)<=6&&svg.contains(event.target))showGraphContextMenu(event,g.point);},true);
+      window.addEventListener('pointercancel',event=>{if(rightStart?.id===event.pointerId)rightStart=null;},true);
+      window.addEventListener('blur',()=>{rightStart=null;});
       svg.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();});
       svg.addEventListener('click',event=>{
+        if(suppressClick){suppressClick=false;event.preventDefault();event.stopImmediatePropagation();return;}
         if(event.button===0&&!event.target.closest('g.node')){graphSelection.clear();refreshGraphSelection();}
-      });
+      },true);
     }
 
     function getGraphPointFromClient(event) {
