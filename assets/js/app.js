@@ -1,5 +1,5 @@
 import { rebuildLinkState as rebuildGraphLinks, updateOutgoingLinks as updateGraphLinks } from './core/link-engine.js';
-import { normalizeTitle, normalizeLinkKey, extractInternalLinks, buildAliasIndex, dedupeLinks, sourceId, targetId } from './core/card-index.js';
+import { normalizeTitle, normalizeLinkKey, extractInternalLinks, createCardIndex, dedupeLinks, sourceId, targetId } from './core/card-index.js';
 import { createAuthController, migrateLegacyDrafts } from './auth.js';
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
@@ -870,22 +870,9 @@ function parseCards(files, storageKey) {
 
 
 
-    let exactCardIndex = new Map();
-    function refreshExactCardIndex() {
-      exactCardIndex = new Map();
-      linkAliasIndex = buildAliasIndex(state.nodes);
-      for (const node of state.nodes) {
-        for (const key of [node.id, node.title]) if (!exactCardIndex.has(key)) exactCardIndex.set(key, node);
-      }
-    }
-    function resolveInternalCardTarget(target) {
-      const raw = String(target || '').trim();
-      if (!raw) return null;
-      const clean = raw.replace(/^\[\[|\]\]$/g, '').split('#')[0].trim();
-      if (!clean) return null;
-
-      return exactCardIndex.get(clean) || null;
-    }
+    const cardIndex = createCardIndex();
+    function refreshExactCardIndex() { cardIndex.refresh(state.nodes); }
+    function resolveInternalCardTarget(target) { return cardIndex.resolve(target); }
 
     function buildDisplayLinks(visibleLinks, isLocalMode) {
       const pairMap = new Map();
@@ -3012,16 +2999,16 @@ function openCardModal(nodeId) {
 
     function setBodyContent(content,title,body){return replaceBody(content,title,body);}
 
-    let linkAliasIndex = new Map();
+
 
     function rebuildLinkState() {
       refreshExactCardIndex();
-      rebuildGraphLinks(state, linkAliasIndex);
+      rebuildGraphLinks(state, cardIndex.aliases);
       state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
     }
 
     function updateOutgoingLinks(card) {
-      updateGraphLinks(state, linkAliasIndex, card);
+      updateGraphLinks(state, cardIndex.aliases, card);
       state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
     }
 

@@ -69,3 +69,24 @@ export function sourceId(link) {
 export function targetId(link) {
       return typeof link.target === 'object' ? link.target.id : link.target;
     }
+
+export function createCardIndex() {
+  let exact = new Map();
+  let aliases = new Map();
+  return {
+    refresh(nodes) {
+      exact = new Map();
+      aliases = buildAliasIndex(nodes);
+      for (const node of nodes) {
+        for (const key of [node.id, node.title]) if (!exact.has(key)) exact.set(key, node);
+      }
+    },
+    get aliases() { return aliases; },
+    resolve(target) {
+      const raw = String(target || '').trim();
+      if (!raw) return null;
+      const clean = raw.replace(/^\[\[|\]\]$/g, '').split('#')[0].trim();
+      return clean ? exact.get(clean) || null : null;
+    }
+  };
+}
