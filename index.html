@@ -9,13 +9,14 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=1.4.6" />
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+  <link rel="stylesheet" href="assets/css/styles.css?v=1.7-rc1" />
 
 </head>
-<body>
+<body class="auth-locked">
   <div class="topbar">
     <div class="topbar-title">
-      <h1>卡片地圖 <small class="build-version">v1.5.3-preview</small></h1>
+      <h1>卡片地圖 <small class="build-version">v1.7-rc1</small></h1>
       <div class="chip mode-chip graph-mode-toggle">
         <span>全域</span>
         <label class="mode-switch" title="切換全域／鄰近網路">
@@ -32,7 +33,23 @@
         <button id="topbarSearchBtn" class="icon-btn search-icon-btn" aria-label="全文檢索" title="全文檢索"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg></button>
       </div>
       <details class="topbar-bookmarks" id="bookmarkMenu"><summary title="視角書籤" aria-label="視角書籤">◇</summary><div class="bookmark-popover"><strong>視角書籤</strong><button type="button" id="addViewBookmarkBtn">儲存目前視角</button><div id="viewBookmarks" class="view-bookmarks"></div></div></details>
+      <div id="authUserBar" class="auth-user-bar" hidden>
+        <span id="authUserEmail" class="auth-user-email"></span>
+        <span id="authUserUid" class="auth-user-uid" title="你的 Firebase UID（設定資料庫規則時要用）"></span>
+        <button id="copyUidBtn" type="button" title="複製 UID">複製 UID</button>
+        <button id="signOutBtn" type="button">登出</button>
+      </div>
       <button id="openSettingsBtn" class="icon-btn primary gear-btn" aria-label="開啟設置" title="設置">⚙</button>
+    </div>
+  </div>
+
+  <div id="authGate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="authGateTitle">
+    <div class="auth-card">
+      <h1 id="authGateTitle">卡片地圖</h1>
+      <p class="auth-desc">此卡片庫僅供 owner 本人使用，請先登入後再載入資料。</p>
+      <button id="googleSignInBtn" class="auth-google-btn" type="button" disabled>使用 Google 登入</button>
+      <button id="authGateSignOutBtn" class="auth-signout-btn" type="button" hidden>登出並換帳號</button>
+      <p id="authStatus" class="auth-status" aria-live="polite">正在確認登入狀態…</p>
     </div>
   </div>
 

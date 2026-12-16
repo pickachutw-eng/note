@@ -1559,3 +1559,63 @@ body.sidebar-open .sidebar.drawer{transform:translate(-50%,-50%);visibility:visi
 .spatial-group-actions button{padding:7px 14px;border-radius:7px;}
 .spatial-group-actions button[type=submit]{background:#406da4;color:#fff;border:1px solid #507eb7;}
 .spatial-group text{user-select:none;}
+
+
+    /* ---- 登入閘門 ---- */
+    body.auth-locked .topbar,
+    body.auth-locked .app { visibility: hidden; }
+    .auth-gate {
+      position: fixed; inset: 0; z-index: 3000;
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px;
+      background:
+        radial-gradient(circle at 20% 15%, rgba(110, 168, 255, 0.14), transparent 24%),
+        radial-gradient(circle at 80% 25%, rgba(155, 123, 255, 0.12), transparent 24%),
+        var(--bg);
+    }
+    .auth-gate[hidden] { display: none; }
+    .auth-card {
+      width: min(380px, 100%);
+      padding: 32px 28px;
+      text-align: center;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+    .auth-card h1 { margin: 0 0 8px; font-size: 22px; letter-spacing: 0.02em; }
+    .auth-desc { margin: 0 0 22px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+    .auth-google-btn {
+      width: 100%; padding: 12px 16px;
+      font-size: 15px; font-weight: 600;
+      color: #0b1020; background: #eef2ff;
+      border: none; border-radius: 999px; cursor: pointer;
+    }
+    .auth-google-btn:hover:not(:disabled) { background: #ffffff; }
+    .auth-google-btn:disabled { opacity: 0.55; cursor: wait; }
+    .auth-signout-btn {
+      width: 100%; margin-top: 10px; padding: 10px 16px;
+      font-size: 13px; color: var(--text);
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 999px; cursor: pointer;
+    }
+    .auth-status { margin: 16px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; min-height: 1.6em; }
+    .auth-status.error { color: var(--danger); }
+    .auth-user-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .auth-user-bar[hidden] { display: none; }
+    .auth-user-email { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .auth-user-uid {
+      font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace;
+      max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .auth-user-bar button {
+      padding: 6px 10px; font-size: 12px; color: var(--text);
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 999px; cursor: pointer; white-space: nowrap;
+    }
+    .auth-user-bar button:hover { background: rgba(255,255,255,0.08); }
+    @media (max-width: 720px) {
+      .auth-user-email, .auth-user-uid { display: none; }
+    }

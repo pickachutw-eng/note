@@ -1,3 +1,4 @@
+import { createAuthController, migrateLegacyDrafts } from './auth.js';
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
 import { state } from './state.js';
@@ -574,12 +575,12 @@ function createConceptRepelForce() {
   return force;
 }
 
-const firebaseLayoutKey = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
+let firebaseLayoutKey = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
 let layoutStorageKey = firebaseLayoutKey;
 let firebaseLibraryLoaded=false,recoveryBusy=false;
 let metadataSync=null,syncApplying=false,syncBusy=false,syncSuspended=false,syncWorkspaceTimer=null;
 const syncPath=String(FIREBASE_CARDS_PATH).replace(/\/+$/,'')+'_sync/v1';
-const syncStorageKey='cardMapSync:v1:'+firebaseLayoutKey;
+let syncStorageKey='cardMapSync:v1:'+firebaseLayoutKey;
 const localViewKey=()=>layoutStorageKey+':view';
 const bookmarkKey=()=>layoutStorageKey+':bookmarks';
 function canSync(){return firebaseLibraryLoaded&&layoutStorageKey===firebaseLayoutKey&&!syncApplying&&!syncSuspended&&metadataSync?.status().enabled;}
@@ -2910,6 +2911,7 @@ function openCardModal(nodeId) {
     }
 
     function getFirebaseDatabase() {
+      if (!authController?.user) throw new Error('請先登入 owner 帳號');
       if (!window.firebase) {
         throw new Error('Firebase SDK 尚未載入。請確認網路連線，或改用本機伺服器開啟此 HTML。');
       }
@@ -3153,8 +3155,8 @@ function openCardModal(nodeId) {
     }
 
     const pendingCardSaves = new Map();
-    const draftPrefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
-    const archiveDraftPrefix='cardMapDraftArchive:v1:'+FIREBASE_CONFIG.databaseURL+'/'+FIREBASE_CARDS_PATH+':';
+    let draftPrefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
+    let archiveDraftPrefix='cardMapDraftArchive:v1:'+FIREBASE_CONFIG.databaseURL+'/'+FIREBASE_CARDS_PATH+':';
     const trashPath=String(FIREBASE_CARDS_PATH).replace(/\/+$/,'')+'_trash';
     let saveStatusButton,draftBackupWarning=false;
     function draftKeys() {
@@ -3237,7 +3239,7 @@ function openCardModal(nodeId) {
       }
     }
     function scheduleFirebaseCardSave(node, delay = 420) {
-      if (!node) return;
+      if (!node || !authController?.user) return;
       const key = escapeFirebaseKey(node.firebaseKey || node.id);
       node.firebaseKey = key;
       recordWorkspaceEdit(node.id);
@@ -4230,14 +4232,59 @@ function initMetadataSync(){
 
     }
 
+    const OWNER_EMAIL = 'pickachu.tw@gmail.com';
+    let authController=null;
+    const legacyKeys={layout:firebaseLayoutKey,draft:draftPrefix,archive:archiveDraftPrefix,sync:syncStorageKey};
+    function initIntegratedAuth(){
+      const gate=document.getElementById('authGate'), status=document.getElementById('authStatus'), signIn=document.getElementById('googleSignInBtn'), bar=document.getElementById('authUserBar');
+      const roots=[...document.body.children].filter(el=>el!==gate && el.tagName!=='SCRIPT');
+      function locked(){
+        gate.hidden=false;document.body.classList.add('auth-locked');bar.hidden=true;
+        roots.forEach(el=>el.inert=true);signIn.disabled=false;status.textContent='請使用 owner 帳號登入';
+      }
+      locked();
+      try {
+        if(!firebase.apps.length)firebase.initializeApp(FIREBASE_CONFIG);
+        const auth=firebase.auth();
+        authController=createAuthController({auth,ownerEmail:OWNER_EMAIL,onLocked:locked,
+          beforeSignOut:async()=>{
+            if(syncBusy||syncSuspended||recoveryBusy||pendingCardSaves.size){alert('請先完成儲存及同步再登出');return false;}
+            return true;
+          },
+          onAuthorized:async(user,isCurrent)=>{
+            const uid=user.uid, suffix=':uid:'+uid;
+            firebaseLayoutKey=legacyKeys.layout+suffix;layoutStorageKey=firebaseLayoutKey;
+            draftPrefix=legacyKeys.draft+'uid:'+uid+':';archiveDraftPrefix=legacyKeys.archive+'uid:'+uid+':';
+            syncStorageKey=legacyKeys.sync+suffix;
+            for(const [oldKey,newKey] of [[legacyKeys.layout,firebaseLayoutKey],[legacyKeys.layout+':view',firebaseLayoutKey+':view'],[legacyKeys.layout+':bookmarks',firebaseLayoutKey+':bookmarks'],['cardMapWorkspace:v1:'+legacyKeys.layout,'cardMapWorkspace:v1:'+firebaseLayoutKey],['cardMapWorkspace:v2:'+legacyKeys.layout,'cardMapWorkspace:v2:'+firebaseLayoutKey],[legacyKeys.sync,syncStorageKey],[legacyKeys.sync+':backup',syncStorageKey+':backup']]){
+              const value=localStorage.getItem(oldKey);if(value!==null&&localStorage.getItem(newKey)===null)localStorage.setItem(newKey,value);
+            }
+            const conflicts=[...migrateLegacyDrafts(localStorage,legacyKeys.draft,uid),...migrateLegacyDrafts(localStorage,legacyKeys.archive,uid)];
+            if(conflicts.length)alert('有舊版草稿衝突，原始草稿已保留。');
+            initMetadataSync();
+            if(!isCurrent())return;
+            roots.forEach(el=>el.inert=false);gate.hidden=true;document.body.classList.remove('auth-locked');bar.hidden=false;
+            document.getElementById('authUserEmail').textContent=user.email;
+            document.getElementById('authUserUid').textContent=user.uid;
+            await loadFirebaseCards();
+            if(!isCurrent())location.reload();
+          }});
+        signIn.onclick=async()=>{signIn.disabled=true;try{await authController.signIn(new firebase.auth.GoogleAuthProvider());}catch(e){status.textContent=e.message;signIn.disabled=false;}};
+        document.getElementById('signOutBtn').onclick=async()=>{try{if(await authController.signOut())location.reload();}catch(e){status.textContent=e.message;}};
+        document.getElementById('authGateSignOutBtn').hidden=false;
+        document.getElementById('authGateSignOutBtn').onclick=async()=>{await auth.signOut();location.reload();};
+        document.getElementById('copyUidBtn').onclick=()=>navigator.clipboard.writeText(authController.user.uid);
+        authController.start();
+      }catch(e){status.textContent=e.message;signIn.disabled=true;}
+    }
     initGraph();
     bindEvents();
     initSaveStatus();
     initRecoveryDialog();
     initWorkspace();
-    initMetadataSync();
     initGraphTools();
     initColumnResizer();
     restoreDetailWidth();
     updateCenterChip();
-    updateModeChip();           editSpatialGroup('', [...graphSelection].map(id=>state.nodeMap.get(id)).filter(Boolean));
+    updateModeChip();
+    initIntegratedAuth();
