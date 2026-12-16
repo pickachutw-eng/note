@@ -1,3 +1,4 @@
+import { createPersistence } from './data/persistence.js';
 import { getFirebaseDatabase as openFirebaseDatabase, escapeFirebaseKey, makeTimestampId } from './data/firebase.js';
 import { replaceCards, addCard, removeCard, changeCardId } from './core/card-store.js';
 import { buildInitialLinks, renameLinkEndpoints, rebuildLinkState as rebuildGraphLinks, updateOutgoingLinks as updateGraphLinks } from './core/link-engine.js';
@@ -2848,7 +2849,7 @@ function openCardModal(nodeId) {
       { value: 'judgment', label: '判斷卡' },
     ];
     const DETAIL_DOMAIN_OPTIONS = ['自我', '理論', '宇宙', '未來', '事件'];
-    const firebaseSaveTimers = new Map();
+
 
 
 
@@ -2999,7 +3000,13 @@ function openCardModal(nodeId) {
       };
     }
 
-    const pendingCardSaves = new Map();
+    const {pendingCardSaves,queueCardSave} = createPersistence({
+      getRef: key => getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key),
+      findNode: key => state.nodes.find(n=>n.firebaseKey===key),
+      storage: {getItem: key => localStorage.getItem(key), removeItem: key => localStorage.removeItem(key)},
+      getDraftPrefix: () => draftPrefix,
+      sameRecord, compareWrite, refreshSaveStatus, notify: message => alert(message)
+    });
     let draftPrefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
     let archiveDraftPrefix='cardMapDraftArchive:v1:'+FIREBASE_CONFIG.databaseURL+'/'+FIREBASE_CARDS_PATH+':';
     const trashPath=String(FIREBASE_CARDS_PATH).replace(/\/+$/,'')+'_trash';
@@ -3018,70 +3025,6 @@ function openCardModal(nodeId) {
         drafts ? '有本機草稿（' + drafts + '）' : '無待儲存修改';
       if(draftBackupWarning)saveStatusButton.textContent+=' · 本機備份失敗';
       saveStatusButton.title = '開啟本機草稿管理及儲存重試';
-    }
-    function queueCardSave(key, delay) {
-      if (firebaseSaveTimers.has(key)) clearTimeout(firebaseSaveTimers.get(key));
-      firebaseSaveTimers.set(key, setTimeout(() => {
-        firebaseSaveTimers.delete(key);
-        flushCardSave(key);
-      }, delay));
-    }
-    async function flushCardSave(key) {
-      const entry = pendingCardSaves.get(key);
-      if (!entry || entry.running) return;
-      entry.running = true;
-      entry.failed = false;
-      refreshSaveStatus();
-      try {
-        const ref = getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key);
-        const node = state.nodes.find(n=>n.firebaseKey===key);
-        if(!node) throw Error('找不到待儲存卡片');
-        const expected = node.firebaseOriginal ?? null;
-        const current = (await ref.once('value')).val();
-        if (!sameRecord(current, expected)) {
-          entry.conflict = true;
-          throw Error('雲端卡片已變更，已保留本機草稿。');
-        }
-        let saved;
-        try { saved = await compareWrite(ref, expected, {...(current || {}), ...entry.payload}); }
-        catch (error) {
-          if (!sameRecord((await ref.once('value')).val(), expected)) entry.conflict = true;
-          throw error;
-        }
-        const savedNode=state.nodes.find(n=>n.firebaseKey===key);
-        if(savedNode)savedNode.firebaseOriginal=saved;
-        if (pendingCardSaves.get(key) === entry) {
-          pendingCardSaves.delete(key);
-          try {
-            if (localStorage.getItem(draftPrefix + key) === entry.serialized)
-              localStorage.removeItem(draftPrefix + key);
-          } catch (_) {}
-        }
-      } catch (error) {
-        console.error('Firebase 即時儲存失敗：', error);
-        entry.failed = true;
-        entry.attempts++;
-      } finally {
-        entry.running = false;
-        const latest = pendingCardSaves.get(key);
-        if (latest && entry.conflict) {
-          latest.running = false;
-          latest.failed = true;
-          latest.conflict = true;
-          try {
-            if (localStorage.getItem(draftPrefix + key) === latest.serialized) {
-              pendingCardSaves.delete(key);
-              alert('雲端卡片已變更或刪除，未覆蓋雲端。請由本機草稿比較或復原，並重新載入卡片庫。');
-            }
-          } catch (_) {}
-        } else if (latest && latest !== entry) {
-          latest.running = false;
-          queueCardSave(key, 0);
-        } else if (latest && latest.failed && latest.attempts < 4) {
-          queueCardSave(key, Math.min(30000, 1000 * 2 ** latest.attempts));
-        }
-        refreshSaveStatus();
-      }
     }
     function scheduleFirebaseCardSave(node, delay = 420) {
       if (!node || !authController?.user) return;
