@@ -805,18 +805,7 @@ function parseCards(files, storageKey) {
     };
   });
 
-  const aliasToId = new Map();
-  rawCards.forEach(card => {
-    const aliases = new Set([
-      normalizeLinkKey(card.title),
-      normalizeLinkKey(card.id),
-      normalizeLinkKey(card.path.split('/').pop() || ''),
-      normalizeLinkKey((card.path.split('/').pop() || '').replace(/\.md$/i, ''))
-    ]);
-    aliases.forEach(alias => {
-      if (alias && !aliasToId.has(alias)) aliasToId.set(alias, card.id);
-    });
-  });
+  const aliasToId = buildAliasIndex(rawCards);
 
   const cardIdSet = new Set(rawCards.map(c => c.id));
   const nodeMap = new Map(rawCards.map(c => [c.id, c]));
@@ -927,6 +916,7 @@ function dedupeLinks(links) {
     let exactCardIndex = new Map();
     function refreshExactCardIndex() {
       exactCardIndex = new Map();
+      linkAliasIndex = buildAliasIndex(state.nodes);
       for (const node of state.nodes) {
         for (const key of [node.id, node.title]) if (!exactCardIndex.has(key)) exactCardIndex.set(key, node);
       }
@@ -3064,19 +3054,22 @@ function openCardModal(nodeId) {
 
     function setBodyContent(content,title,body){return replaceBody(content,title,body);}
 
+    let linkAliasIndex = new Map();
+    function buildAliasIndex(nodes) {
+      const index = new Map();
+      for (const node of nodes) {
+        const filename = (node.path || '').split('/').pop() || '';
+        for (const value of [node.title,node.id,filename,filename.replace(/\.md$/i,'')]) {
+          const alias = normalizeLinkKey(value);
+          if (alias && !index.has(alias)) index.set(alias,node.id);
+        }
+      }
+      return index;
+    }
     function rebuildLinkState() {
       refreshExactCardIndex();
-      const aliasToId = new Map();
+      const aliasToId = linkAliasIndex;
       state.nodes.forEach(card => {
-        const aliases = new Set([
-          normalizeLinkKey(card.title),
-          normalizeLinkKey(card.id),
-          normalizeLinkKey((card.path || '').split('/').pop() || ''),
-          normalizeLinkKey(((card.path || '').split('/').pop() || '').replace(/\.md$/i, ''))
-        ]);
-        aliases.forEach(alias => {
-          if (alias && !aliasToId.has(alias)) aliasToId.set(alias, card.id);
-        });
         card.neighbors = new Set();
         card.incoming = [];
         card.outgoing = [];
@@ -3107,15 +3100,7 @@ function openCardModal(nodeId) {
     }
 
     function updateOutgoingLinks(card) {
-      // Preserve the same first-match alias semantics as a full rebuild.
-      const aliasToId = new Map();
-      for (const node of state.nodes) {
-        const filename = (node.path || '').split('/').pop() || '';
-        for (const value of [node.title,node.id,filename,filename.replace(/\.md$/i,'')]) {
-          const alias = normalizeLinkKey(value);
-          if (alias && !aliasToId.has(alias)) aliasToId.set(alias,node.id);
-        }
-      }
+      const aliasToId = linkAliasIndex;
       const old = new Set(card.outgoing || []);
       const outgoing = (card.links || []).map(value => aliasToId.get(normalizeLinkKey(value)))
         .filter(id => id && id !== card.id && state.nodeMap.has(id));
