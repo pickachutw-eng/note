@@ -26,10 +26,30 @@ function parseCardGroupPaths(node) {
   const legacy = parseMetaValue(raw, 'domain') || node.firebaseOriginal?.domain || '';
   return legacy && legacy !== 'firebase' && legacy !== 'root' ? [legacy] : [];
 }
-function groupConfig(path) {
-  const defaults={color:'#6496dc',strength:0,visible:path.includes('/') || !state.nodes.some(n=>!parseMetaValue(n.rawContent||'','groups')&&cardGroupPaths(n).includes(path))};
-  const owner=state.nodes.find(n=>belongsToGroup(n,path)&&readGroupConfigs(n)[path]);
-  return {...defaults,...(owner?readGroupConfigs(owner)[path]:{})};
+function buildGroupIndex(nodes = state.nodes) {
+  const index = new Map();
+  for (const node of nodes) {
+    const paths = cardGroupPaths(node);
+    const explicit = !!parseMetaValue(node.rawContent || '', 'groups');
+    const configs = readGroupConfigs(node);
+    for (const path of paths) {
+      const parts = path.split('/');
+      for (let i = 1; i <= parts.length; i++) {
+        const key = parts.slice(0,i).join('/');
+        if (!index.has(key)) index.set(key,{members:new Set(),primary:[],legacy:false,owner:null});
+        const entry = index.get(key);
+        entry.members.add(node);
+        if (key === path && !explicit) entry.legacy = true;
+        if (entry.owner === null && configs[key]) entry.owner = configs[key];
+      }
+    }
+    if (paths[0]) index.get(paths[0]).primary.push(node);
+  }
+  return index;
+}
+function groupConfig(path, index = buildGroupIndex()) {
+  const entry = index.get(path);
+  return {color:'#6496dc',visible:path.includes('/') || !entry?.legacy,...entry?.owner};
 }
 const groupConfigCache = new WeakMap();
 function readGroupConfigs(node) {
@@ -42,7 +62,7 @@ function readGroupConfigs(node) {
   return {...config};
 }
 function allGroupPaths(){
-  return [...new Set(state.nodes.flatMap(n=>cardGroupPaths(n).flatMap(p=>p.split('/').map((_,i,a)=>a.slice(0,i+1).join('/')))))].sort();
+  return [...buildGroupIndex().keys()].sort();
 }
 function belongsToGroup(n,path){return cardGroupPaths(n).some(p=>p===path||p.startsWith(path+'/'));}
 function editSpatialGroup(path, selected = []) {
@@ -63,7 +83,7 @@ function editSpatialGroup(path, selected = []) {
   form.addEventListener('submit',event=>{
     event.preventDefault();const p=name.value.split('/').map(x=>x.trim()).filter(Boolean).join('/');
     if(!p||/[；;]/.test(p))return;
-    const members=path?state.nodes.filter(n=>belongsToGroup(n,path)):selected;
+    const members=path?[...(buildGroupIndex().get(path)?.members || [])]:selected;
     if(!members.length)return;
     for(const n of members){
       if(!path)updateDetailField(n.id,'groups',[p,...cardGroupPaths(n).filter(x=>x!==p)].join('；'));
@@ -76,8 +96,9 @@ function editSpatialGroup(path, selected = []) {
 }
 function renderSpatialGroups(nodes) {
   const buckets = new Map();
+  const index = buildGroupIndex();
   const configs = new Map();
-  const configFor = key => { if (!configs.has(key)) configs.set(key, groupConfig(key)); return configs.get(key); };
+  const configFor = key => { if (!configs.has(key)) configs.set(key, groupConfig(key,index)); return configs.get(key); };
   for (const n of nodes) {
     const key = cardGroupPaths(n)[0];
     if (!key || !hasPosition(n) || !configFor(key).visible) continue;
@@ -98,8 +119,8 @@ function renderSpatialGroups(nodes) {
   sel.select('text').on('contextmenu.group',(event,d)=>{event.preventDefault();event.stopPropagation();editSpatialGroup(d.key);});
   sel.select('rect').attr('fill',d=>configFor(d.key).color+'18').attr('stroke',d=>configFor(d.key).color+'88').attr('x',d=>d.x).attr('y',d=>d.y).attr('width',d=>d.w).attr('height',d=>d.h);
   sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key).attr('pointer-events','all').style('cursor','move').on('dblclick.group', (event,d)=>{event.stopPropagation();editSpatialGroup(d.key);}).call(d3.drag()
-    .on('drag',(event,d)=>{for(const n of state.nodes.filter(n=>cardGroupPaths(n)[0]===d.key)){n.x+=event.dx;n.y+=event.dy;}state.gNodes.selectAll('g.node').attr('transform',n=>'translate('+n.x+','+n.y+')');renderSpatialGroups(nodes);})
-    .on('end',(event,d)=>{saveLayout(state.nodes.filter(n=>cardGroupPaths(n)[0]===d.key));renderGraph();}));
+    .on('drag',(event,d)=>{for(const n of (index.get(d.key)?.primary || [])){n.x+=event.dx;n.y+=event.dy;}state.gNodes.selectAll('g.node').attr('transform',n=>'translate('+n.x+','+n.y+')');renderSpatialGroups(nodes);})
+    .on('end',(event,d)=>{saveLayout(index.get(d.key)?.primary || []);renderGraph();}));
 }
 function initGraph() {
       const svg = d3.select('#graphSvg');
@@ -3580,7 +3601,7 @@ function openCardModal(nodeId) {
         arrangeLocalGraph(node);
        } else if (field === 'groups') {
         const paths = [...new Set(rawValue.split(/[；;]/).map(p => p.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean))];
-        if (JSON.stringify(paths) === JSON.stringify(cardGroupPaths(node))) return;
+        if (JSON.stringify(paths) === JSON.stringify(cardGroupPaths(node)) && parseMetaValue(node.rawContent || '', 'groups')) return;
         node.rawContent = setMetaValue(node.rawContent || '', 'groups', JSON.stringify(paths));
         shouldReapplyGraph = true;
       } else if (field === 'domain') {
