@@ -1,5 +1,6 @@
+import { replaceCards, addCard, removeCard } from './core/card-store.js';
 import { rebuildLinkState as rebuildGraphLinks, updateOutgoingLinks as updateGraphLinks } from './core/link-engine.js';
-import { normalizeTitle, normalizeLinkKey, extractInternalLinks, createCardIndex, dedupeLinks, sourceId, targetId } from './core/card-index.js';
+import { normalizeTitle, normalizeLinkKey, extractInternalLinks, buildAliasIndex, createCardIndex, dedupeLinks, sourceId, targetId } from './core/card-index.js';
 import { createAuthController, migrateLegacyDrafts } from './auth.js';
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
@@ -799,11 +800,9 @@ function parseCards(files, storageKey) {
     card.group = computeGroup(card, state.groupMode);
   });
 
-  state.rawCards = rawCards;
-  state.nodes = rawCards;
+  replaceCards(state, rawCards, nodeMap);
   state.links = dedupeLinks(links);
   state.visibleLinks = getVisibleLinks(state.links, nodeMap);
-  state.nodeMap = nodeMap;
   refreshExactCardIndex();
   state.selectedNodeId = null;
   state.centerNodeId = null;
@@ -2940,9 +2939,7 @@ function openCardModal(nodeId) {
       };
       node.group = computeGroup(node, state.groupMode);
 
-      state.nodes.push(node);
-      if (state.rawCards !== state.nodes) state.rawCards.push(node);
-      state.nodeMap.set(node.id, node);
+      addCard(state, node);
       state.selectedNodeId = node.id;
       state.centerNodeId = node.id;
       state.currentMode = 'global';
@@ -3225,8 +3222,7 @@ function openCardModal(nodeId) {
       const node=existing||next;
       if(existing)Object.assign(existing,next);
       else{
-        state.nodes.push(node);if(state.rawCards!==state.nodes)state.rawCards.push(node);
-        state.nodeMap.set(id,node);
+        addCard(state, node);
       }
       node.group=computeGroup(node,state.groupMode);
       rebuildLinkState();
@@ -3554,9 +3550,7 @@ function openCardModal(nodeId) {
         return;
       }
 
-      state.nodes = state.nodes.filter(card => card.id !== node.id);
-      state.rawCards = state.rawCards.filter(card => card.id !== node.id);
-      state.nodeMap.delete(node.id);
+      removeCard(state, node.id);
       previewCache.delete(node.id);refreshOpenEditors();
       saveLayout([], node);
       state.links = state.links.filter(link => sourceId(link) !== node.id && targetId(link) !== node.id);
