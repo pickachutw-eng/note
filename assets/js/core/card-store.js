@@ -14,3 +14,10 @@ export function removeCard(state, id) {
   state.rawCards = state.rawCards.filter(card => card.id !== id);
   state.nodeMap.delete(id);
 }
+
+export function changeCardId(state, node, id) {
+  if (!id || (state.nodeMap.has(id) && state.nodeMap.get(id) !== node)) throw Error('Duplicate or empty card ID');
+  state.nodeMap.delete(node.id);
+  node.id = id;
+  state.nodeMap.set(id, node);
+}

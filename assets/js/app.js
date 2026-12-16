@@ -1,6 +1,6 @@
-import { replaceCards, addCard, removeCard } from './core/card-store.js';
-import { rebuildLinkState as rebuildGraphLinks, updateOutgoingLinks as updateGraphLinks } from './core/link-engine.js';
-import { normalizeTitle, normalizeLinkKey, extractInternalLinks, buildAliasIndex, createCardIndex, dedupeLinks, sourceId, targetId } from './core/card-index.js';
+import { replaceCards, addCard, removeCard, changeCardId } from './core/card-store.js';
+import { buildInitialLinks, renameLinkEndpoints, rebuildLinkState as rebuildGraphLinks, updateOutgoingLinks as updateGraphLinks } from './core/link-engine.js';
+import { normalizeTitle, normalizeLinkKey, extractInternalLinks, createCardIndex, dedupeLinks, sourceId, targetId } from './core/card-index.js';
 import { createAuthController, migrateLegacyDrafts } from './auth.js';
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
@@ -775,33 +775,11 @@ function parseCards(files, storageKey) {
     };
   });
 
-  const aliasToId = buildAliasIndex(rawCards);
-
-  const cardIdSet = new Set(rawCards.map(c => c.id));
-  const nodeMap = new Map(rawCards.map(c => [c.id, c]));
-  const links = [];
-
-  rawCards.forEach(card => {
-    card.links.forEach(targetTitle => {
-      const targetId = aliasToId.get(normalizeLinkKey(targetTitle));
-      if (!targetId || !cardIdSet.has(targetId) || targetId === card.id) return;
-      links.push({ source: card.id, target: targetId, kind: 'internal' });
-      nodeMap.get(card.id).neighbors.add(targetId);
-      nodeMap.get(card.id).outgoing.add(targetId);
-      nodeMap.get(targetId).neighbors.add(card.id);
-      nodeMap.get(targetId).incoming.add(card.id);
-      nodeMap.get(targetId).citeCount += 1;
-    });
-  });
-
-  rawCards.forEach(card => {
-    card.incoming = Array.from(card.incoming || []);
-    card.outgoing = Array.from(card.outgoing || []);
-    card.group = computeGroup(card, state.groupMode);
-  });
+  const { nodeMap, links } = buildInitialLinks(rawCards);
+  rawCards.forEach(card => { card.group = computeGroup(card, state.groupMode); });
 
   replaceCards(state, rawCards, nodeMap);
-  state.links = dedupeLinks(links);
+  state.links = links;
   state.visibleLinks = getVisibleLinks(state.links, nodeMap);
   refreshExactCardIndex();
   state.selectedNodeId = null;
@@ -3357,26 +3335,13 @@ function openCardModal(nodeId) {
         alert('已有同 ID 卡片，請改用其他 ID。');
         return oldId;
       }
-      state.nodeMap.delete(oldId);
-      node.id = cleanId;
+      changeCardId(state, node, cleanId);
       node.firebaseKey = escapeFirebaseKey(node.firebaseKey || oldId);
-      state.nodeMap.set(cleanId, node);
       refreshExactCardIndex();
       state.selectedNodeId = cleanId;
       state.centerNodeId = state.centerNodeId === oldId ? cleanId : state.centerNodeId;
       state.localGraphRootId = state.localGraphRootId === oldId ? cleanId : state.localGraphRootId;
-      state.links.forEach(link => {
-        if (sourceId(link) === oldId) link.source = cleanId;
-        if (targetId(link) === oldId) link.target = cleanId;
-      });
-      state.nodes.forEach(card => {
-        card.incoming = (card.incoming || []).map(id => id === oldId ? cleanId : id);
-        card.outgoing = (card.outgoing || []).map(id => id === oldId ? cleanId : id);
-        if (card.neighbors instanceof Set && card.neighbors.has(oldId)) {
-          card.neighbors.delete(oldId);
-          card.neighbors.add(cleanId);
-        }
-      });
+      renameLinkEndpoints(state, oldId, cleanId);
       return cleanId;
     }
 

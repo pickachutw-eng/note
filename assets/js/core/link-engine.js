@@ -1,4 +1,4 @@
-import { normalizeLinkKey, dedupeLinks, sourceId } from './card-index.js';
+import { normalizeLinkKey, dedupeLinks, sourceId, targetId, buildAliasIndex } from './card-index.js';
 
 export function rebuildLinkState(state, aliasToId) {
       state.nodes.forEach(card => {
@@ -50,3 +50,46 @@ export function updateOutgoingLinks(state, aliasToId, card) {
         ...outgoing.map(id => ({source:card.id,target:id,kind:'internal'}))
       ]);
     }
+
+export function buildInitialLinks(rawCards) {
+  const aliasToId = buildAliasIndex(rawCards);
+
+  const cardIdSet = new Set(rawCards.map(c => c.id));
+  const nodeMap = new Map(rawCards.map(c => [c.id, c]));
+  const links = [];
+
+  rawCards.forEach(card => {
+    card.links.forEach(targetTitle => {
+      const targetId = aliasToId.get(normalizeLinkKey(targetTitle));
+      if (!targetId || !cardIdSet.has(targetId) || targetId === card.id) return;
+      links.push({ source: card.id, target: targetId, kind: 'internal' });
+      nodeMap.get(card.id).neighbors.add(targetId);
+      nodeMap.get(card.id).outgoing.add(targetId);
+      nodeMap.get(targetId).neighbors.add(card.id);
+      nodeMap.get(targetId).incoming.add(card.id);
+      nodeMap.get(targetId).citeCount += 1;
+    });
+  });
+
+  rawCards.forEach(card => {
+    card.incoming = Array.from(card.incoming || []);
+    card.outgoing = Array.from(card.outgoing || []);
+  });
+
+  return { nodeMap, links: dedupeLinks(links) };
+}
+
+export function renameLinkEndpoints(state, oldId, cleanId) {
+      state.links.forEach(link => {
+        if (sourceId(link) === oldId) link.source = cleanId;
+        if (targetId(link) === oldId) link.target = cleanId;
+      });
+      state.nodes.forEach(card => {
+        card.incoming = (card.incoming || []).map(id => id === oldId ? cleanId : id);
+        card.outgoing = (card.outgoing || []).map(id => id === oldId ? cleanId : id);
+        if (card.neighbors instanceof Set && card.neighbors.has(oldId)) {
+          card.neighbors.delete(oldId);
+          card.neighbors.add(cleanId);
+        }
+      });
+}
