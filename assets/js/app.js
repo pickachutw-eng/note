@@ -22,6 +22,28 @@ function primarySpatialGroup(node) {
   // Top-level legacy domains are classification only.
   return primary.includes('/') ? primary : '';
 }
+function renderSpatialGroups(nodes) {
+  const buckets = new Map();
+  for (const n of nodes) {
+    const key = primarySpatialGroup(n);
+    if (!key || !hasPosition(n)) continue;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(n);
+  }
+  const groups = [...buckets].map(([key,members]) => {
+    const x = d3.min(members,n=>n.x-layoutRadius(n))-24;
+    const y = d3.min(members,n=>n.y-layoutRadius(n))-38;
+    return {key,members,x,y,w:d3.max(members,n=>n.x+layoutRadius(n))+24-x,h:d3.max(members,n=>n.y+layoutRadius(n))+24-y};
+  });
+  const sel = state.gGroups.selectAll('g.spatial-group').data(groups,d=>d.key).join(enter=>{
+    const g=enter.append('g').attr('class','spatial-group');
+    g.append('rect').attr('rx',18).attr('fill','rgba(100,150,220,0.08)').attr('stroke','rgba(140,180,240,0.35)').attr('pointer-events','none');
+    g.append('text').attr('fill','#a9c8ef').attr('font-size',13).attr('pointer-events','none');
+    return g;
+  });
+  sel.select('rect').attr('x',d=>d.x).attr('y',d=>d.y).attr('width',d=>d.w).attr('height',d=>d.h);
+  sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key);
+}
 function createGroupAttraction() {
   let nodes = [];
   function force(alpha) {
@@ -62,6 +84,7 @@ function initGraph() {
         .append('path')
         .attr('d', 'M0,-5L10,0L0,5')
         .attr('fill', 'rgba(180, 200, 255, 0.72)');
+      state.gGroups = state.gRoot.append('g').attr('class','spatial-groups');
       state.gLinks = state.gRoot.append('g').attr('class', 'links');
       state.gNodes = state.gRoot.append('g').attr('class', 'nodes');
       state.gArrows = state.gRoot.append('g').attr('class', 'arrows');
@@ -187,6 +210,25 @@ function initGraph() {
       const wrap = document.getElementById('graphWrap');
       const rect = wrap.getBoundingClientRect();
       const menu = els.graphContextMenu;
+      let groupButton = menu.querySelector('[data-create-group]');
+      if (!groupButton) {
+        groupButton = document.createElement('button');
+        groupButton.type = 'button';
+        groupButton.dataset.createGroup = '1';
+        groupButton.textContent = '建立／加入群組';
+        groupButton.addEventListener('click', () => {
+          hideGraphContextMenu();
+          if (recoveryBusy || !graphSelection.size) return;
+          const name = prompt('群組路徑（例如 政治學/國際關係）');
+          if (!name) return;
+          const path = name.split('/').map(x=>x.trim()).filter(Boolean).join('/');
+          if (!path || /[；;]/.test(path)) return;
+          const selected = [...graphSelection].map(id=>state.nodeMap.get(id)).filter(Boolean);
+          for (const n of selected) updateDetailField(n.id,'groups',[path,...cardGroupPaths(n).filter(p=>p!==path)].join('；'));
+        });
+        menu.append(groupButton);
+      }
+      groupButton.hidden = !graphSelection.size;
       menu.classList.remove('hidden');
       menu.setAttribute('aria-hidden', 'false');
       const menuW = menu.offsetWidth || 132;
@@ -1047,6 +1089,7 @@ function dedupeLinks(links) {
           d3.select(this).attr('x1',p.x1).attr('y1',p.y1).attr('x2',p.x2).attr('y2',p.y2);
         });
         arrowSel.filter(incident).attr('points', getArrowPoints);
+        renderSpatialGroups(nodes);
         movedNodes.clear();
       };
       let dragGroup = [];
@@ -1121,6 +1164,7 @@ function dedupeLinks(links) {
       state.svg.on('click', () => {});
 
       function tickGraph() {
+        renderSpatialGroups(nodes);
         linkSel
           .attr('x1', d => getLinkEndpoints(d).x1)
           .attr('y1', d => getLinkEndpoints(d).y1)
