@@ -1614,8 +1614,6 @@ function mountCardEditor(nodeId,root) {
   const typeKey = node.type || getTypeKeyByLabel(parseMetaValue(raw, 'type'));
   const domainRaw = cardGroupPaths(node).join('；');
   const timeRaw = parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '';
-  const statusRaw = parseMetaValue(raw, 'status') || (node.done ? '已確認' : '待確認');
-  const isDone = statusRaw === '已確認' || node.done === true;
   const displayH1Title = extractFirstMarkdownH1(raw) || node.title || node.id;
   const bodyHtml = renderMarkdown(editableBody(raw,displayH1Title));
   const incomingNodes = (node.incoming || []).map(id => state.nodeMap.get(id)).filter(Boolean);
@@ -1627,16 +1625,6 @@ function mountCardEditor(nodeId,root) {
     <div class="detail-title detail-controls">
       <div class="detail-h1-title">
         <input data-editor-id="detailH1TitleInput" class="detail-h1-input" value="${escapeAttr(displayH1Title)}" title="修改 H1 標題；失焦或按 Enter 後同步更新地圖與引用連結" spellcheck="false">
-      </div>
-      <div class="detail-action-controls">
-        <label class="detail-switch-label">
-          <span>完成</span>
-          <span class="detail-switch">
-            <input type="checkbox" data-editor-id="detailDoneSwitch" ${isDone ? 'checked' : ''}>
-            <span data-editor-id="detailDoneSlider" class="detail-switch-slider" style="background:${isDone ? 'rgba(124, 229, 149, 0.85)' : 'rgba(255,255,255,0.18)'};"></span>
-            <span data-editor-id="detailDoneKnob" class="detail-switch-knob" style="left:${isDone ? '17px' : '3px'};"></span>
-          </span>
-        </label>
       </div>
     </div>
 
@@ -2126,15 +2114,6 @@ function mountCardEditor(nodeId,root) {
     
   });
 
-  root.querySelector('[data-editor-id="detailDoneSwitch"]')?.addEventListener('change', (e) => {
-    const checked = e.target.checked;
-    const slider = root.querySelector('[data-editor-id="detailDoneSlider"]');
-    const knob = root.querySelector('[data-editor-id="detailDoneKnob"]');
-    if (slider) slider.style.background = checked ? 'rgba(124, 229, 149, 0.85)' : 'rgba(255,255,255,0.18)';
-    if (knob) knob.style.left = checked ? '17px' : '3px';
-    updateDetailField(node.id, 'status', checked ? '已確認' : '待確認');
-  });
-
   root.querySelectorAll('.detail-field-input').forEach(input => {
     const field = input.getAttribute('data-field');
     const handler = () => updateDetailField(currentNodeId, field, input.value);
@@ -2193,10 +2172,6 @@ function mountCardEditor(nodeId,root) {
       if(!sourceMode)loadRich();
     }
     if(document.activeElement!==h1TitleInput)h1TitleInput.value=current.title;
-    const done=root.querySelector('[data-editor-id="detailDoneSwitch"]'),slider=root.querySelector('[data-editor-id="detailDoneSlider"]'),knob=root.querySelector('[data-editor-id="detailDoneKnob"]');
-    if(done)done.checked=!!current.done;
-    if(slider)slider.style.background=current.done?'rgba(124, 229, 149, 0.85)':'rgba(255,255,255,0.18)';
-    if(knob)knob.style.left=current.done?'17px':'3px';
     for(const input of root.querySelectorAll('.detail-field-input')){
       if(input===document.activeElement)continue;
       const field=input.dataset.field,value=field==='type'?current.type:(field==='groups'?cardGroupPaths(current).join('；'):parseMetaValue(current.rawContent,field)||(field==='domain'?current.folder:'')||'');
@@ -2991,7 +2966,6 @@ function openCardModal(nodeId) {
         + 'id: ' + id + '\n'
         + 'type: ' + getTypeLabelByKey(type) + '\n'
         + 'domain: \n'
-        + 'status: 待確認\n'
         + 'noteCreatedAt: \n'
         + 'createdAt: \n'
         + '---\n'
