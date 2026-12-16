@@ -4238,7 +4238,9 @@ function initMetadataSync(){
     function initIntegratedAuth(){
       const gate=document.getElementById('authGate'), status=document.getElementById('authStatus'), signIn=document.getElementById('googleSignInBtn'), bar=document.getElementById('authUserBar');
       const roots=[...document.body.children].filter(el=>el!==gate && el.tagName!=='SCRIPT');
+      let authorizedOnce=false;
       function locked(){
+        if(authorizedOnce){location.reload();}
         gate.hidden=false;document.body.classList.add('auth-locked');bar.hidden=true;
         roots.forEach(el=>el.inert=true);signIn.disabled=false;status.textContent='請使用 owner 帳號登入';
       }
@@ -4261,8 +4263,9 @@ function initMetadataSync(){
             }
             const conflicts=[...migrateLegacyDrafts(localStorage,legacyKeys.draft,uid),...migrateLegacyDrafts(localStorage,legacyKeys.archive,uid)];
             if(conflicts.length)alert('有舊版草稿衝突，原始草稿已保留。');
-            initMetadataSync();
             if(!isCurrent())return;
+            authorizedOnce=true;
+            initMetadataSync();
             roots.forEach(el=>el.inert=false);gate.hidden=true;document.body.classList.remove('auth-locked');bar.hidden=false;
             document.getElementById('authUserEmail').textContent=user.email;
             document.getElementById('authUserUid').textContent=user.uid;
@@ -4272,7 +4275,7 @@ function initMetadataSync(){
         signIn.onclick=async()=>{signIn.disabled=true;try{await authController.signIn(new firebase.auth.GoogleAuthProvider());}catch(e){status.textContent=e.message;signIn.disabled=false;}};
         document.getElementById('signOutBtn').onclick=async()=>{try{if(await authController.signOut())location.reload();}catch(e){status.textContent=e.message;}};
         document.getElementById('authGateSignOutBtn').hidden=false;
-        document.getElementById('authGateSignOutBtn').onclick=async()=>{await auth.signOut();location.reload();};
+        document.getElementById('authGateSignOutBtn').onclick=async()=>{if(pendingCardSaves.size||syncBusy||syncSuspended||recoveryBusy){alert('請先完成儲存及同步再登出');return;}await auth.signOut();location.reload();};
         document.getElementById('copyUidBtn').onclick=()=>navigator.clipboard.writeText(authController.user.uid);
         authController.start();
       }catch(e){status.textContent=e.message;signIn.disabled=true;}
