@@ -1,3 +1,4 @@
+import {writeDraft,draftKeys as listDraftKeys,removeMatchingDraft} from './data/draft-store.js';
 import { createPersistence } from './data/persistence.js';
 import { getFirebaseDatabase as openFirebaseDatabase, escapeFirebaseKey, makeTimestampId } from './data/firebase.js';
 import { replaceCards, addCard, removeCard, changeCardId } from './core/card-store.js';
@@ -3012,7 +3013,7 @@ function openCardModal(nodeId) {
     const trashPath=String(FIREBASE_CARDS_PATH).replace(/\/+$/,'')+'_trash';
     let saveStatusButton,draftBackupWarning=false;
     function draftKeys() {
-      try { return Object.keys(localStorage).filter(key => key.startsWith(draftPrefix)||key.startsWith(archiveDraftPrefix)); }
+      try { return listDraftKeys(localStorage,draftPrefix,archiveDraftPrefix); }
       catch (_) { return []; }
     }
     function refreshSaveStatus() {
@@ -3037,13 +3038,7 @@ function openCardModal(nodeId) {
       const entry = { payload, serialized, running: !!previous?.running, failed: false, attempts: 0 };
       pendingCardSaves.set(key, entry);
       try {
-        const localKey=draftPrefix+key,old=localStorage.getItem(localKey);
-        if(!previous&&old&&old!==serialized){
-          const archiveKey=archiveDraftPrefix+key+':'+Date.now()+':'+Math.random().toString(36).slice(2);
-          let oldPayload;try{oldPayload=JSON.parse(old);}catch(_){oldPayload={unparsed:old};}
-          localStorage.setItem(archiveKey,JSON.stringify({key,payload:oldPayload}));
-        }
-        localStorage.setItem(localKey,serialized);
+        writeDraft(localStorage,draftPrefix,archiveDraftPrefix,key,serialized,previous);
       }catch(error){draftBackupWarning=true;console.warn('本機草稿備份失敗',error);}
       if (!entry.running) queueCardSave(key, delay);
       refreshSaveStatus();
@@ -3078,7 +3073,7 @@ function openCardModal(nodeId) {
     }
     function getDraftEntries(){try{return readLocalDrafts(localStorage,draftPrefix,archiveDraftPrefix);}catch(error){throw Error('無法讀取本機草稿：'+error.message);}}
     function removeDraftEntry(entry){
-      if(localStorage.getItem(entry.storageKey)===entry.serialized)localStorage.removeItem(entry.storageKey);
+      removeMatchingDraft(localStorage,entry.storageKey,entry.serialized);
       refreshSaveStatus();
     }
     function recoveryDialog(){
