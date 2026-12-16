@@ -1,3 +1,4 @@
+import { normalizeTitle, normalizeLinkKey, extractInternalLinks, buildAliasIndex, dedupeLinks, sourceId, targetId } from './core/card-index.js';
 import { createAuthController, migrateLegacyDrafts } from './auth.js';
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
@@ -333,14 +334,10 @@ function initGraph() {
       state.svg.attr('viewBox', `0 0 ${state.width} ${state.height}`);
     }
 
-    function normalizeTitle(str = '') {
-      return str.trim().replace(/\.md$/i, '').replace(/^#\s+/, '').trim();
-    }
+
 
     
-    function normalizeLinkKey(str = '') {
-      return normalizeTitle(str).toLowerCase();
-    }
+
 
 function extractFirstMarkdownH1(content) {
       const normalized = String(content || '').replace(/\r\n?/g, '\n');
@@ -384,37 +381,7 @@ function extractFirstMarkdownH1(content) {
       return [...tags];
     }
 
-    function extractInternalLinks(content) {
-      // 支援三種格式：
-      // 1. [卡片名稱](./卡片名稱.md)
-      // 2. [卡片名稱.md]
-      // 3. 舊格式 [[卡片名稱]]
-      const text = String(content || '');
-      const links = [];
 
-      const markdownLinkMatches = [...text.matchAll(/\[([^\[\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(?:\s+"[^"\n]*")?\)/gi)];
-      markdownLinkMatches.forEach(m => {
-        const href = String(m[2] || '').replace(/^<|>$/g,'').replace(/\\([()])/g, '$1').split('#')[0].trim();
-        const fileName = href.split('/').pop() || '';
-        const value = normalizeTitle(safeDecode(fileName));
-        if (value) links.push(value);
-      });
-
-      const directMdMatches = [...text.matchAll(/\[([^\[\]\n]+?\.md)\]/gi)];
-      directMdMatches.forEach(m => {
-        const fileName = String(m[1] || '').split('/').pop() || '';
-        const value = normalizeTitle(safeDecode(fileName));
-        if (value) links.push(value);
-      });
-
-      const legacyMatches = [...text.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g)];
-      legacyMatches.forEach(m => {
-        const value = normalizeTitle(m[1]);
-        if (value) links.push(value);
-      });
-
-      return [...new Set(links.filter(Boolean))];
-    }
 
     function getBodyAfterMeta(content){return splitFrontmatter(content).body.trim();}
     function stripLeadingTitleHeading(content,title){return editableBody(String(content||'').trim(),title).trim();}
@@ -848,15 +815,7 @@ function parseCards(files, storageKey) {
   if (state.selectedNodeId) renderDetail(state.selectedNodeId);
 }
 
-function dedupeLinks(links) {
-      const seen = new Set();
-      return links.filter(link => {
-        const key = `${link.source}=>${link.target}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-    }
+
 
     function computeGroup(node, mode) {
       if (mode === 'folder') return node.folder || 'root';
@@ -906,13 +865,9 @@ function dedupeLinks(links) {
       return { nodes, links };
     }
 
-    function sourceId(link) {
-      return typeof link.source === 'object' ? link.source.id : link.source;
-    }
 
-    function targetId(link) {
-      return typeof link.target === 'object' ? link.target.id : link.target;
-    }
+
+
 
     let exactCardIndex = new Map();
     function refreshExactCardIndex() {
@@ -3057,17 +3012,7 @@ function openCardModal(nodeId) {
     function setBodyContent(content,title,body){return replaceBody(content,title,body);}
 
     let linkAliasIndex = new Map();
-    function buildAliasIndex(nodes) {
-      const index = new Map();
-      for (const node of nodes) {
-        const filename = (node.path || '').split('/').pop() || '';
-        for (const value of [node.title,node.id,filename,filename.replace(/\.md$/i,'')]) {
-          const alias = normalizeLinkKey(value);
-          if (alias && !index.has(alias)) index.set(alias,node.id);
-        }
-      }
-      return index;
-    }
+
     function rebuildLinkState() {
       refreshExactCardIndex();
       const aliasToId = linkAliasIndex;
