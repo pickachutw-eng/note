@@ -1,279 +1,128 @@
+import { createAuthController, migrateLegacyDrafts } from './auth.js';
 import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
 import { state } from './state.js';
+import { createWindowManager } from './window-manager.js?v=1.4.4.1';
+import {createMetadataSync,validPosition,validView,captureView,viewTransform,sharedWorkspace,mergeWorkspace} from './workspace-sync.js?v=1.4.4.1';
+import {sameRecord,validKey,assertKey,compareWrite,moveToTrash,restoreTrash,validDraft,readLocalDrafts} from './card-recovery.js?v=1.3.7';
+import {editorToMarkdown,splitFrontmatter,editableBody,replaceBody,createRenderCache,replaceMeta,safeDecode} from './markdown-editor.js?v=1.3.7';
 
-// ---- 登入（Google）----
-// 只有 owner 本人可使用；真正的存取強制靠 Realtime Database 規則，
-// 這裡的 email 檢查只是避免其他帳號誤入與載入資料。
-const OWNER_EMAIL = 'pickachu.tw@gmail.com';
-let authUser = null;
-let authorizedUid = null;
-let authStateKnown = false;
-
-function ensureFirebaseApp() {
-  if (!window.firebase) {
-    throw new Error('Firebase SDK 尚未載入。請確認網路連線，或改用本機伺服器開啟此 HTML。');
+// Group paths are stored in card frontmatter; legacy domains remain readable.
+const groupPathCache = new WeakMap();
+function cardGroupPaths(node) {
+  const raw = node.rawContent || '';
+  const legacyDomain = node.firebaseOriginal?.domain;
+  const cached = groupPathCache.get(node);
+  if (cached && cached.raw === raw && cached.legacyDomain === legacyDomain) return cached.paths;
+  const paths = parseCardGroupPaths(node);
+  groupPathCache.set(node, {raw, legacyDomain, paths});
+  return paths;
+}
+function parseCardGroupPaths(node) {
+  const raw = node.rawContent || '';
+  const stored = parseMetaValue(raw, 'groups');
+  if (stored) {
+    try { const paths = JSON.parse(stored); if (Array.isArray(paths)) return paths.filter(p => typeof p === 'string' && p.trim()); } catch (_) {}
   }
-  if (!hasFirebaseConfig(FIREBASE_CONFIG)) {
-    throw new Error('尚未填入 Firebase 設定。請在 assets/js/config.js 填入 apiKey、databaseURL、projectId 等資訊。');
-  }
-  if (!firebase.apps.length) {
-    firebase.initializeApp(FIREBASE_CONFIG);
-  }
-  return firebase.app();
+  const legacy = parseMetaValue(raw, 'domain') || node.firebaseOriginal?.domain || '';
+  return legacy && legacy !== 'firebase' && legacy !== 'root' ? [legacy] : [];
 }
-
-function isOwnerUser(user) {
-  return Boolean(user && String(user.email || '').toLowerCase() === OWNER_EMAIL);
-}
-
-function scopedCacheKey(base, uid) {
-  return uid ? base + ':uid:' + uid : base + ':signed-out';
-}
-
-function applyAuthScopedKeys(uid) {
-  firebaseLayoutKey = scopedCacheKey(firebaseLayoutKeyBase, uid);
-  draftPrefix = scopedCacheKey(draftPrefixBase, uid) + ':';
-  layoutStorageKey = firebaseLayoutKey;
-  layoutCacheKey = null;
-  layoutCacheRaw = null;
-  layoutCache = null;
-}
-
-// 舊版未分帳號的快取只在 owner 登入後搬移到 owner 專屬 key 並刪除舊 key，
-// 未登入或其他帳號不會讀到。
-function migrateLegacyCaches(uid) {
-  try {
-    const legacyLayout = localStorage.getItem(firebaseLayoutKeyBase);
-    if (legacyLayout && !localStorage.getItem(firebaseLayoutKey)) {
-      localStorage.setItem(firebaseLayoutKey, legacyLayout);
-    }
-    localStorage.removeItem(firebaseLayoutKeyBase);
-
-    const legacyWorkspaceKey = 'cardMapWorkspace:v1:' + firebaseLayoutKeyBase;
-    const scopedWorkspaceKey = 'cardMapWorkspace:v1:' + firebaseLayoutKey;
-    const legacyWorkspace = localStorage.getItem(legacyWorkspaceKey);
-    if (legacyWorkspace && !localStorage.getItem(scopedWorkspaceKey)) {
-      localStorage.setItem(scopedWorkspaceKey, legacyWorkspace);
-    }
-    localStorage.removeItem(legacyWorkspaceKey);
-
-    const legacyDraftPrefix = draftPrefixBase + ':';
-    for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(legacyDraftPrefix)) continue;
-      const scopedKey = draftPrefix + key.slice(legacyDraftPrefix.length);
-      if (!localStorage.getItem(scopedKey)) {
-        localStorage.setItem(scopedKey, localStorage.getItem(key));
-      }
-      localStorage.removeItem(key);
-    }
-  } catch (_) {}
-}
-
-function clearCardCaches() {
-  try {
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith('cardMapLayout:') || key.startsWith('cardMapWorkspace:') || key.startsWith('cardMapDraft:')) {
-        localStorage.removeItem(key);
+function buildGroupIndex(nodes = state.nodes) {
+  const index = new Map();
+  for (const node of nodes) {
+    const paths = cardGroupPaths(node);
+    const explicit = !!parseMetaValue(node.rawContent || '', 'groups');
+    const configs = readGroupConfigs(node);
+    for (const path of paths) {
+      const parts = path.split('/');
+      for (let i = 1; i <= parts.length; i++) {
+        const key = parts.slice(0,i).join('/');
+        if (!index.has(key)) index.set(key,{members:new Set(),primary:[],legacy:false,owner:null});
+        const entry = index.get(key);
+        entry.members.add(node);
+        if (key === path && !explicit) entry.legacy = true;
+        if (entry.owner === null && configs[key]) entry.owner = configs[key];
       }
     }
-  } catch (_) {}
-  layoutCacheKey = null;
-  layoutCacheRaw = null;
-  layoutCache = null;
-}
-
-function resetAppData() {
-  for (const timer of firebaseSaveTimers.values()) clearTimeout(timer);
-  firebaseSaveTimers.clear();
-  pendingCardSaves.clear();
-  state.simulation?.stop();
-  workspace = {tabs:[], recent:[], edited:[], favorites:[], history:[], cursor:-1, active:null, compare:null};
-  if (els.topbarSearchInput) els.topbarSearchInput.value = '';
-  if (els.searchInput) els.searchInput.value = '';
-  state.searchQuery = '';
-  closeSidebar();
-  closeSearchModal();
-  closeCardListModal();
-  closeLinkStatsModal();
-  clearAll();
-  renderWorkspace();
-  refreshSaveStatus();
-}
-
-function setAuthGate({ visible, status = '', isError = false, canSignIn = false, canSignOut = false }) {
-  if (els.authGate) els.authGate.hidden = !visible;
-  document.body.classList.toggle('auth-locked', visible);
-  if (els.authStatus) {
-    els.authStatus.textContent = status;
-    els.authStatus.classList.toggle('error', isError);
+    if (paths[0]) index.get(paths[0]).primary.push(node);
   }
-  if (els.googleSignInBtn) els.googleSignInBtn.disabled = !canSignIn;
-  if (els.authGateSignOutBtn) els.authGateSignOutBtn.hidden = !canSignOut;
+  return index;
 }
-
-function updateAuthUserBar(user) {
-  if (!els.authUserBar) return;
-  const show = isOwnerUser(user);
-  els.authUserBar.hidden = !show;
-  if (show) {
-    els.authUserEmail.textContent = user.email || '';
-    els.authUserUid.textContent = 'UID：' + user.uid;
-    els.authUserUid.title = user.uid;
-  }
+function groupConfig(path, index = buildGroupIndex()) {
+  const entry = index.get(path);
+  return {color:'#6496dc',visible:path.includes('/') || !entry?.legacy,...entry?.owner};
 }
-
-function authErrorMessage(error) {
-  const code = error?.code || '';
-  if (code === 'auth/operation-not-allowed') return 'Firebase 尚未啟用 Google 登入方式，請先到 Firebase Console 的 Authentication 啟用。';
-  if (code === 'auth/unauthorized-domain') return '目前網域尚未加入 Firebase Authentication 的授權網域，請先到 Firebase Console 設定。';
-  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return '登入視窗已關閉，尚未登入。';
-  if (code === 'auth/network-request-failed') return '網路連線失敗，請確認連線後再試。';
-  return '登入失敗：' + (error?.message || error);
+const groupConfigCache = new WeakMap();
+function readGroupConfigs(node) {
+  const raw = node.rawContent || '';
+  const cached = groupConfigCache.get(node);
+  if (cached && cached.raw === raw) return {...cached.config};
+  let config = {};
+  try { config = JSON.parse(parseMetaValue(raw,'groupConfig')) || {}; } catch (_) {}
+  groupConfigCache.set(node, {raw, config});
+  return {...config};
 }
-
-async function signInWithGoogle() {
-  setAuthGate({ visible: true, status: '正在開啟 Google 登入…' });
-  try {
-    ensureFirebaseApp();
-    const provider = new firebase.auth.GoogleAuthProvider();
-    provider.setCustomParameters({ login_hint: OWNER_EMAIL, prompt: 'select_account' });
-    await firebase.auth().signInWithPopup(provider);
-    // 後續由 onAuthStateChanged 處理
-  } catch (error) {
-    if (error?.code === 'auth/popup-blocked' || error?.code === 'auth/operation-not-supported-in-this-environment') {
-      try {
-        const provider = new firebase.auth.GoogleAuthProvider();
-        provider.setCustomParameters({ login_hint: OWNER_EMAIL, prompt: 'select_account' });
-        await firebase.auth().signInWithRedirect(provider);
-        return;
-      } catch (redirectError) {
-        setAuthGate({ visible: true, status: authErrorMessage(redirectError), isError: true, canSignIn: true });
-        return;
-      }
+function allGroupPaths(){
+  return [...buildGroupIndex().keys()].sort();
+}
+function belongsToGroup(n,path){return cardGroupPaths(n).some(p=>p===path||p.startsWith(path+'/'));}
+function editSpatialGroup(path, selected = []) {
+  if(recoveryBusy)return;
+  const dialog=document.createElement('dialog');
+  dialog.className='recovery-dialog spatial-group-dialog';
+  const heading=document.createElement('h3');heading.textContent=path?'編輯群組':'建立／加入群組';
+  const form=document.createElement('form');form.method='dialog';
+  const name=document.createElement('input');name.placeholder='群組名稱，例如 政治學/國際關係';name.value=path||'';name.required=true;name.setAttribute('aria-label','群組名稱');
+  const list=document.createElement('datalist');list.id='spatial-group-names';for(const p of allGroupPaths()){const o=document.createElement('option');o.value=p;list.append(o);}name.setAttribute('list',list.id);
+  const color=document.createElement('input');color.type='color';color.value=path?groupConfig(path).color:'#6496dc';color.setAttribute('aria-label','群組顏色');
+  const actions=document.createElement('div');actions.className='spatial-group-actions';
+  const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b;};
+  const save=document.createElement('button');save.type='submit';save.textContent='儲存';
+  actions.append(button('取消',()=>dialog.close()),save);
+  if(path){name.readOnly=true;actions.prepend(button('解散',()=>{if(!confirm('移除群組歸屬，不刪除卡片？'))return;for(const n of state.nodes.filter(n=>cardGroupPaths(n).includes(path)))updateDetailField(n.id,'groups',cardGroupPaths(n).filter(p=>p!==path).join('；'));dialog.close();}));}
+  form.append(name,list,color,actions);dialog.append(heading,form);
+  form.addEventListener('submit',event=>{
+    event.preventDefault();const p=name.value.split('/').map(x=>x.trim()).filter(Boolean).join('/');
+    if(!p||/[；;]/.test(p))return;
+    const members=path?[...(buildGroupIndex().get(path)?.members || [])]:selected;
+    if(!members.length)return;
+    for(const n of members){
+      if(!path)updateDetailField(n.id,'groups',[p,...cardGroupPaths(n).filter(x=>x!==p)].join('；'));
+      const configs=readGroupConfigs(n);configs[p]={color:color.value,strength:0,visible:true};
+      n.rawContent=setMetaValue(n.rawContent,'groupConfig',JSON.stringify(configs));scheduleFirebaseCardSave(n);
     }
-    setAuthGate({ visible: true, status: authErrorMessage(error), isError: true, canSignIn: true });
-  }
+    dialog.close();renderGraph();
+  });
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();name.focus();
 }
-
-async function signOutUser() {
-  if (pendingCardSaves.size) {
-    await Promise.all([...pendingCardSaves.keys()].map(key => flushCardSave(key)));
-    if (pendingCardSaves.size && !confirm('還有尚未儲存成功的修改，登出會清除本機草稿。確定要登出嗎？')) {
-      return;
-    }
+function renderSpatialGroups(nodes) {
+  const buckets = new Map();
+  const index = buildGroupIndex();
+  const configs = new Map();
+  const configFor = key => { if (!configs.has(key)) configs.set(key, groupConfig(key,index)); return configs.get(key); };
+  for (const n of nodes) {
+    const key = cardGroupPaths(n)[0];
+    if (!key || !hasPosition(n) || !configFor(key).visible) continue;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(n);
   }
-  try {
-    ensureFirebaseApp();
-    const db = firebase.database();
-    db.ref().off();
-    db.goOffline();
-  } catch (_) {}
-  authorizedUid = null;
-  authUser = null;
-  clearCardCaches();
-  applyAuthScopedKeys(null);
-  resetAppData();
-  updateAuthUserBar(null);
-  setAuthGate({ visible: true, status: '正在登出…' });
-  try {
-    await firebase.auth().signOut();
-  } catch (error) {
-    setAuthGate({ visible: true, status: authErrorMessage(error), isError: true, canSignIn: true });
-  }
+  const groups = [...buckets].map(([key,members]) => {
+    const x = d3.min(members,n=>n.x-layoutRadius(n))-24;
+    const y = d3.min(members,n=>n.y-layoutRadius(n))-38;
+    return {key,members,x,y,w:d3.max(members,n=>n.x+layoutRadius(n))+24-x,h:d3.max(members,n=>n.y+layoutRadius(n))+24-y};
+  });
+  const sel = state.gGroups.selectAll('g.spatial-group').data(groups,d=>d.key).join(enter=>{
+    const g=enter.append('g').attr('class','spatial-group');
+    g.append('rect').attr('rx',18).attr('fill','rgba(100,150,220,0.08)').attr('stroke','rgba(140,180,240,0.35)').attr('pointer-events','none');
+    g.append('text').attr('fill','#a9c8ef').attr('font-size',13).attr('pointer-events','none');
+    return g;
+  });
+  sel.select('text').on('contextmenu.group',(event,d)=>{event.preventDefault();event.stopPropagation();editSpatialGroup(d.key);});
+  sel.select('rect').attr('fill',d=>configFor(d.key).color+'18').attr('stroke',d=>configFor(d.key).color+'88').attr('x',d=>d.x).attr('y',d=>d.y).attr('width',d=>d.w).attr('height',d=>d.h);
+  sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key).attr('pointer-events','all').style('cursor','move').on('dblclick.group', (event,d)=>{event.stopPropagation();editSpatialGroup(d.key);}).call(d3.drag()
+    .on('drag',(event,d)=>{for(const n of (index.get(d.key)?.primary || [])){n.x+=event.dx;n.y+=event.dy;}state.gNodes.selectAll('g.node').attr('transform',n=>'translate('+n.x+','+n.y+')');renderSpatialGroups(nodes);})
+    .on('end',(event,d)=>{saveLayout(index.get(d.key)?.primary || []);renderGraph();}));
 }
-
-async function copyUid() {
-  if (!authUser?.uid) return;
-  try {
-    await navigator.clipboard.writeText(authUser.uid);
-  } catch (_) {
-    const textarea = document.createElement('textarea');
-    textarea.value = authUser.uid;
-    document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand('copy');
-    textarea.remove();
-  }
-  if (els.copyUidBtn) {
-    const oldText = els.copyUidBtn.textContent;
-    els.copyUidBtn.textContent = '已複製';
-    setTimeout(() => { els.copyUidBtn.textContent = oldText; }, 1500);
-  }
-}
-
-function handleAuthState(user) {
-  authStateKnown = true;
-  authUser = user;
-  if (!user) {
-    const hadAuthorized = Boolean(authorizedUid);
-    authorizedUid = null;
-    applyAuthScopedKeys(null);
-    if (hadAuthorized) {
-      clearCardCaches();
-      resetAppData();
-    }
-    updateAuthUserBar(null);
-    setAuthGate({ visible: true, status: '請使用 owner 的 Google 帳號登入。', canSignIn: true });
-    return;
-  }
-  if (!isOwnerUser(user)) {
-    authorizedUid = null;
-    clearCardCaches();
-    applyAuthScopedKeys(null);
-    resetAppData();
-    updateAuthUserBar(null);
-    setAuthGate({
-      visible: true,
-      status: '帳號 ' + (user.email || '') + ' 沒有使用權限，請改用 owner 帳號登入。',
-      isError: true,
-      canSignIn: true,
-      canSignOut: true,
-    });
-    return;
-  }
-  const isNewAuthorization = authorizedUid !== user.uid;
-  authorizedUid = user.uid;
-  applyAuthScopedKeys(user.uid);
-  migrateLegacyCaches(user.uid);
-  updateAuthUserBar(user);
-  setAuthGate({ visible: false });
-  try {
-    ensureFirebaseApp();
-    firebase.database().goOnline();
-  } catch (_) {}
-  if (isNewAuthorization) {
-    loadFirebaseCards();
-  }
-}
-
-function initAuth() {
-  els.googleSignInBtn?.addEventListener('click', signInWithGoogle);
-  els.authGateSignOutBtn?.addEventListener('click', signOutUser);
-  els.signOutBtn?.addEventListener('click', signOutUser);
-  els.copyUidBtn?.addEventListener('click', copyUid);
-  try {
-    ensureFirebaseApp();
-    const auth = firebase.auth();
-    auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
-    auth.getRedirectResult().catch(error => {
-      setAuthGate({ visible: true, status: authErrorMessage(error), isError: true, canSignIn: true });
-    });
-    // Auth 狀態回呼若因網路緩慢遲遲不回，先開放登入按鈕，避免畫面卡住
-    setTimeout(() => {
-      if (!authStateKnown) {
-        setAuthGate({ visible: true, status: '請使用 owner 的 Google 帳號登入。', canSignIn: true });
-      }
-    }, 6000);
-    auth.onAuthStateChanged(handleAuthState, error => {
-      setAuthGate({ visible: true, status: authErrorMessage(error), isError: true, canSignIn: true });
-    });
-  } catch (error) {
-    setAuthGate({ visible: true, status: authErrorMessage(error), isError: true, canSignIn: false });
-  }
-}
-
-
 function initGraph() {
       const svg = d3.select('#graphSvg');
       state.svg = svg;
@@ -293,6 +142,7 @@ function initGraph() {
         .append('path')
         .attr('d', 'M0,-5L10,0L0,5')
         .attr('fill', 'rgba(180, 200, 255, 0.72)');
+      state.gGroups = state.gRoot.append('g').attr('class','spatial-groups');
       state.gLinks = state.gRoot.append('g').attr('class', 'links');
       state.gNodes = state.gRoot.append('g').attr('class', 'nodes');
       state.gArrows = state.gRoot.append('g').attr('class', 'arrows');
@@ -303,6 +153,7 @@ function initGraph() {
           if (event.type === 'mousedown') return event.button === 2;
           return true;
         })
+        .clickDistance(5)
         .scaleExtent([0.02, 4])
         .on('start', (event) => {
           if (event.sourceEvent?.button === 2) {
@@ -315,52 +166,11 @@ function initGraph() {
           if (event.sourceEvent?.button === 2 || state.minimap.visible) {
             hideMinimapSoon();
           }
+          if(event.sourceEvent)rememberGraphView();
         })
         .on('zoom', (event) => {
           state.gRoot.attr('transform', event.transform);
           updateMinimapViewport();
-        });
-
-      svg
-        .on('contextmenu', (event) => event.preventDefault())
-        .on('mousedown.cursorpan', (event) => {
-          hideGraphContextMenu();
-          if (event.button === 2) {
-            const [mx, my] = d3.pointer(event, svg.node());
-            const graphPoint = screenToGraphPoint(mx, my);
-            state.rightClickMenu.start = { clientX: event.clientX, clientY: event.clientY };
-            state.rightClickMenu.point = graphPoint;
-            state.rightClickMenu.moved = false;
-            svg.classed('pan-ready', true);
-            showMinimap(true);
-          }
-        })
-        .on('mousemove.cursorpan', (event) => {
-          const start = state.rightClickMenu.start;
-          if (!start) return;
-          const dx = event.clientX - start.clientX;
-          const dy = event.clientY - start.clientY;
-          if (Math.hypot(dx, dy) > 6) state.rightClickMenu.moved = true;
-        })
-        .on('mouseup.cursorpan', (event) => {
-          const start = state.rightClickMenu.start;
-          const wasRightButton = event.button === 2 && !!start;
-          const shouldOpenMenu = wasRightButton && !state.rightClickMenu.moved;
-          svg.classed('pan-ready', false).classed('panning', false);
-          hideMinimapSoon();
-          if (shouldOpenMenu) {
-            event.preventDefault();
-            event.stopPropagation();
-            showGraphContextMenu(event, state.rightClickMenu.point);
-          }
-          state.rightClickMenu.start = null;
-          state.rightClickMenu.moved = false;
-        })
-        .on('mouseleave.cursorpan', () => {
-          state.rightClickMenu.start = null;
-          state.rightClickMenu.moved = false;
-          svg.classed('pan-ready', false).classed('panning', false);
-          hideMinimapSoon();
         });
 
       svg.call(state.zoom);
@@ -381,13 +191,61 @@ function initGraph() {
       if (!wrap || wrap.dataset.contextMenuReady === '1') return;
       wrap.dataset.contextMenuReady = '1';
 
-      // 用原生 pointer/contextmenu 事件補強 D3 zoom 的右鍵攔截。
-      // 右鍵拖曳仍交給 D3 負責平移；只有位移很小的右鍵單擊才開啟選單。
-      wrap.addEventListener('pointerdown', handleGraphRightPointerDown, true);
-      wrap.addEventListener('pointermove', handleGraphRightPointerMove, true);
-      wrap.addEventListener('pointerup', handleGraphRightPointerUp, true);
-      wrap.addEventListener('pointercancel', resetGraphRightClickState, true);
-      wrap.addEventListener('contextmenu', handleGraphContextMenuNative, true);
+      const svg=state.svg.node();
+      let gesture=null, suppressClick=false;
+      const bounds=(start,end)=>[Math.min(start[0],end[0]),Math.min(start[1],end[1]),Math.max(start[0],end[0]),Math.max(start[1],end[1])];
+      const move=event=>{
+        if(!gesture||event.pointerId!==gesture.id)return;
+        const p=d3.pointer(event,svg);
+        if(!gesture.moved&&Math.hypot(event.clientX-gesture.clientX,event.clientY-gesture.clientY)>6){
+          gesture.moved=true;
+          gesture.rect=state.svg.append('rect').attr('class','graph-selection-box');
+          hideTooltip();
+        }
+        if(gesture.moved){
+          const [x,y,r,b]=bounds(gesture.start,p);
+          gesture.rect.attr('x',x).attr('y',y).attr('width',r-x).attr('height',b-y);
+        }
+      };
+      const finish=event=>{
+        if(!gesture||event.pointerId!==gesture.id)return;
+        if(event.type==='pointerup')move(event);
+        const g=gesture;gesture=null;g.rect?.remove();
+        window.removeEventListener('pointermove',move,true);
+        window.removeEventListener('pointerup',finish,true);
+        window.removeEventListener('pointercancel',finish,true);
+        window.removeEventListener('blur',cancel);
+        if(event.type==='pointercancel')return;
+        if(g.moved){
+          const [l,t,r,b]=bounds(g.start,d3.pointer(event,svg)),transform=d3.zoomTransform(svg);
+          graphSelection.clear();
+          for(const n of state.activeNodes){const [x,y]=transform.apply([n.x,n.y]);if(x>=l&&x<=r&&y>=t&&y<=b)graphSelection.add(n.id);}
+          refreshGraphSelection();
+          suppressClick=true;
+        }else {graphSelection.clear();refreshGraphSelection();}
+      };
+      const cancel=()=>{if(gesture)finish({type:'pointercancel',pointerId:gesture.id});};
+      svg.addEventListener('pointerdown',event=>{
+        suppressClick=false;
+        if(event.button!==0||event.target.closest('g.node, g.spatial-group')||gesture)return;
+        event.preventDefault();event.stopPropagation();hideGraphContextMenu();
+        gesture={id:event.pointerId,start:d3.pointer(event,svg),clientX:event.clientX,clientY:event.clientY,point:getGraphPointFromClient(event),moved:false,rect:null};
+        window.addEventListener('pointermove',move,true);
+        window.addEventListener('pointerup',finish,true);
+        window.addEventListener('pointercancel',finish,true);
+        window.addEventListener('blur',cancel);
+      },true);
+      let rightStart=null;
+      svg.addEventListener('pointerdown',event=>{if(event.button===2&&!event.target.closest('g.spatial-group'))rightStart={id:event.pointerId,x:event.clientX,y:event.clientY,point:getGraphPointFromClient(event),moved:false};},true);
+      window.addEventListener('pointermove',event=>{if(rightStart&&event.pointerId===rightStart.id&&Math.hypot(event.clientX-rightStart.x,event.clientY-rightStart.y)>6)rightStart.moved=true;},true);
+      window.addEventListener('pointerup',event=>{if(!rightStart||event.pointerId!==rightStart.id||event.button!==2)return;const g=rightStart;rightStart=null;if(!g.moved&&Math.hypot(event.clientX-g.x,event.clientY-g.y)<=6&&svg.contains(event.target))showGraphContextMenu(event,g.point);},true);
+      window.addEventListener('pointercancel',event=>{if(rightStart?.id===event.pointerId)rightStart=null;},true);
+      window.addEventListener('blur',()=>{rightStart=null;});
+      svg.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();});
+      svg.addEventListener('click',event=>{
+        if(suppressClick){suppressClick=false;event.preventDefault();event.stopImmediatePropagation();return;}
+        if(event.button===0&&!event.target.closest('g.node, g.spatial-group')){graphSelection.clear();refreshGraphSelection();}
+      },true);
     }
 
     function getGraphPointFromClient(event) {
@@ -397,47 +255,6 @@ function initGraph() {
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
       return screenToGraphPoint(x, y);
-    }
-
-    function handleGraphRightPointerDown(event) {
-      if (event.button !== 2) return;
-      if (els.graphContextMenu?.contains(event.target)) return;
-      hideGraphContextMenu();
-      state.rightClickMenu.start = { clientX: event.clientX, clientY: event.clientY };
-      state.rightClickMenu.point = getGraphPointFromClient(event);
-      state.rightClickMenu.moved = false;
-    }
-
-    function handleGraphRightPointerMove(event) {
-      const start = state.rightClickMenu.start;
-      if (!start) return;
-      const dx = event.clientX - start.clientX;
-      const dy = event.clientY - start.clientY;
-      if (Math.hypot(dx, dy) > 6) state.rightClickMenu.moved = true;
-    }
-
-    function handleGraphRightPointerUp(event) {
-      if (event.button !== 2 || !state.rightClickMenu.start) return;
-      if (!state.rightClickMenu.moved) {
-        event.preventDefault();
-        // 立即顯示，並讓後續 contextmenu 事件只負責阻止瀏覽器預設選單。
-        showGraphContextMenu(event, state.rightClickMenu.point || getGraphPointFromClient(event));
-      }
-    }
-
-    function handleGraphContextMenuNative(event) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (els.graphContextMenu?.contains(event.target)) return;
-      const point = state.rightClickMenu.point || getGraphPointFromClient(event);
-      if (!state.rightClickMenu.moved) showGraphContextMenu(event, point);
-      resetGraphRightClickState({ keepPoint: true });
-    }
-
-    function resetGraphRightClickState(options = {}) {
-      state.rightClickMenu.start = null;
-      state.rightClickMenu.moved = false;
-      if (!options.keepPoint) state.rightClickMenu.point = null;
     }
 
     function screenToGraphPoint(x, y) {
@@ -451,6 +268,25 @@ function initGraph() {
       const wrap = document.getElementById('graphWrap');
       const rect = wrap.getBoundingClientRect();
       const menu = els.graphContextMenu;
+      let groupButton = menu.querySelector('[data-create-group]');
+      if (!groupButton) {
+        groupButton = document.createElement('button');
+        groupButton.type = 'button';
+        groupButton.dataset.createGroup = '1';
+        groupButton.textContent = '建立／加入群組';
+        groupButton.addEventListener('click', () => {
+          hideGraphContextMenu();
+          if (recoveryBusy || !graphSelection.size) return;
+          const name = prompt('群組路徑（例如 政治學/國際關係）');
+          if (!name) return;
+          const path = name.split('/').map(x=>x.trim()).filter(Boolean).join('/');
+          if (!path || /[；;]/.test(path)) return;
+          const selected = [...graphSelection].map(id=>state.nodeMap.get(id)).filter(Boolean);
+          for (const n of selected) updateDetailField(n.id,'groups',[path,...cardGroupPaths(n).filter(p=>p!==path)].join('；'));
+        });
+        menu.append(groupButton);
+      }
+      groupButton.hidden = !graphSelection.size;
       menu.classList.remove('hidden');
       menu.setAttribute('aria-hidden', 'false');
       const menuW = menu.offsetWidth || 132;
@@ -556,18 +392,18 @@ function extractFirstMarkdownH1(content) {
       const text = String(content || '');
       const links = [];
 
-      const markdownLinkMatches = [...text.matchAll(/\[([^\[\]\n]+)\]\((.+?\.md(?:#.+?)?)\)/gi)];
+      const markdownLinkMatches = [...text.matchAll(/\[([^\[\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(?:\s+"[^"\n]*")?\)/gi)];
       markdownLinkMatches.forEach(m => {
-        const href = String(m[2] || '').replace(/\\([()])/g, '$1').split('#')[0].trim();
+        const href = String(m[2] || '').replace(/^<|>$/g,'').replace(/\\([()])/g, '$1').split('#')[0].trim();
         const fileName = href.split('/').pop() || '';
-        const value = normalizeTitle(decodeURIComponent(fileName));
+        const value = normalizeTitle(safeDecode(fileName));
         if (value) links.push(value);
       });
 
       const directMdMatches = [...text.matchAll(/\[([^\[\]\n]+?\.md)\]/gi)];
       directMdMatches.forEach(m => {
         const fileName = String(m[1] || '').split('/').pop() || '';
-        const value = normalizeTitle(decodeURIComponent(fileName));
+        const value = normalizeTitle(safeDecode(fileName));
         if (value) links.push(value);
       });
 
@@ -580,35 +416,14 @@ function extractFirstMarkdownH1(content) {
       return [...new Set(links.filter(Boolean))];
     }
 
-    function getBodyAfterMeta(content) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n');
-      if (normalized.includes('\n---\n')) {
-        return normalized.split('\n---\n').slice(1).join('\n---\n').trim();
-      }
-      if (normalized.includes('\n---')) {
-        return normalized.split('\n---').slice(1).join('\n---').trim();
-      }
-      return normalized.trim();
-    }
+    function getBodyAfterMeta(content){return splitFrontmatter(content).body.trim();}
+    function stripLeadingTitleHeading(content,title){return editableBody(String(content||'').trim(),title).trim();}
 
-    function stripLeadingTitleHeading(content, title) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n').trim();
-      const escapedTitle = String(title || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').trim();
-      const pattern = new RegExp(`^#\\s*${escapedTitle}\\s*\n+`, 'i');
-      return normalized.replace(pattern, '').trim();
-    }
-
-    function parseMetaValue(content, key) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n');
-      const metaBlock = normalized.includes('\n---')
-        ? normalized.split('\n---')[0]
-        : normalized;
-      const line = metaBlock
-        .split('\n')
-        .map(line => line.trim())
-        .find(line => new RegExp(`^${key}\s*:`).test(line));
-      if (!line) return '';
-      return line.replace(new RegExp(`^${key}\s*:`), '').trim().replace(/^['"]|['"]$/g, '');
+    function parseMetaValue(content,key){
+      const {meta}=splitFrontmatter(content);
+      if(!meta)return '';
+      const line=meta.split('\n').find(line=>new RegExp('^'+escapeRegExp(key)+'[ \t]*:','i').test(line));
+      return line?line.slice(line.indexOf(':')+1).trim().replace(/^['"]|['"]$/g,''):'';
     }
 
     function stripFrontmatter(content) {
@@ -760,9 +575,15 @@ function createConceptRepelForce() {
   return force;
 }
 
-const firebaseLayoutKeyBase = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
-let firebaseLayoutKey = firebaseLayoutKeyBase + ':signed-out';
+let firebaseLayoutKey = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
 let layoutStorageKey = firebaseLayoutKey;
+let firebaseLibraryLoaded=false,recoveryBusy=false;
+let metadataSync=null,syncApplying=false,syncBusy=false,syncSuspended=false,syncWorkspaceTimer=null;
+const syncPath=String(FIREBASE_CARDS_PATH).replace(/\/+$/,'')+'_sync/v1';
+let syncStorageKey='cardMapSync:v1:'+firebaseLayoutKey;
+const localViewKey=()=>layoutStorageKey+':view';
+const bookmarkKey=()=>layoutStorageKey+':bookmarks';
+function canSync(){return firebaseLibraryLoaded&&layoutStorageKey===firebaseLayoutKey&&!syncApplying&&!syncSuspended&&metadataSync?.status().enabled;}
 
 let layoutCacheKey = null, layoutCacheRaw = null, layoutCache = null;
 function readLayout() {
@@ -802,6 +623,11 @@ function saveLayout(nodes, removedNode = null) {
   } catch (error) {
     console.warn('無法儲存卡片地圖位置', error);
   }
+  if(canSync()){
+    if(removedNode)metadataSync.stage('positions',String(layoutId(removedNode)),null);
+    for(const node of nodes)if(hasPosition(node))metadataSync.stage('positions',String(layoutId(node)),[node.x,node.y]);
+    metadataSync.commitStages();
+  }
 }
 
 function hasPosition(node) {
@@ -834,7 +660,8 @@ function arrangeWholeGraph() {
     }))
     .force('center', d3.forceCenter(state.width / 2, state.height / 2).strength(state.force.centerStrength))
     .force('collision', d3.forceCollide().radius(layoutRadius))
-    .force('conceptRepel', createConceptRepelForce());
+    .force('conceptRepel', createConceptRepelForce())
+    ;
 
   simulation.alphaDecay(1 - Math.pow(simulation.alphaMin(), 1 / 100));
   for (let tick = 0; tick < 100; tick += 1) {
@@ -947,6 +774,7 @@ function restoreGraphLayout() {
 
 function parseCards(files, storageKey) {
   layoutStorageKey = storageKey;
+  graphSelection.clear();graphMoveHistory.length=0;
   const rawCards = files.map(file => {
     const relPath = file.webkitRelativePath || file.name;
     const folder = relPath.includes('/') ? relPath.split('/').slice(0, -1).join('/') : 'root';
@@ -964,6 +792,7 @@ function parseCards(files, storageKey) {
       path: relPath,
       firebaseKey: file.firebaseKey || cardId,
       firebaseOriginal: file.firebaseOriginal || null,
+      done:parseMetaValue(rawContent,'status')==='已確認',
       tags,
       rawContent,
       content,
@@ -977,18 +806,7 @@ function parseCards(files, storageKey) {
     };
   });
 
-  const aliasToId = new Map();
-  rawCards.forEach(card => {
-    const aliases = new Set([
-      normalizeLinkKey(card.title),
-      normalizeLinkKey(card.id),
-      normalizeLinkKey(card.path.split('/').pop() || ''),
-      normalizeLinkKey((card.path.split('/').pop() || '').replace(/\.md$/i, ''))
-    ]);
-    aliases.forEach(alias => {
-      if (alias && !aliasToId.has(alias)) aliasToId.set(alias, card.id);
-    });
-  });
+  const aliasToId = buildAliasIndex(rawCards);
 
   const cardIdSet = new Set(rawCards.map(c => c.id));
   const nodeMap = new Map(rawCards.map(c => [c.id, c]));
@@ -1018,6 +836,7 @@ function parseCards(files, storageKey) {
   state.links = dedupeLinks(links);
   state.visibleLinks = getVisibleLinks(state.links, nodeMap);
   state.nodeMap = nodeMap;
+  refreshExactCardIndex();
   state.selectedNodeId = null;
   state.centerNodeId = null;
   state.localGraphRootId = null;
@@ -1095,16 +914,21 @@ function dedupeLinks(links) {
       return typeof link.target === 'object' ? link.target.id : link.target;
     }
 
+    let exactCardIndex = new Map();
+    function refreshExactCardIndex() {
+      exactCardIndex = new Map();
+      linkAliasIndex = buildAliasIndex(state.nodes);
+      for (const node of state.nodes) {
+        for (const key of [node.id, node.title]) if (!exactCardIndex.has(key)) exactCardIndex.set(key, node);
+      }
+    }
     function resolveInternalCardTarget(target) {
       const raw = String(target || '').trim();
       if (!raw) return null;
       const clean = raw.replace(/^\[\[|\]\]$/g, '').split('#')[0].trim();
       if (!clean) return null;
 
-      for (const node of state.nodes) {
-        if (node.id === clean || node.title === clean) return node;
-      }
-      return null;
+      return exactCardIndex.get(clean) || null;
     }
 
     function buildDisplayLinks(visibleLinks, isLocalMode) {
@@ -1168,8 +992,8 @@ function dedupeLinks(links) {
       const r = getNodeRadius(d.target);
       const tipX = tx - ux * r;
       const tipY = ty - uy * r;
-      const arrowLen = 7;
-      const arrowWidth = 4;
+      const arrowLen = 9;
+      const arrowWidth = 4.5;
       const baseX = tipX - ux * arrowLen;
       const baseY = tipY - uy * arrowLen;
       const leftX = baseX + px * arrowWidth;
@@ -1231,7 +1055,7 @@ function dedupeLinks(links) {
         cached = {title:node.title, content:node.content, folder:node.folder, tags, text:[node.title,node.content,node.folder,tags].join(' ').toLowerCase()};
         searchCache.set(node,cached);
       }
-      return cached.text.includes(q);
+      return cached.text.includes(q)||cardGroupPaths(node).some(p=>p.toLowerCase().includes(q));
     }
 
     function nodeIsHighlighted(node) {
@@ -1250,6 +1074,23 @@ function dedupeLinks(links) {
         .filter(Boolean);
     }
 
+    const graphSelection = new Set();
+    const graphMoveHistory = [];
+    function refreshGraphSelection() {
+      state.gNodes.selectAll('g.node').classed('multi-selected',d=>graphSelection.has(d.id));
+    }
+    function undoGraphMove() {
+      const entry=graphMoveHistory.pop(); if(!entry || entry.key!==layoutStorageKey)return;
+      const changed=[];
+      for(const [id,x,y] of entry.positions){const n=state.nodeMap.get(id);if(n){n.x=x;n.y=y;changed.push(n);}}
+      saveLayout(changed);renderGraph();
+      if(state.minimap.visible){captureGlobalSnapshot();renderMinimapSnapshot();}
+    }
+    function initGraphTools() {
+      refreshGraphSelection();
+      document.addEventListener('keydown',e=>{if(e.key==='Escape'){graphSelection.clear();refreshGraphSelection();}});
+    }
+
     function renderGraph() {
       const nodes = state.activeNodes;
       const links = state.activeLinks;
@@ -1263,7 +1104,7 @@ function dedupeLinks(links) {
         .data(displayLinks, d => d.key || `${sourceId(d)}=>${targetId(d)}`)
         .join('line')
         .attr('class', 'link-line')
-        .attr('stroke-width', d => d.mutual ? 3.2 : 1.2)
+        .attr('stroke-width', d => d.mutual ? 3.4 : 1.8)
         .attr('marker-end', null);
 
       const arrowSel = state.gArrows
@@ -1293,19 +1134,28 @@ function dedupeLinks(links) {
           d3.select(this).attr('x1',p.x1).attr('y1',p.y1).attr('x2',p.x2).attr('y2',p.y2);
         });
         arrowSel.filter(incident).attr('points', getArrowPoints);
+        renderSpatialGroups(nodes);
         movedNodes.clear();
       };
+      let dragGroup = [];
       nodeSel.call(d3.drag()
+        .on('start', (event,node) => {
+          dragGroup=(graphSelection.has(node.id)?state.activeNodes.filter(n=>graphSelection.has(n.id)):[node]).map(n=>({node:n,x:n.x,y:n.y}));
+        })
         .on('drag', (event, node) => {
-          node.x = event.x;
-          node.y = event.y;
-          movedNodes.add(node.id);
+          for(const item of dragGroup){item.node.x+=event.dx;item.node.y+=event.dy;movedNodes.add(item.node.id);}
+
           if (!dragFrame) dragFrame = requestAnimationFrame(flushDrag);
         })
         .on('end', (event,node) => {
           if (dragFrame) cancelAnimationFrame(dragFrame);
           flushDrag();
-          dragEnded(event,node);
+          if(dragGroup.some(p=>p.x!==p.node.x||p.y!==p.node.y)) {
+            graphMoveHistory.push({key:layoutStorageKey,positions:dragGroup.map(p=>[p.node.id,p.x,p.y])});
+            if(graphMoveHistory.length>50)graphMoveHistory.shift();
+            saveLayout(dragGroup.map(p=>p.node));renderGraph();
+            if(state.minimap.visible){captureGlobalSnapshot();renderMinimapSnapshot();}
+          }
         }));
 
       nodeSel.select('.node-shape')
@@ -1330,10 +1180,8 @@ function dedupeLinks(links) {
         .classed('type-judgment', d => d.type === 'judgment')
         .on('click', (event, d) => {
           event.stopPropagation();
-          if (event.shiftKey && workspace.active && workspace.active !== d.id) {
-            if (!workspace.tabs.includes(d.id)) workspace.tabs.push(d.id);
-            workspace.compare=d.id;persistWorkspace();renderWorkspace();
-          } else selectNode(d.id, false);
+          if(event.shiftKey){if(graphSelection.has(d.id))graphSelection.delete(d.id);else graphSelection.add(d.id);refreshGraphSelection();return;}
+          selectNode(d.id, false);
         })
         .on('mouseenter', function(event, d) {
           d3.select(this.parentNode).classed('hovering', true);
@@ -1361,27 +1209,28 @@ function dedupeLinks(links) {
       state.svg.on('click', () => {});
 
       function tickGraph() {
+        renderSpatialGroups(nodes);
         linkSel
           .attr('x1', d => getLinkEndpoints(d).x1)
           .attr('y1', d => getLinkEndpoints(d).y1)
           .attr('x2', d => getLinkEndpoints(d).x2)
           .attr('y2', d => getLinkEndpoints(d).y2)
           .attr('stroke-opacity', d => {
-            if (!state.selectedNodeId) return d.mutual ? 0.95 : 0.85;
+            if (!state.selectedNodeId) return d.mutual ? 1 : 0.95;
             const a = sourceId(d);
             const b = targetId(d);
             return (a === state.selectedNodeId || b === state.selectedNodeId)
-              ? (d.mutual ? 1 : 0.9)
-              : (d.mutual ? 0.55 : 0.45);
+              ? 1
+              : (d.mutual ? 0.8 : 0.72);
           });
 
         arrowSel
           .attr('points', d => getArrowPoints(d))
           .attr('opacity', d => {
-            if (!state.selectedNodeId) return 0.92;
+            if (!state.selectedNodeId) return 1;
             const a = sourceId(d);
             const b = targetId(d);
-            return (a === state.selectedNodeId || b === state.selectedNodeId) ? 0.98 : 0.55;
+            return (a === state.selectedNodeId || b === state.selectedNodeId) ? 1 : 0.8;
           });
 
         nodeSel.attr('transform', d => `translate(${d.x},${d.y})`);
@@ -1389,6 +1238,7 @@ function dedupeLinks(links) {
       }
 
       tickGraph();
+      refreshGraphSelection();
     }
 
     function captureGlobalSnapshot() {
@@ -1555,104 +1405,133 @@ function dedupeLinks(links) {
       }
     }
 
-    let workspace = {tabs:[], recent:[], edited:[], favorites:[], history:[], cursor:-1, active:null, compare:null};
-let workspaceBar, comparePane, workspaceMenu, workspaceToggle;
-function workspaceKey() { return 'cardMapWorkspace:v1:' + layoutStorageKey; }
-function persistWorkspace() {
-  try { localStorage.setItem(workspaceKey(), JSON.stringify(workspace)); } catch (_) {}
+    let workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};
+let workspaceBar,workspaceMenu,workspaceToggle,windowManager;
+let previewId=null,previewTimer=null,previewFrame=null,restoringWorkspace=false;
+const previewCache=createRenderCache(renderMarkdown);
+let previewSignature=null;
+function getPreviewSignature(node){return JSON.stringify([node.rawContent,node.title,node.type,node.folder,(node.incoming||[]).map(id=>[id,state.nodeMap.get(id)?.title])]);}
+const editorViews=new Map();let editorRefreshFrame=null;
+function refreshOpenEditors(){
+  if(editorRefreshFrame!==null)return;
+  editorRefreshFrame=requestAnimationFrame(()=>{editorRefreshFrame=null;for(const refresh of editorViews.values())refresh();});
 }
-function restoreWorkspace() {
-  const empty = {tabs:[],recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,compare:null};
-  try { workspace = {...empty,...JSON.parse(localStorage.getItem(workspaceKey()) || '{}')}; } catch (_) { workspace = empty; }
-  for (const key of ['tabs','recent','edited','favorites','history']) {
-    workspace[key] = Array.isArray(workspace[key]) ? workspace[key].filter(id => state.nodeMap.has(id)) : [];
+function workspaceKey(){return 'cardMapWorkspace:v2:'+layoutStorageKey;}
+function persistWorkspace(){
+  if(restoringWorkspace)return;
+  if(windowManager)workspace.windows=windowManager.snapshot();
+  try{localStorage.setItem(workspaceKey(),JSON.stringify(workspace));}catch(_){}
+  if(canSync()){
+    // Persist the shared state immediately in the local outbox; network writes are debounced.
+    metadataSync.stage('workspace','shared',sharedWorkspace(workspace));metadataSync.commitStages();
   }
-  workspace.cursor = workspace.history.lastIndexOf(workspace.active);
-  if (!state.nodeMap.has(workspace.compare)) workspace.compare = null;
-  if (state.nodeMap.has(workspace.active)) selectNode(workspace.active,false,true);
-  else { workspace.active = null; renderWorkspace(); }
 }
-function workspaceButton(label, action, title = label) {
-  const button = document.createElement('button');
-  button.type = 'button'; button.textContent = label; button.title = title;
-  button.addEventListener('click',action); return button;
+function restoreWorkspace(override=null){
+  const empty={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};
+  restoringWorkspace=true;
+  try{
+    windowManager?.closeAll();
+    try{workspace={...empty,...(override||JSON.parse(localStorage.getItem(workspaceKey())||localStorage.getItem('cardMapWorkspace:v1:'+layoutStorageKey)||'{}'))};}catch(_){workspace=empty;}
+    for(const key of ['recent','edited','favorites','history'])workspace[key]=Array.isArray(workspace[key])?workspace[key].filter(id=>state.nodeMap.has(id)):[];
+    const desired=workspace.active,desiredPreview=workspace.preview||desired;
+    for(const r of Array.isArray(workspace.windows)?workspace.windows:[]){if(r&&state.nodeMap.has(r.id))windowManager.open(r.id,r);}
+    previewId=null;
+    if(state.nodeMap.has(desired)){workspace.active=desired;state.selectedNodeId=desired;}
+    if(state.nodeMap.has(desiredPreview))renderCardPreview(desiredPreview,true,false);
+    else if(!state.nodeMap.has(workspace.active)){workspace.active=null;state.selectedNodeId=null;}
+  }finally{restoringWorkspace=false;renderWorkspace();persistWorkspace();}
 }
-function recordWorkspaceEdit(id) {
-  workspace.edited = [id,...workspace.edited.filter(x => x !== id)].slice(0,50);
-  persistWorkspace();
+function workspaceButton(label,action,title=label){
+  const b=document.createElement('button');b.type='button';b.textContent=label;b.title=title;b.addEventListener('click',action);return b;
 }
-function renderWorkspace() {
-  if (!workspaceBar) return;
+function recordWorkspaceEdit(id){
+  workspace.edited=[id,...workspace.edited.filter(x=>x!==id)].slice(0,50);
+  windowManager?.refreshTitle(id);persistWorkspace();
+  refreshOpenEditors();if(previewId)queuePreviewRefresh();
+}
+function queuePreviewRefresh(){
+  if(previewFrame!==null)return;
+  previewFrame=requestAnimationFrame(()=>{previewFrame=null;const node=state.nodeMap.get(previewId);if(node&&getPreviewSignature(node)!==previewSignature)renderCardPreview(previewId,true,false);});
+}
+function renderCardPreview(id,force=false,remember=true){
+  const node=state.nodeMap.get(id);if(!node)return;
+  if(remember&&previewId!==id){
+    workspace.recent=[id,...workspace.recent.filter(x=>x!==id)].slice(0,50);
+    workspace.history=workspace.history.slice(0,workspace.cursor+1);
+    if(workspace.history.at(-1)!==id)workspace.history.push(id);
+    workspace.history=workspace.history.slice(-100);workspace.cursor=workspace.history.length-1;
+  }
+  const same=previewId===id,scroll=els.detailPanel.scrollTop;previewId=id;workspace.preview=id;persistWorkspace();
+  const raw=node.rawContent||'',title=extractFirstMarkdownH1(raw)||node.title||id;
+  previewSignature=getPreviewSignature(node);
+  els.detailPanel.replaceChildren();
+  const heading=document.createElement('h2');heading.className='map-preview-title';heading.textContent=title;
+  const meta=document.createElement('div');meta.className='map-preview-meta';meta.textContent=[getTypeLabelByKey(node.type),parseMetaValue(raw,'domain')||node.folder,parseMetaValue(raw,'status')].filter(Boolean).join(' · ');
+  const body=document.createElement('div');body.className='content-box map-preview-body detail-body';body.innerHTML=previewCache.get(id,editableBody(raw,title))||'<div class="empty">目前沒有卡片內容。</div>';
+  const refs=document.createElement('div');refs.className='map-preview-refs';
+  const label=document.createElement('h4');label.textContent='被以下卡片引用';refs.append(label);
+  for(const rid of node.incoming||[]){const related=state.nodeMap.get(rid);if(related)refs.append(workspaceButton(related.title,()=>selectNode(rid),'開啟卡片'));}
+  if(refs.children.length===1){const e=document.createElement('div');e.className='empty';e.textContent='目前沒有其他卡片引用。';refs.append(e);}
+  els.detailPanel.append(heading,meta,body,refs);bindRenderedCardLinks(body);els.detailPanel.scrollTop=same?scroll:0;renderWorkspace();
+}
+function renderWorkspace(){
+  if(!workspaceBar)return;
   workspaceBar.replaceChildren();
-  const controls = document.createElement('div'); controls.className = 'workspace-controls';
-  controls.append(workspaceButton('‹',()=>navigateWorkspace(-1),'上一張卡片'),workspaceButton('›',()=>navigateWorkspace(1),'下一張卡片'),
-    workspaceButton(workspace.favorites.includes(workspace.active)?'★':'☆',()=>{
-      const id = workspace.active; if (!id) return;
-      workspace.favorites = workspace.favorites.includes(id)?workspace.favorites.filter(x=>x!==id):[id,...workspace.favorites];
-      persistWorkspace(); renderWorkspace();
-    },'收藏目前卡片'),workspaceButton('最近／收藏',()=>{workspaceMenu.hidden=!workspaceMenu.hidden;}),workspaceButton('收合',()=>setWorkspaceCollapsed(true)));
-  workspaceBar.append(controls);
-  const tabs = document.createElement('div'); tabs.className='workspace-tabs';
-  for (const id of workspace.tabs) {
-    const node=state.nodeMap.get(id); if (!node) continue;
-    const tab=document.createElement('span'); tab.className='workspace-tab'+(id===workspace.active?' active':'');
-    tab.draggable=true;
-    tab.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/x-card-tab',id);});
-    tab.addEventListener('dragover',e=>e.preventDefault());
-    tab.addEventListener('drop',e=>{e.preventDefault();const from=e.dataTransfer.getData('text/x-card-tab');if(!workspace.tabs.includes(from)||from===id)return;const next=workspace.tabs.filter(x=>x!==from);next.splice(next.indexOf(id),0,from);workspace.tabs=next;persistWorkspace();renderWorkspace();});
-    tab.append(workspaceButton(node.title,()=>selectNode(id),'切換卡片'),workspaceButton('⇄',()=>{workspace.compare=id;persistWorkspace();renderWorkspace();},'並列預覽'),workspaceButton('×',()=>{
-      workspace.tabs=workspace.tabs.filter(x=>x!==id);
-      if(workspace.compare===id)workspace.compare=null;
-      if(workspace.active===id){const next=workspace.tabs.at(-1);if(next){selectNode(next);return;}workspace.active=null;state.selectedNodeId=null;cleanupDetail();els.detailPanel.replaceChildren();}
-      persistWorkspace();renderWorkspace();
-    },'關閉分頁'));tabs.append(tab);
-  }
-  workspaceBar.append(tabs);
+  const title=document.createElement('strong');title.textContent='即時卡片預覽';
+  const controls=document.createElement('div');controls.className='workspace-controls';
+  const back=workspaceButton('<',()=>navigateWorkspace(-1),'上一張預覽');
+  const next=workspaceButton('>',()=>navigateWorkspace(1),'下一張預覽');
+  back.disabled=workspace.cursor<=0;next.disabled=workspace.cursor>=workspace.history.length-1;
+  controls.append(back,next,workspaceButton('最近',()=>{workspaceMenu.hidden=!workspaceMenu.hidden;}),workspaceButton('收合',()=>setWorkspaceCollapsed(true)));
+  workspaceBar.append(title,controls);
   workspaceMenu.replaceChildren();
-  for(const [label,ids] of [['收藏',workspace.favorites],['最近閱讀',workspace.recent],['最近編輯',workspace.edited]]) {
+  for(const [label,ids] of [['最近閱讀',workspace.recent],['最近編輯',workspace.edited]]){
     const heading=document.createElement('strong');heading.textContent=label;workspaceMenu.append(heading);
-    for(const id of ids.slice(0,15)){const node=state.nodeMap.get(id);if(node)workspaceMenu.append(workspaceButton(node.title,()=>{workspaceMenu.hidden=true;selectNode(id);}));}
+    for(const id of ids.slice(0,15)){const n=state.nodeMap.get(id);if(n)workspaceMenu.append(workspaceButton(n.title,()=>{workspaceMenu.hidden=true;renderCardPreview(id,true);}));}
   }
-  const compare=state.nodeMap.get(workspace.compare);
-  comparePane.hidden=!compare || workspace.compare===workspace.active;
-  comparePane.replaceChildren();
-  if(!comparePane.hidden){
-    const heading=document.createElement('div');heading.className='workspace-controls';
-    const title=document.createElement('strong');title.textContent=compare.title;
-    heading.append(title,workspaceButton('編輯此卡',()=>{const old=workspace.active;workspace.compare=old;selectNode(compare.id);}),workspaceButton('×',()=>{workspace.compare=null;persistWorkspace();renderWorkspace();}));
-    const body=document.createElement('div');body.className='workspace-preview';body.innerHTML=renderMarkdown(stripLeadingTitleHeading(getBodyAfterMeta(compare.rawContent||''),compare.title));
-    comparePane.append(heading,body);bindRenderedCardLinks(body);
+  const dock=document.getElementById('cardWindowDock');if(!dock)return;dock.replaceChildren();
+  const list=[...(windowManager?.windows.values()||[])],count=document.createElement('span');count.textContent='已開啟 '+list.length+' 張';dock.append(count);
+  if(list.length>1)dock.append(workspaceButton('平鋪',()=>windowManager.tile()));
+  for(const w of list){
+    const n=state.nodeMap.get(w.id);if(!n)continue;
+    const item=workspaceButton(n.title,()=>windowManager.toggle(w.id),(w.el.hidden?'展開：':'收合：')+n.title);
+    item.className='card-window-dock-item'+(w.el.hidden?' is-minimized':' is-visible');
+    item.setAttribute('aria-pressed',String(!w.el.hidden));dock.append(item);
   }
 }
-function navigateWorkspace(delta) {
-  const next=workspace.cursor+delta;
-  if(next<0||next>=workspace.history.length)return;
-  workspace.cursor=next;selectNode(workspace.history[next],false,true);
+function navigateWorkspace(delta){
+  const next=workspace.cursor+delta;if(next<0||next>=workspace.history.length)return;
+  workspace.cursor=next;renderCardPreview(workspace.history[next],true,false);persistWorkspace();
 }
-function setWorkspaceCollapsed(collapsed) {
-  els.detailPanel.hidden=collapsed;workspaceBar.hidden=collapsed;comparePane.hidden=collapsed||!workspace.compare||workspace.compare===workspace.active;
-  workspaceMenu.hidden=true;workspaceToggle.hidden=!collapsed;
+function setWorkspaceCollapsed(collapsed){
+  els.detailPanel.hidden=collapsed;workspaceBar.hidden=collapsed;workspaceMenu.hidden=true;workspaceToggle.hidden=!collapsed;
   if(els.columnResizer)els.columnResizer.hidden=collapsed;
-  els.app.classList.toggle('workspace-collapsed',collapsed);
-  handleResize();
+  els.app.classList.toggle('workspace-collapsed',collapsed);handleResize();
 }
-function initWorkspace() {
-  workspaceBar=document.createElement('div');workspaceBar.className='workspace-bar';
-  workspaceMenu=document.createElement('div');workspaceMenu.className='workspace-menu';workspaceMenu.hidden=true;
-  comparePane=document.createElement('section');comparePane.className='workspace-compare';comparePane.hidden=true;
-  workspaceToggle=workspaceButton('展開卡片區',()=>setWorkspaceCollapsed(false));workspaceToggle.className='workspace-toggle';workspaceToggle.hidden=true;
-  els.detailPanel.before(workspaceBar,workspaceMenu);els.detailPanel.after(comparePane);document.body.append(workspaceToggle);
+function initWorkspace(){
+  workspaceBar=document.getElementById('mapPreviewBar');workspaceMenu=document.getElementById('mapPreviewMenu');workspaceToggle=document.getElementById('mapPreviewToggle');
+  workspaceToggle.addEventListener('click',()=>setWorkspaceCollapsed(false));
+  windowManager=createWindowManager({layer:document.getElementById('cardWindowLayer'),mountEditor:mountCardEditor,titleFor:id=>state.nodeMap.get(id)?.title||id,
+    onActivate:id=>{state.selectedNodeId=id;workspace.active=id;},
+    onChange:()=>{if(!restoringWorkspace){renderWorkspace();persistWorkspace();}}});
+  window.addEventListener('resize',()=>windowManager.clampAll());
   renderWorkspace();
 }
-function selectNode(nodeId, openModal = false, fromHistory = false) {
+const editorContextJump=new Map();
+function selectNode(nodeId,openModal=false,fromHistory=false){
   if(!state.nodeMap.has(nodeId))return;
-  if(!workspace.tabs.includes(nodeId))workspace.tabs.push(nodeId);
-  if(!fromHistory && workspace.active!==nodeId){workspace.history=workspace.history.slice(0,workspace.cursor+1);workspace.history.push(nodeId);workspace.history=workspace.history.slice(-100);workspace.cursor=workspace.history.length-1;}
-  workspace.active=nodeId;workspace.recent=[nodeId,...workspace.recent.filter(x=>x!==nodeId)].slice(0,50);
-  state.selectedNodeId=nodeId;
-  if(workspaceBar?.hidden)setWorkspaceCollapsed(false);
-  renderDetail(nodeId);renderWorkspace();persistWorkspace();focusNode(nodeId);
+  clearTimeout(previewTimer);previewTimer=null;workspace.active=nodeId;state.selectedNodeId=nodeId;
+  if(previewId!==nodeId)renderCardPreview(nodeId);
+  windowManager.open(nodeId);persistWorkspace();
 }
+function cleanupDetail(){
+  clearTimeout(previewTimer);previewTimer=null;previewId=null;previewSignature=null;previewCache.clear();
+  if(previewFrame!==null){cancelAnimationFrame(previewFrame);previewFrame=null;}
+  const was=restoringWorkspace;restoringWorkspace=true;
+  try{windowManager?.closeAll();}finally{restoringWorkspace=was;}
+  renderWorkspace();
+}
+function renderDetail(nodeId){if(!state.nodeMap.has(nodeId))return;windowManager?.refreshTitle(nodeId);if(previewId===nodeId)queuePreviewRefresh();}
 
 function bindRenderedCardLinks(root) {
   if (!root) return;
@@ -1663,13 +1542,14 @@ function bindRenderedCardLinks(root) {
       const target = el.getAttribute('data-target') || '';
       return resolveInternalCardTarget(target);
     };
-    const openLink = () => {
-      if (el.closest('[contenteditable="true"]')) return;
+    const openLink = (event) => {
+      event?.preventDefault(); event?.stopPropagation();
       const matched = getMatchedNode();
       if (!matched) return;
       selectNode(matched.id, false);
     };
     const showPreview = (event) => {
+      if(els.detailPanel.contains(el))return;
       const matched = getMatchedNode();
       if (!matched) return;
       showTooltip(event, matched);
@@ -1689,103 +1569,8 @@ function bindRenderedCardLinks(root) {
 }
 
 
-let detailHeightAdjustFrame = null;
-let detailLayoutResizeObserver = null;
-function scheduleDetailContentHeightAdjust() {
-  if (detailHeightAdjustFrame) cancelAnimationFrame(detailHeightAdjustFrame);
-  detailHeightAdjustFrame = requestAnimationFrame(() => {
-    detailHeightAdjustFrame = null;
-    adjustDetailContentHeight();
-    requestAnimationFrame(adjustDetailContentHeight);
-  });
-}
+function scheduleDetailContentHeightAdjust(){windowManager?.clampAll();}
 
-function adjustDetailContentHeight() {
-  const panel = els.detailPanel;
-  if (!panel) return;
-  const contentCard = document.getElementById('detailContentCard');
-  const preview = document.getElementById('detailContentPreview');
-  const input = document.getElementById('detailContentInput');
-  if (!contentCard || (!preview && !input)) return;
-
-  let occupied = 0;
-  Array.from(panel.children).forEach(child => {
-    if (child === contentCard) return;
-    const style = window.getComputedStyle(child);
-    occupied += child.offsetHeight;
-    occupied += parseFloat(style.marginTop) || 0;
-    occupied += parseFloat(style.marginBottom) || 0;
-  });
-
-  const panelStyle = window.getComputedStyle(panel);
-  const verticalPadding = (parseFloat(panelStyle.paddingTop) || 0) + (parseFloat(panelStyle.paddingBottom) || 0);
-  const contentStyle = window.getComputedStyle(contentCard);
-  const contentMargins = (parseFloat(contentStyle.marginTop) || 0) + (parseFloat(contentStyle.marginBottom) || 0);
-  // 放大內容框：保留底部三角形可見，但減少預留空白。
-  // 使用負 buffer 等同讓內容框多吃一點垂直空間。
-  const buffer = -28;
-  const availableByChildren = panel.clientHeight - verticalPadding - occupied - contentMargins - buffer;
-
-  // 右欄寬度拖曳時，按鈕、引用連結與 YAML 控制列可能重新換行；
-  // 以實際畫面位置再保守校正一次，避免內容框高度沿用拖曳前的舊布局。
-  const panelRect = panel.getBoundingClientRect();
-  const cardRect = contentCard.getBoundingClientRect();
-  const belowCards = Array.from(panel.children).filter(child => child !== contentCard);
-  const belowHeight = belowCards.reduce((sum, child) => {
-    const style = window.getComputedStyle(child);
-    return sum + child.offsetHeight + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
-  }, 0);
-  const availableByViewport = panelRect.bottom - cardRect.top - belowHeight - contentMargins - verticalPadding - buffer;
-
-  const target = Math.max(300, Math.floor(Math.min(availableByChildren, availableByViewport)));
-  const editorPanel = document.getElementById('detailContentEditorPanel');
-  const editorOpen = !!editorPanel?.classList.contains('show');
-
-  if (editorOpen && preview && input) {
-    const editorLabel = editorPanel.querySelector('.content-editor-label');
-    const editorPanelStyle = window.getComputedStyle(editorPanel);
-    const editorPanelExtra =
-      (parseFloat(editorPanelStyle.marginTop) || 0) +
-      (parseFloat(editorPanelStyle.paddingTop) || 0) +
-      (parseFloat(editorPanelStyle.borderTopWidth) || 0) +
-      (editorLabel ? editorLabel.offsetHeight + 7 : 0);
-    const previewHeight = Math.max(180, Math.floor(target * 0.52));
-    const inputHeight = Math.max(180, target - previewHeight - editorPanelExtra);
-    preview.style.height = `${previewHeight}px`;
-    input.style.height = `${inputHeight}px`;
-  } else {
-    if (preview) preview.style.height = `${target}px`;
-    if (input) input.style.height = `220px`;
-  }
-}
-
-function editorPlainTextToMarkdown(root){
-  if(!root) return '';
-  const clone=root.cloneNode(true);
-  clone.querySelectorAll('.internal-card-link').forEach(el=>{ const t=el.getAttribute('data-target')||el.textContent.replace(/^\[|\]$/g,''); el.replaceWith(document.createTextNode('[['+t.trim()+']]')); });
-  clone.querySelectorAll('table').forEach(table=>{
-    const rows = Array.from(table.querySelectorAll('tr')).map(tr =>
-      Array.from(tr.querySelectorAll('th,td')).map(cell =>
-        cell.innerText.replace(/\u00a0/g,' ').replace(/\s*\n\s*/g,'<br>').replace(/\|/g,'\\|').trim()
-      )
-    ).filter(row => row.length);
-    if(!rows.length) { table.remove(); return; }
-    const width = Math.max(...rows.map(r => r.length));
-    const normalized = rows.map(r => Array.from({length: width}, (_, i) => r[i] || ''));
-    const header = normalized[0];
-    const body = normalized.slice(1);
-    const md = [
-      '| ' + header.join(' | ') + ' |',
-      '| ' + header.map(()=>'---').join(' | ') + ' |',
-      ...body.map(row => '| ' + row.join(' | ') + ' |')
-    ].join('\n');
-    table.replaceWith(document.createTextNode('\n\n' + md + '\n\n'));
-  });
-  clone.querySelectorAll('h1,h2,h3,h4').forEach(h=>{ const lv=Number(h.tagName.slice(1)); h.prepend(document.createTextNode('#'.repeat(lv)+' ')); h.append(document.createTextNode('\n\n')); });
-  clone.querySelectorAll('li').forEach(li=>{ li.prepend(document.createTextNode('- ')); li.append(document.createTextNode('\n')); });
-  clone.querySelectorAll('p,div,blockquote').forEach(el=>el.append(document.createTextNode('\n\n')));
-  return clone.innerText.replace(/\u00a0/g,' ').replace(/\n{3,}/g,'\n\n').trim();
-}
 function runWysiwygCommand(command,value=null){ document.execCommand(command,false,value); }
 function normalizePastedTableRows(rows){
   const cleanRows = rows
@@ -1819,52 +1604,35 @@ function insertHtmlAtCurrentSelection(html){
   if (!html) return;
   document.execCommand('insertHTML', false, html);
 }
-let disposeDetail = () => {};
-function cleanupDetail() { disposeDetail(); disposeDetail = () => {}; }
-function renderDetail(nodeId) {
-  cleanupDetail();
+function mountCardEditor(nodeId,root) {
   const lifecycle = new AbortController();
   const signal = lifecycle.signal;
-  disposeDetail = () => lifecycle.abort();
   const node = state.nodeMap.get(nodeId);
   if (!node) {
-    cleanupDetail();
-    els.detailPanel.innerHTML = '<div class="empty">找不到卡片。</div>';
-    return;
+    root.textContent='找不到卡片。';
+    return ()=>lifecycle.abort();
   }
 
   const raw = node.rawContent || '';
   const typeKey = node.type || getTypeKeyByLabel(parseMetaValue(raw, 'type'));
-  const domainRaw = parseMetaValue(raw, 'domain') || node.folder || '';
+  const domainRaw = cardGroupPaths(node).join('；');
   const timeRaw = parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '';
-  const statusRaw = parseMetaValue(raw, 'status') || (node.done ? '已確認' : '待確認');
-  const isDone = statusRaw === '已確認' || node.done === true;
   const displayH1Title = extractFirstMarkdownH1(raw) || node.title || node.id;
-  const bodyHtml = renderMarkdown(stripLeadingTitleHeading(getBodyAfterMeta(raw), displayH1Title));
+  const bodyHtml = renderMarkdown(editableBody(raw,displayH1Title));
   const incomingNodes = (node.incoming || []).map(id => state.nodeMap.get(id)).filter(Boolean);
   const incomingHtml = incomingNodes.length
     ? incomingNodes.map(refNode => `<span role="button" tabindex="0" class="incoming-card-link" data-target-id="${escapeHtml(refNode.id)}">[${escapeHtml(refNode.title)}]</span>`).join(' ')
     : '<div class="empty">目前沒有其他卡片引用。</div>';
 
-  els.detailPanel.innerHTML = `
+  root.innerHTML = `
     <div class="detail-title detail-controls">
       <div class="detail-h1-title">
-        <input id="detailH1TitleInput" class="detail-h1-input" value="${escapeAttr(displayH1Title)}" title="修改 H1 標題；失焦或按 Enter 後同步更新地圖與引用連結" spellcheck="false">
-      </div>
-      <div class="detail-action-controls">
-        <label class="detail-switch-label">
-          <span>完成</span>
-          <span class="detail-switch">
-            <input type="checkbox" id="detailDoneSwitch" ${isDone ? 'checked' : ''}>
-            <span id="detailDoneSlider" class="detail-switch-slider" style="background:${isDone ? 'rgba(124, 229, 149, 0.85)' : 'rgba(255,255,255,0.18)'};"></span>
-            <span id="detailDoneKnob" class="detail-switch-knob" style="left:${isDone ? '17px' : '3px'};"></span>
-          </span>
-        </label>
+        <input data-editor-id="detailH1TitleInput" class="detail-h1-input" value="${escapeAttr(displayH1Title)}" title="修改 H1 標題；失焦或按 Enter 後同步更新地圖與引用連結" spellcheck="false">
       </div>
     </div>
 
-    <div id="detailContentCard" class="detail-card" style="margin-top:0;">
-      <div id="detailContentEditorPanel" class="wysiwyg-toolbar floating" aria-hidden="true">
+    <div data-editor-id="detailContentCard" class="detail-card" style="margin-top:0;">
+      <div data-editor-id="detailContentEditorPanel" class="wysiwyg-toolbar floating" aria-hidden="true">
         <button type="button" class="wysiwyg-btn" data-wysiwyg="formatBlock" data-value="P">段落</button>
         <button type="button" class="wysiwyg-btn" data-wysiwyg="formatBlock" data-value="H2">H2</button>
         <button type="button" class="wysiwyg-btn" data-wysiwyg="formatBlock" data-value="H3">H3</button>
@@ -1874,44 +1642,47 @@ function renderDetail(nodeId) {
         <button type="button" class="wysiwyg-btn" data-wysiwyg="underline"><u>U</u></button>
         <button type="button" class="wysiwyg-btn" data-wysiwyg="insertUnorderedList">• List</button>
       </div>
-      <div id="detailContentPreview" class="content-box wysiwyg-editing" style="margin-top:0;" contenteditable="true" spellcheck="false">${bodyHtml || '<p></p>'}</div>
-      <textarea id="detailContentInput" style="display:none;">${escapeHtml(stripLeadingTitleHeading(getBodyAfterMeta(raw), displayH1Title))}</textarea>
+      <div data-editor-id="detailContentPreview" class="content-box wysiwyg-editing" style="margin-top:0;" contenteditable="true" spellcheck="false">${bodyHtml || '<p></p>'}</div>
+      <textarea data-editor-id="detailContentInput" class="card-markdown-source" hidden spellcheck="false" aria-label="Markdown 原始碼"></textarea>
+      <button type="button" data-editor-id="bodyUndo" class="card-markdown-mode" title="Ctrl/Cmd+Z" disabled>復原</button>
+      <button type="button" data-editor-id="bodyRedo" class="card-markdown-mode" title="Ctrl/Cmd+Shift+Z" disabled>重做</button>
+      <button type="button" data-editor-id="markdownMode" class="card-markdown-mode">Markdown 原始碼</button>
     </div>
 
-    <div id="incomingLinksCard" class="detail-card" style="margin-top:14px;">
+    <div data-editor-id="incomingLinksCard" class="detail-card" style="margin-top:14px;">
       <h4>被以下卡片引用</h4>
       <div class="detail-content">${incomingHtml}</div>
     </div>
 
     <div class="yaml-toggle-row">
-      <button id="yamlToggleBtn" type="button" class="yaml-toggle-btn collapsed" aria-expanded="false" title="隱藏／顯示欄位">
+      <button data-editor-id="yamlToggleBtn" type="button" class="yaml-toggle-btn collapsed" aria-expanded="false" title="隱藏／顯示欄位">
         <span class="yaml-toggle-arrow">▾</span>
       </button>
     </div>
 
-    <div id="yamlMetaSection" class="meta-grid yaml-meta-grid collapsed" style="grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; margin-top:8px;">
+    <div data-editor-id="yamlMetaSection" class="meta-grid yaml-meta-grid collapsed" style="grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; margin-top:8px;">
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">ID</div><input value="${escapeAttr(node.id)}" readonly title="ID 固定，不可修改" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.08); background:transparent; color:var(--muted); font-size:12px; outline:none; padding:2px 0; cursor:default;"></div>
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">卡片時間</div><input class="detail-field-input" data-field="noteCreatedAt" value="${escapeAttr(timeRaw)}" placeholder="自行填寫" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:transparent; color:var(--text); font-size:12px; outline:none; padding:2px 0;"></div>
-      <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">領域</div><select class="detail-field-input" data-field="domain" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:rgba(20,24,36,0.96); color:var(--text); font-size:12px; outline:none; padding:2px 0;">${buildOptions(DETAIL_DOMAIN_OPTIONS, domainRaw)}</select></div>
+      <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">群組（主要群組在前）</div><input class="detail-field-input" data-field="groups" value="${escapeAttr(domainRaw)}" title="以全形分號分隔群組；以 / 表示子群組，例如 政治學/國際關係" style="width:100%;color:var(--text);background:transparent;border:0;border-bottom:1px solid rgba(255,255,255,0.14);font-size:12px;"></div>
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">類型</div><select class="detail-field-input" data-field="type" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:rgba(20,24,36,0.96); color:var(--text); font-size:12px; outline:none; padding:2px 0;">${buildOptions(DETAIL_TYPE_OPTIONS, typeKey)}</select></div>
     </div>
 
-    <div id="detailDangerZone" class="detail-card detail-danger-zone">
-      <button id="deleteCardBtn" type="button" class="danger">刪除卡片</button>
+    <div data-editor-id="detailDangerZone" class="detail-card detail-danger-zone">
+      <button data-editor-id="deleteCardBtn" type="button" class="danger">刪除卡片</button>
     </div>
   `;
 
   const currentNodeId = node.id;
 
-  const h1TitleInput = document.getElementById('detailH1TitleInput');
+  const h1TitleInput = root.querySelector('[data-editor-id="detailH1TitleInput"]');
   const commitH1Title = () => {
     if (!h1TitleInput) return;
     const nextTitle = String(h1TitleInput.value || '').trim();
     if (!nextTitle) {
-      h1TitleInput.value = displayH1Title;
+      h1TitleInput.value = state.nodeMap.get(currentNodeId)?.title || displayH1Title;
       return;
     }
-    if (nextTitle !== displayH1Title) updateDetailField(currentNodeId, 'title', nextTitle);
+    if (nextTitle !== state.nodeMap.get(currentNodeId)?.title) updateDetailField(currentNodeId, 'title', nextTitle);
   };
   h1TitleInput?.addEventListener('blur', commitH1Title);
   h1TitleInput?.addEventListener('keydown', e => {
@@ -1920,24 +1691,58 @@ function renderDetail(nodeId) {
       h1TitleInput.blur();
     }
     if (e.key === 'Escape') {
-      h1TitleInput.value = displayH1Title;
+      h1TitleInput.value = state.nodeMap.get(currentNodeId)?.title || displayH1Title;
       h1TitleInput.blur();
     }
   });
 
-  const contentInput = document.getElementById('detailContentInput');
-  const contentPreview = document.getElementById('detailContentPreview');
-  const contentEditorPanel = document.getElementById('detailContentEditorPanel');
-  const contentEditBtn = document.getElementById('contentEditBtn');
-  const contentPreviewBtn = document.getElementById('contentPreviewBtn');
+  const contentInput = root.querySelector('[data-editor-id="detailContentInput"]');
+  const contentPreview = root.querySelector('[data-editor-id="detailContentPreview"]');
+  const contentEditorPanel = root.querySelector('[data-editor-id="detailContentEditorPanel"]');
+  const contentEditBtn = root.querySelector('[data-editor-id="contentEditBtn"]');
+  const contentPreviewBtn = root.querySelector('[data-editor-id="contentPreviewBtn"]');
+  let lastEditorHtml=contentPreview?.innerHTML;
+  let savedBody=editableBody(raw,displayH1Title),sourceMode=false,composing=false;
+  contentInput.value=savedBody;
+  const undoStack=[],redoStack=[];
+  const undoBtn=root.querySelector('[data-editor-id="bodyUndo"]'),redoBtn=root.querySelector('[data-editor-id="bodyRedo"]');
+  let lastHistoryAt=0,lastHistoryKind='';
+  function refreshHistory(){undoBtn.disabled=!undoStack.length;redoBtn.disabled=!redoStack.length;}
+  function rememberBody(kind){
+    const now=Date.now();
+    if(kind!=='typing'||lastHistoryKind!==kind||now-lastHistoryAt>700||!undoStack.length){
+      undoStack.push(savedBody);if(undoStack.length>50)undoStack.shift();
+    }
+    lastHistoryAt=now;lastHistoryKind=kind;redoStack.length=0;refreshHistory();
+  }
+  function resetHistory(){undoStack.length=redoStack.length=0;lastHistoryKind='';refreshHistory();}
+  function travelHistory(redo){
+    if(composing||signal.aborted)return;
+    sourceMode?saveSource():syncWysiwygToMarkdown();
+    const from=redo?redoStack:undoStack,to=redo?undoStack:redoStack;
+    if(!from.length)return;
+    to.push(savedBody);if(to.length>50)to.shift();
+    savedBody=from.pop();contentInput.value=savedBody;
+    lastHistoryKind='';hideFloatingToolbar();hideMentionPopover();savedWysiwygRange=null;
+    if(!sourceMode)loadRich();
+    updateDetailField(currentNodeId,'content',savedBody);
+    refreshHistory();
+    const editor=sourceMode?contentInput:contentPreview;editor.focus();
+    if(sourceMode)contentInput.setSelectionRange(savedBody.length,savedBody.length);
+    else {const range=document.createRange();range.selectNodeContents(editor);range.collapse(false);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);}
+  }
+  undoBtn.addEventListener('click',()=>travelHistory(false));
+  redoBtn.addEventListener('click',()=>travelHistory(true));
 
-  const syncWysiwygToMarkdown = () => {
-    if (signal.aborted) return;
-    if (!contentInput || !contentPreview) return;
-    const markdown = editorPlainTextToMarkdown(contentPreview);
-    contentInput.value = markdown;
-    updateDetailField(currentNodeId, 'content', markdown);
-    scheduleDetailContentHeightAdjust();
+  const syncWysiwygToMarkdown = (kind='edit') => {
+    if(signal.aborted||sourceMode||composing)return;
+    if(!contentInput||!contentPreview||contentPreview.innerHTML===lastEditorHtml)return;
+    lastEditorHtml=contentPreview.innerHTML;
+    const markdown=editorToMarkdown(contentPreview);
+    if(markdown===savedBody)return;
+    rememberBody(kind);savedBody=markdown;contentInput.value=markdown;
+    updateDetailField(currentNodeId,'content',markdown);
+    
   };
   let savedWysiwygRange = null;
   const ensureFloatingToolbarLayer = () => {
@@ -1953,12 +1758,8 @@ function renderDetail(nodeId) {
   const selectionInsidePreview = () => {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !contentPreview) return false;
-    const range = sel.getRangeAt(0);
-    const anchor = sel.anchorNode;
-    const focus = sel.focusNode;
-    return (anchor && contentPreview.contains(anchor)) ||
-           (focus && contentPreview.contains(focus)) ||
-           contentPreview.contains(range.commonAncestorContainer);
+    const range=sel.getRangeAt(0);
+    return contentPreview.contains(range.startContainer)&&contentPreview.contains(range.endContainer);
   };
   const getSelectionRect = (range) => {
     const rects = Array.from(range.getClientRects()).filter(r => r.width || r.height);
@@ -1971,7 +1772,7 @@ function renderDetail(nodeId) {
     if (signal.aborted) return;
     if (!contentEditorPanel || !contentPreview || contentPreview.getAttribute('contenteditable') !== 'true') return;
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !selectionInsidePreview()) { hideFloatingToolbar(); return; }
+    if (sourceMode||contentPreview.closest('.card-editor-window')?.hidden||!sel || sel.rangeCount === 0 || sel.isCollapsed || !selectionInsidePreview()) { hideFloatingToolbar(); return; }
     const range = sel.getRangeAt(0);
     const rect = getSelectionRect(range);
     if (!rect) { hideFloatingToolbar(); return; }
@@ -1980,7 +1781,7 @@ function renderDetail(nodeId) {
     contentEditorPanel.classList.add('show');
     contentEditorPanel.setAttribute('aria-hidden', 'false');
     requestAnimationFrame(() => {
-      if (!contentEditorPanel.classList.contains('show')) return;
+      if (signal.aborted || !contentEditorPanel.classList.contains('show')) return;
       const toolbarRect = contentEditorPanel.getBoundingClientRect();
       const maxLeft = Math.max(8, window.innerWidth - toolbarRect.width - 8);
       const left = Math.min(Math.max(8, rect.left + rect.width / 2 - toolbarRect.width / 2), maxLeft);
@@ -2005,7 +1806,7 @@ function renderDetail(nodeId) {
     contentPreview.classList.add('wysiwyg-editing');
     if (contentEditBtn) contentEditBtn.style.display='none';
     if (contentPreviewBtn) contentPreviewBtn.style.display='inline-flex';
-    contentPreview.focus(); scheduleDetailContentHeightAdjust();
+    contentPreview.focus(); 
   };
   const hideContentEditor = () => {
     if (!contentInput || !contentPreview || !contentEditorPanel) return;
@@ -2016,7 +1817,7 @@ function renderDetail(nodeId) {
     contentPreview.innerHTML = renderMarkdown(contentInput.value) || '<div class=\"empty\">目前沒有卡片內容。</div>';
     bindRenderedCardLinks(contentPreview);
     if (contentEditBtn) contentEditBtn.style.display='inline-flex';
-    if (contentPreviewBtn) contentPreviewBtn.style.display='none'; scheduleDetailContentHeightAdjust();
+    if (contentPreviewBtn) contentPreviewBtn.style.display='none'; 
   };
   // 點選卡片後，內容區直接處於可編輯狀態；不再區分「編輯／完成」按鈕。
   if (contentPreview) {
@@ -2024,10 +1825,74 @@ function renderDetail(nodeId) {
     contentPreview.setAttribute('contenteditable','true');
     contentPreview.classList.add('wysiwyg-editing');
     bindRenderedCardLinks(contentPreview);
-    scheduleDetailContentHeightAdjust();
+    lastEditorHtml=contentPreview.innerHTML;
   }
-  contentPreview?.addEventListener('input', () => { syncWysiwygToMarkdown(); showFloatingToolbarForSelection(); });
+  const modeBtn=root.querySelector('[data-editor-id="markdownMode"]');
+  function saveSource(kind='edit'){
+    if(!sourceMode||signal.aborted||composing||contentInput.value===savedBody)return;
+    rememberBody(kind);savedBody=contentInput.value;updateDetailField(currentNodeId,'content',savedBody);
+  }
+  function loadRich(){
+    contentPreview.innerHTML=renderMarkdown(savedBody)||'<p></p>';
+    bindRenderedCardLinks(contentPreview);lastEditorHtml=contentPreview.innerHTML;
+  }
+  modeBtn.addEventListener('click',()=>{
+    if(sourceMode){saveSource();sourceMode=false;contentInput.hidden=true;contentPreview.hidden=false;loadRich();modeBtn.textContent='Markdown 原始碼';}
+    else{syncWysiwygToMarkdown();sourceMode=true;hideFloatingToolbar();hideMentionPopover();contentInput.value=savedBody;contentPreview.hidden=true;contentInput.hidden=false;modeBtn.textContent='返回富文字';contentInput.focus();}
+  });
+  for(const editor of [contentPreview,contentInput]){
+    editor.addEventListener('keydown',e=>{
+      if(composing||e.isComposing||!(e.ctrlKey||e.metaKey)||e.altKey)return;
+      const key=e.key.toLowerCase();
+      if(key==='z'||key==='y'){e.preventDefault();e.stopPropagation();travelHistory(key==='y'||e.shiftKey);}
+    });
+    editor.addEventListener('beforeinput',e=>{
+      if(e.inputType==='historyUndo'||e.inputType==='historyRedo'){if(e.cancelable){e.preventDefault();travelHistory(e.inputType==='historyRedo');}}
+    });
+    editor.addEventListener('compositionstart',()=>{composing=true;lastHistoryKind='';});
+    editor.addEventListener('compositionend',()=>{composing=false;sourceMode?saveSource():syncWysiwygToMarkdown();});
+  }
+  contentInput.addEventListener('input',e=>saveSource(e.inputType==='insertText'||e.inputType==='deleteContentBackward'?'typing':'edit'));
+  contentInput.addEventListener('blur',saveSource);
+  contentPreview?.addEventListener('input', e => { syncWysiwygToMarkdown(e.inputType==='insertText'||e.inputType==='deleteContentBackward'?'typing':'edit'); showFloatingToolbarForSelection(); });
   contentPreview?.addEventListener('blur', () => { syncWysiwygToMarkdown(); hideFloatingToolbar(); });
+  const editorCommands = [
+    ['段落','formatBlock','P'],['標題 H2','formatBlock','H2'],['標題 H3','formatBlock','H3'],
+    ['項目清單','insertUnorderedList'],['編號清單','insertOrderedList'],['引用','formatBlock','BLOCKQUOTE'],
+    ['程式碼區塊','formatBlock','PRE'],['分隔線','insertHorizontalRule'],
+    ['粗體','bold'],['斜體','italic'],['刪除線','strikeThrough']
+  ];
+  function openEditorCommands() {
+    const sel=window.getSelection();
+    if(!sel?.rangeCount || !contentPreview.contains(sel.anchorNode))return;
+    const range=sel.getRangeAt(0).cloneRange();
+    const dialog=document.createElement('dialog');
+    dialog.setAttribute('aria-label','編輯指令');
+    const input=document.createElement('input');input.placeholder='搜尋編輯指令';input.setAttribute('aria-label','搜尋編輯指令');
+    const list=document.createElement('div');
+    dialog.append(input,list);
+    const close=()=>{dialog.close();};
+    dialog.addEventListener('close',()=>{dialog.remove();contentPreview.focus();sel.removeAllRanges();sel.addRange(range);},{once:true});
+    const draw=()=>{
+      list.replaceChildren();
+      for(const [label,cmd,value] of editorCommands.filter(c=>c[0].includes(input.value)||c[1].toLowerCase().includes(input.value.toLowerCase()))){
+        const btn=document.createElement('button');btn.type='button';btn.textContent=label;btn.style.display='block';
+        btn.onclick=()=>{close();contentPreview.focus();sel.removeAllRanges();sel.addRange(range);runWysiwygCommand(cmd,value||null);syncWysiwygToMarkdown();};
+        list.append(btn);
+      }
+    };
+    input.oninput=draw;input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();list.querySelector('button')?.click();}};
+    document.body.append(dialog);draw();dialog.showModal();input.focus();
+  }
+  contentPreview.addEventListener('keydown',e=>{
+    if(e.isComposing||composing)return;
+    const sel=window.getSelection();
+    if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='p'){
+      e.preventDefault();e.stopPropagation();openEditorCommands();
+    }else if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&sel?.isCollapsed&&sel.anchorOffset===0){
+      e.preventDefault();openEditorCommands();
+    }
+  });
   contentPreview?.addEventListener('paste', e => {
     if (!contentPreview || contentPreview.getAttribute('contenteditable') !== 'true') return;
     const data = e.clipboardData;
@@ -2036,9 +1901,37 @@ function renderDetail(nodeId) {
     const text = data.getData('text/plain');
     const rows = extractTableRowsFromHtml(html);
     const tableRows = rows.length ? rows : extractTableRowsFromPlainText(text);
-    if (!tableRows.length) return;
+    const image = [...(data.items||[])].find(item=>/^image\/(png|jpeg|gif|webp)$/.test(item.type))?.getAsFile();
+    if(image && !html){
+      e.preventDefault();
+      if(image.size>512000){alert('圖片超過 500 KB，請先縮小或使用圖片網址。');return;}
+      const sel=window.getSelection(),range=sel?.rangeCount?sel.getRangeAt(0).cloneRange():null;
+      const reader=new FileReader();
+      reader.onload=()=>{
+        if(!contentPreview.isConnected||!range||!contentPreview.contains(range.commonAncestorContainer))return;
+        contentPreview.focus();sel.removeAllRanges();sel.addRange(range);
+        insertHtmlAtCurrentSelection('<img alt="剪貼簿圖片" src="'+escapeAttr(String(reader.result))+'">');
+        syncWysiwygToMarkdown();
+      };
+      reader.readAsDataURL(image);return;
+    }
+    if (!tableRows.length && !html) return;
     e.preventDefault();
-    insertHtmlAtCurrentSelection(buildEditableHtmlTable(tableRows));
+    if(tableRows.length) insertHtmlAtCurrentSelection(buildEditableHtmlTable(tableRows));
+    else {
+      const doc=new DOMParser().parseFromString(html,'text/html');
+      const allowed=new Set(['P','DIV','BR','B','STRONG','I','EM','U','S','DEL','H1','H2','H3','H4','H5','H6','UL','OL','LI','BLOCKQUOTE','PRE','CODE','HR','A','IMG','SPAN']);
+      for(const el of [...doc.body.querySelectorAll('*')]){
+        if(['SCRIPT','STYLE','IFRAME','OBJECT','SVG','FORM'].includes(el.tagName)){el.remove();continue;}
+        if(!allowed.has(el.tagName)){el.replaceWith(...el.childNodes);continue;}
+        for(const attr of [...el.attributes]){
+          const key=attr.name.toLowerCase(),v=attr.value.trim();
+          const safe=(el.tagName==='A'&&key==='href'&&/^(https?:|mailto:|#)/i.test(v))||(el.tagName==='IMG'&&key==='src'&&/^(https?:|data:image\/(png|jpeg|gif|webp);base64,)/i.test(v))||(['alt','title'].includes(key));
+          if(!safe)el.removeAttribute(attr.name);
+        }
+      }
+      insertHtmlAtCurrentSelection(doc.body.innerHTML);
+    }
     syncWysiwygToMarkdown();
     hideFloatingToolbar();
     setTimeout(updateMentionPopover, 0);
@@ -2131,6 +2024,7 @@ function renderDetail(nodeId) {
     if (!rect) rect = range.getBoundingClientRect();
     if (!rect || (!rect.width && !rect.height)) rect = contentPreview.getBoundingClientRect();
     requestAnimationFrame(() => {
+      if(signal.aborted||!mentionPopover.classList.contains('show'))return;
       const popRect = mentionPopover.getBoundingClientRect();
       const maxLeft = Math.max(8, window.innerWidth - popRect.width - 8);
       const left = Math.min(Math.max(8, rect.left), maxLeft);
@@ -2146,7 +2040,7 @@ function renderDetail(nodeId) {
       ? mentionMatches.map((card, index) => `
         <button type="button" class="card-mention-item ${index === mentionActiveIndex ? 'active' : ''}" data-index="${index}">
           <svg class="card-mention-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>
-          <span>${escapeHtml(card.title || card.id)}</span>
+          <span style="min-width:0;display:block;text-align:left"><strong>${escapeHtml(card.title || card.id)}</strong><small style="display:block;opacity:.7;white-space:normal;overflow-wrap:anywhere">${escapeHtml(getTypeLabelByKey(card.type))} · ${escapeHtml(String(card.content||"").replace(/\s+/g," ").slice(0,90))}</small></span>
         </button>`).join('')
       : '<div class="card-mention-empty">找不到相符卡片</div>';
     mentionPopover.innerHTML = `<div class="card-mention-hint">Cards</div>${itemsHtml}`;
@@ -2157,15 +2051,16 @@ function renderDetail(nodeId) {
   };
 
   const updateMentionPopover = () => {
-    if (signal.aborted) return;
+    if (signal.aborted||sourceMode||composing||contentPreview.closest('.card-editor-window')?.hidden) return;
     const info = getCaretMentionInfo();
     if (!info) { hideMentionPopover(); return; }
     const q = info.query.trim().toLowerCase();
     mentionRange = info.range.cloneRange();
-    mentionMatches = state.nodes
-      .filter(card => card && card.title)
-      .filter(card => !q || card.title.toLowerCase().includes(q) || String(card.id || '').toLowerCase().includes(q))
-      .slice(0, 8);
+    mentionMatches = state.nodes.filter(card=>card?.title&&card.id!==currentNodeId).map(card=>{
+      const title=card.title.toLowerCase(),aliases=[card.id,card.path?.split('/').pop(),parseMetaValue(card.rawContent||'','aliases')].join(' ').toLowerCase();
+      const score=!q?1:title===q?6:title.startsWith(q)?5:title.includes(q)?4:aliases.includes(q)?3:String(card.content||'').toLowerCase().includes(q)?2:0;
+      return {card,score};
+    }).filter(item=>item.score).sort((a,b)=>b.score-a.score).slice(0,8).map(item=>item.card);
     mentionActiveIndex = Math.min(mentionActiveIndex, Math.max(mentionMatches.length - 1, 0));
     renderMentionPopover();
     mentionPopover.classList.add('show');
@@ -2197,7 +2092,7 @@ function renderDetail(nodeId) {
     sel.removeAllRanges();
     sel.addRange(after);
     hideMentionPopover();
-    syncWysiwygToMarkdown();
+    bindRenderedCardLinks(contentPreview);syncWysiwygToMarkdown();
     contentPreview.focus();
   }
 
@@ -2212,26 +2107,17 @@ function renderDetail(nodeId) {
   });
   contentPreview?.addEventListener('blur', () => setTimeout(() => { if (!mentionPopover.matches(':hover')) hideMentionPopover(); }, 150));
 
-  const yamlToggleBtn = document.getElementById('yamlToggleBtn');
-  const yamlMetaSection = document.getElementById('yamlMetaSection');
+  const yamlToggleBtn = root.querySelector('[data-editor-id="yamlToggleBtn"]');
+  const yamlMetaSection = root.querySelector('[data-editor-id="yamlMetaSection"]');
   yamlToggleBtn?.addEventListener('click', () => {
     const collapsed = !yamlMetaSection?.classList.contains('collapsed');
     yamlMetaSection?.classList.toggle('collapsed', collapsed);
     yamlToggleBtn.classList.toggle('collapsed', collapsed);
     yamlToggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    scheduleDetailContentHeightAdjust();
+    
   });
 
-  document.getElementById('detailDoneSwitch')?.addEventListener('change', (e) => {
-    const checked = e.target.checked;
-    const slider = document.getElementById('detailDoneSlider');
-    const knob = document.getElementById('detailDoneKnob');
-    if (slider) slider.style.background = checked ? 'rgba(124, 229, 149, 0.85)' : 'rgba(255,255,255,0.18)';
-    if (knob) knob.style.left = checked ? '17px' : '3px';
-    updateDetailField(node.id, 'status', checked ? '已確認' : '待確認');
-  });
-
-  els.detailPanel.querySelectorAll('.detail-field-input').forEach(input => {
+  root.querySelectorAll('.detail-field-input').forEach(input => {
     const field = input.getAttribute('data-field');
     const handler = () => updateDetailField(currentNodeId, field, input.value);
     input.addEventListener('change', handler);
@@ -2239,7 +2125,7 @@ function renderDetail(nodeId) {
     input.addEventListener('input', handler);
   });
 
-  document.getElementById('deleteCardBtn')?.addEventListener('click', async (e) => {
+  root.querySelector('[data-editor-id="deleteCardBtn"]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
     btn.textContent = '刪除中…';
@@ -2250,21 +2136,9 @@ function renderDetail(nodeId) {
     }
   });
 
-  bindRenderedCardLinks(els.detailPanel);
+  bindRenderedCardLinks(root);
 
-  if (detailLayoutResizeObserver) {
-    detailLayoutResizeObserver.disconnect();
-    detailLayoutResizeObserver = null;
-  }
-  if ('ResizeObserver' in window) {
-    detailLayoutResizeObserver = new ResizeObserver(scheduleDetailContentHeightAdjust);
-    ['.detail-controls', '#incomingLinksCard', '.yaml-toggle-row', '#yamlMetaSection', '#detailDangerZone'].forEach(selector => {
-      const target = els.detailPanel.querySelector(selector);
-      if (target) detailLayoutResizeObserver.observe(target);
-    });
-  }
-
-  els.detailPanel.querySelectorAll('.incoming-card-link').forEach(el => {
+  root.querySelectorAll('.incoming-card-link').forEach(el => {
     const getMatchedNode = () => {
       const targetId = el.getAttribute('data-target-id') || '';
       if (!targetId || !state.nodeMap.has(targetId)) return null;
@@ -2292,6 +2166,58 @@ function renderDetail(nodeId) {
       }
     });
   });
+  const refresh=()=>{
+    if(signal.aborted||composing)return;
+    const current=state.nodeMap.get(currentNodeId);if(!current)return;
+    const next=editableBody(current.rawContent,current.title);
+    if(next!==savedBody){
+      resetHistory();savedBody=next;contentInput.value=next;hideFloatingToolbar();hideMentionPopover();savedWysiwygRange=null;
+      if(!sourceMode)loadRich();
+    }
+    if(document.activeElement!==h1TitleInput)h1TitleInput.value=current.title;
+    for(const input of root.querySelectorAll('.detail-field-input')){
+      if(input===document.activeElement)continue;
+      const field=input.dataset.field,value=field==='type'?current.type:(field==='groups'?cardGroupPaths(current).join('；'):parseMetaValue(current.rawContent,field)||(field==='domain'?current.folder:'')||'');
+      if(input.tagName==='SELECT'&&![...input.options].some(o=>o.value===value))input.add(new Option(value,value));
+      input.value=value;
+    }
+    const box=root.querySelector('[data-editor-id="incomingLinksCard"] .detail-content');
+    const refs=(current.incoming||[]).map(id=>state.nodeMap.get(id)).filter(Boolean);
+    const contexts=refs.map(ref=>{
+      const keys=new Set([current.id,current.title,current.path?.split('/').pop()].filter(Boolean).map(normalizeLinkKey));
+      const lines=editableBody(ref.rawContent||'',ref.title).split('\n');
+      return {ref,lines:lines.map((line,index)=>({line,index})).filter(({line})=>extractInternalLinks(line).some(target=>keys.has(normalizeLinkKey(target)))).slice(0,5)};
+    });
+    const sig=JSON.stringify(contexts.map(({ref,lines})=>[ref.id,ref.title,lines]));
+    if(box&&box.dataset.signature!==sig){
+      box.dataset.signature=sig;box.replaceChildren();
+      for(const {ref,lines} of contexts){
+        const section=document.createElement('div');section.style.cssText='margin:8px 0;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.1)';
+        const link=workspaceButton('['+ref.title+']',()=>selectNode(ref.id));link.className='incoming-card-link';section.append(link);
+        for(const {line,index} of lines){
+          const snippet=workspaceButton(line.trim().slice(0,240),()=>{selectNode(ref.id);editorContextJump.get(ref.id)?.(index,line);});
+          snippet.style.cssText='display:block;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;margin:4px 0;font-size:12px;opacity:.85';
+          section.append(snippet);
+        }
+        box.append(section);
+      }
+      if(!refs.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='目前沒有其他卡片引用。';box.append(empty);}
+    }
+  };
+  editorContextJump.set(currentNodeId,(index,line)=>{
+    if(composing)return;
+    if(!sourceMode)modeBtn.click();
+    const lines=contentInput.value.split('\n');
+    if(lines[index]!==line)index=lines.indexOf(line);
+    if(index<0)return;
+    const start=lines.slice(0,index).reduce((n,value)=>n+value.length+1,0);
+    contentInput.focus();contentInput.setSelectionRange(start,start+line.length);
+    const height=parseFloat(getComputedStyle(contentInput).lineHeight)||20;
+    contentInput.scrollTop=Math.max(0,index*height-contentInput.clientHeight/3);
+  });
+  editorViews.set(currentNodeId,refresh);
+  refresh();
+  return ()=>{composing=false;sourceMode?saveSource():syncWysiwygToMarkdown();editorViews.delete(currentNodeId);editorContextJump.delete(currentNodeId);lifecycle.abort();};
 }
 
 function openCardModal(nodeId) {
@@ -2307,7 +2233,7 @@ function openCardModal(nodeId) {
       const scale = Math.max(0.7, t.k);
       const x = state.width / 2 - node.x * scale;
       const y = state.height / 2 - node.y * scale;
-      state.svg.transition().duration(420).call(state.zoom.transform, d3.zoomIdentity.translate(x, y).scale(scale));
+      state.svg.transition().duration(420).call(state.zoom.transform, d3.zoomIdentity.translate(x, y).scale(scale)).on('end.syncView',()=>rememberGraphView());
     }
 
     function updateCenterChip() {
@@ -2344,7 +2270,7 @@ function openCardModal(nodeId) {
         state.currentMode = 'global';
         state.localGraphRootId = null;
       }
-      applyFiltersAndRender();
+      applyFiltersAndRender();rememberGraphView();
     }
 
     function getNodePreviewText(node) {
@@ -2363,22 +2289,13 @@ function openCardModal(nodeId) {
         .slice(0, 220);
     }
 
-    function showTooltip(event, d) {
-      const preview = escapeHtml(getNodePreviewText(d));
-      els.tooltip.innerHTML = `
-        <strong>${escapeHtml(d.title || '未命名卡片')}</strong><br>
-        <div style="margin-top:6px; line-height:1.5;">${preview || '（無內容）'}</div>
-      `;
-      els.tooltip.classList.add('show');
+    function showTooltip(event,d){
+      clearTimeout(previewTimer);
+      if(!d||previewId===d.id)return;
+      const id=d.id;previewTimer=setTimeout(()=>{previewTimer=null;renderCardPreview(id);},200);
     }
-
-    function moveTooltip(event) {
-      return;
-    }
-
-    function hideTooltip() {
-      els.tooltip.classList.remove('show');
-    }
+    function moveTooltip(event){return;}
+    function hideTooltip(){clearTimeout(previewTimer);previewTimer=null;els.tooltip?.classList.remove('show');}
 
     function performTopbarSearch() {
       const query = String(els.topbarSearchInput?.value || '').trim();
@@ -2550,7 +2467,11 @@ function openCardModal(nodeId) {
       els.linkStatsModal?.classList.remove('show');
     }
 
-    function clearAll() {
+    function clearAll(internal=false) {
+      if(recoveryBusy||syncBusy||(syncSuspended&&internal!==true))return;
+      if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
+      cleanupDetail();
+      firebaseLibraryLoaded=false;
       layoutStorageKey = firebaseLayoutKey;
       state.rawCards = [];
       state.nodes = [];
@@ -2560,6 +2481,7 @@ function openCardModal(nodeId) {
       state.activeLinks = [];
       state.activeVisibleLinkKeys = new Set();
       state.nodeMap = new Map();
+      refreshExactCardIndex();
       state.selectedNodeId = null;
       state.centerNodeId = null;
       state.localGraphRootId = null;
@@ -2581,9 +2503,12 @@ function openCardModal(nodeId) {
       state.gLinks.selectAll('*').remove();
       state.gNodes.selectAll('*').remove();
       state.gArrows.selectAll('*').remove();
+      workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};renderWorkspace();
     }
 
     async function readFilesFromInput(fileList) {
+      if(recoveryBusy||syncBusy||syncSuspended)return;
+      if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
       try {
         const mdFiles = [...fileList].filter(file => file.name.toLowerCase().endsWith('.md'));
         cleanupDetail();
@@ -2598,9 +2523,29 @@ function openCardModal(nodeId) {
           webkitRelativePath: file.webkitRelativePath || file.name,
           content,
         }))));
+        const ids=new Map(), titles=new Map();
+        for(const f of results){
+          const id=extractCardId(f.content,f.name), title=extractTitle(f.content,f.name);
+          ids.set(id,(ids.get(id)||0)+1);titles.set(title,(titles.get(title)||0)+1);
+        }
+        const duplicates=[...ids].filter(([,count])=>count>1);
+        if(duplicates.length){alert('匯入中止：發現 '+duplicates.length+' 組重複卡片 ID。請先修正來源資料。');return;}
+        const duplicateTitles=[...titles].filter(([,count])=>count>1).length;
+        const metadataFiles=[...fileList].filter(f=>/\.(json|csv|canvas)$/i.test(f.name));
         const folder = results[0].webkitRelativePath.split('/')[0];
+        const summary='匯入預檢：'+results.length+' 張 Markdown 卡片；'+duplicateTitles+' 組重複標題；'+metadataFiles.length+' 個可能的結構資料檔。\n此階段只讀取 Markdown，不還原白板座標或連線，也不寫入 Firebase。\n是否繼續載入本機預覽？';
+        if(!confirm(summary))return;
+        if(confirm('是否將 Markdown 子資料夾轉成群組？這不代表已還原 Heptabase Section。')){
+          for(const f of results){
+            const parts=f.webkitRelativePath.split('/').slice(1,-1);
+            if(parts.length&&!parseMetaValue(f.content,'groups')){
+              f.content=setMetaValue(f.content,'groups',JSON.stringify([parts.join('/')]));
+            }
+          }
+        }
+        firebaseLibraryLoaded=false;
         parseCards(results, 'cardMapLayout:v1:folder:' + folder);
-        restoreWorkspace();
+        restoreWorkspace();restoreLocalView();renderBookmarks();updateSyncStatus();
         if (!results.length) {
           cleanupDetail();
           els.detailPanel.innerHTML = '<div class="empty">沒有可載入的卡片。</div>';
@@ -2659,6 +2604,17 @@ function openCardModal(nodeId) {
         breaks: true,
         typographer: false
       });
+      md.inline.ruler.before('emphasis','card_underline',(s,silent)=>{
+        const start=s.pos;if(s.src.slice(start,start+2)!=='++')return false;
+        const end=s.src.indexOf('++',start+2);if(end<0||end>=s.posMax||!s.src.slice(start+2,end).trim())return false;
+        if(!silent){
+          s.push('u_open','u',1).markup='++';
+          const inner=[];md.inline.parse(s.src.slice(start+2,end),md,s.env,inner);
+          for(const t of inner)s.tokens.push(t);
+          s.push('u_close','u',-1).markup='++';
+        }
+        s.pos=end+2;return true;
+      });
       md.renderer.rules.table_open = () => '<div class="md-table-wrap"><table class="md-table">';
       md.renderer.rules.table_close = () => '</table></div>';
       markdownItRenderer = md;
@@ -2670,9 +2626,7 @@ function openCardModal(nodeId) {
       const md = getMarkdownItRenderer();
       if (md) {
         try {
-          const extracted = extractMarkdownTables(normalized);
-          const rendered = enhanceRenderedMarkdownLinks(md.render(extracted.content));
-          return restoreMarkdownTables(rendered, extracted.tables);
+          return enhanceRenderedMarkdownLinks(md.render(normalized));
         } catch (error) {
           console.warn('markdown-it 渲染失敗，改用內建簡易渲染器：', error);
         }
@@ -2722,19 +2676,20 @@ function openCardModal(nodeId) {
       const fileName = cleanHref.split('/').pop() || '';
       if (!fileName) return '';
       try {
-        return normalizeTitle(decodeURIComponent(fileName));
+        return normalizeTitle(safeDecode(fileName));
       } catch (_) {
         return normalizeTitle(fileName);
       }
     }
 
-    function buildInternalCardLinkElement(target, label = target) {
+    function buildInternalCardLinkElement(target, label = target, source = '') {
       const span = document.createElement('span');
       span.setAttribute('role', 'button');
       span.setAttribute('tabindex', '0');
       span.className = 'internal-card-link';
       span.dataset.target = target;
-      span.textContent = `[${normalizeTitle(String(label || target))}]`;
+      if(source)span.dataset.mdSource=source;
+      span.textContent = `[${String(label || target).trim()}]`;
       return span;
     }
 
@@ -2750,7 +2705,7 @@ function openCardModal(nodeId) {
       while ((match = wikiLinkPattern.exec(text))) {
         if (match.index > lastIndex) fragment.append(document.createTextNode(text.slice(lastIndex, match.index)));
         const target = normalizeTitle(String(match[1] || '').trim());
-        if (target) fragment.append(buildInternalCardLinkElement(target, match[2] || target));
+        if (target) fragment.append(buildInternalCardLinkElement(target, match[2] || target, match[0]));
         lastIndex = match.index + match[0].length;
       }
       if (lastIndex < text.length) fragment.append(document.createTextNode(text.slice(lastIndex)));
@@ -2765,7 +2720,9 @@ function openCardModal(nodeId) {
       template.content.querySelectorAll('a[href]').forEach(anchor => {
         const target = getMarkdownCardTargetFromHref(anchor.getAttribute('href') || '');
         if (target) {
-          anchor.replaceWith(buildInternalCardLinkElement(target, anchor.textContent || target));
+          const href=anchor.getAttribute('href')||'',label=anchor.textContent||target;
+          const source='['+label.replace(/[\[\]]/g,'\\$&')+'](<'+href.replace(/>/g,'%3E')+'>)';
+          anchor.replaceWith(buildInternalCardLinkElement(target,label,source));
           return;
         }
         anchor.classList.add('external-link');
@@ -2931,13 +2888,13 @@ function openCardModal(nodeId) {
       out = out.replace(/\[([^\[\]\n]+)\]\((.+?\.md(?:#.+?)?)\)/gi, (_, label, href) => {
         const cleanHref = String(href || '').replace(/\\([()])/g, '$1').split('#')[0].trim();
         const fileName = cleanHref.split('/').pop() || '';
-        const target = normalizeTitle(decodeURIComponent(fileName));
+        const target = normalizeTitle(safeDecode(fileName));
         const cleanLabel = normalizeTitle(String(label || target));
         return `<span role="button" tabindex="0" class="internal-card-link" data-target="${escapeHtml(target)}">[${escapeHtml(cleanLabel)}]</span>`;
       });
       out = out.replace(/\[([^\[\]\n]+?\.md)\](?!\()/gi, (_, fileLabel) => {
         const fileName = String(fileLabel || '').split('/').pop() || '';
-        const target = normalizeTitle(decodeURIComponent(fileName));
+        const target = normalizeTitle(safeDecode(fileName));
         const cleanLabel = normalizeTitle(fileName);
         return `<span role="button" tabindex="0" class="internal-card-link" data-target="${escapeHtml(target)}">[${escapeHtml(cleanLabel)}]</span>`;
       });
@@ -2954,10 +2911,16 @@ function openCardModal(nodeId) {
     }
 
     function getFirebaseDatabase() {
-      if (!isOwnerUser(authUser)) {
-        throw new Error('尚未以 owner 帳號登入，已停止存取 Firebase 資料庫。');
+      if (!authController?.user) throw new Error('請先登入 owner 帳號');
+      if (!window.firebase) {
+        throw new Error('Firebase SDK 尚未載入。請確認網路連線，或改用本機伺服器開啟此 HTML。');
       }
-      ensureFirebaseApp();
+      if (!hasFirebaseConfig(FIREBASE_CONFIG)) {
+        throw new Error('尚未填入 Firebase 設定。請在 HTML 內的 FIREBASE_CONFIG 填入 apiKey、databaseURL、projectId 等資訊。');
+      }
+      if (!firebase.apps.length) {
+        firebase.initializeApp(FIREBASE_CONFIG);
+      }
       return firebase.database();
     }
 
@@ -3000,6 +2963,7 @@ function openCardModal(nodeId) {
     }
 
     async function createCardAtGraphPoint(point) {
+      if(recoveryBusy)return;
       const id = makeUniqueTimestampId();
       const title = '未命名卡片';
       const type = 'concept';
@@ -3007,7 +2971,6 @@ function openCardModal(nodeId) {
         + 'id: ' + id + '\n'
         + 'type: ' + getTypeLabelByKey(type) + '\n'
         + 'domain: \n'
-        + 'status: 待確認\n'
         + 'noteCreatedAt: \n'
         + 'createdAt: \n'
         + '---\n'
@@ -3049,16 +3012,10 @@ function openCardModal(nodeId) {
       applyFiltersAndRender();
       updateStats();
       updateCenterChip();
-      renderDetail(node.id);
+      selectNode(node.id);
       focusNode(node.id);
 
-      try {
-        const db = getFirebaseDatabase();
-        await db.ref(FIREBASE_CARDS_PATH + '/' + node.firebaseKey).set(buildFirebasePayload(node));
-      } catch (error) {
-        console.error('新增卡片儲存至 Firebase 失敗：', error);
-        alert('卡片已在目前畫面建立，但儲存至 Firebase 時發生錯誤：' + (error?.message || error));
-      }
+      scheduleFirebaseCardSave(node,0);
     }
 
     function getTypeLabelByKey(typeKey = '') {
@@ -3082,20 +3039,7 @@ function openCardModal(nodeId) {
       }).join('');
     }
 
-    function setMetaValue(content, key, value) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n');
-      const safeValue = String(value ?? '').trim();
-      const parts = normalized.includes('\n---') ? normalized.split('\n---') : [normalized, ''];
-      let metaBlock = parts[0] || '';
-      const rest = parts.length > 1 ? parts.slice(1).join('\n---') : '';
-      const linePattern = new RegExp(`^${key}\\s*:.*$`, 'im');
-      if (linePattern.test(metaBlock)) {
-        metaBlock = metaBlock.replace(linePattern, `${key}: ${safeValue}`);
-      } else {
-        metaBlock = `${metaBlock.trim()}\n${key}: ${safeValue}`.trim();
-      }
-      return rest ? `${metaBlock}\n---${rest}` : `${metaBlock}\n---\n`;
-    }
+    function setMetaValue(content,key,value){return replaceMeta(content,key,value);}
 
     function setLeadingTitle(content, title) {
       const normalized = String(content || '').replace(/\r\n?/g, '\n');
@@ -3110,35 +3054,24 @@ function openCardModal(nodeId) {
       return `# ${safeTitle}\n\n${normalized}`;
     }
 
-    function setBodyContent(content, title, body) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n');
-      const safeTitle = String(title || '').trim() || '未命名卡片';
-      const safeBody = String(body ?? '').replace(/\r\n?/g, '\n').trim();
-      const nextBody = `# ${safeTitle}\n\n${safeBody}`.trimEnd();
+    function setBodyContent(content,title,body){return replaceBody(content,title,body);}
 
-      if (normalized.includes('\n---\n')) {
-        const [meta] = normalized.split('\n---\n');
-        return `${meta}\n---\n${nextBody}`;
+    let linkAliasIndex = new Map();
+    function buildAliasIndex(nodes) {
+      const index = new Map();
+      for (const node of nodes) {
+        const filename = (node.path || '').split('/').pop() || '';
+        for (const value of [node.title,node.id,filename,filename.replace(/\.md$/i,'')]) {
+          const alias = normalizeLinkKey(value);
+          if (alias && !index.has(alias)) index.set(alias,node.id);
+        }
       }
-      if (normalized.includes('\n---')) {
-        const [meta] = normalized.split('\n---');
-        return `${meta}\n---\n${nextBody}`;
-      }
-      return nextBody;
+      return index;
     }
-
     function rebuildLinkState() {
-      const aliasToId = new Map();
+      refreshExactCardIndex();
+      const aliasToId = linkAliasIndex;
       state.nodes.forEach(card => {
-        const aliases = new Set([
-          normalizeLinkKey(card.title),
-          normalizeLinkKey(card.id),
-          normalizeLinkKey((card.path || '').split('/').pop() || ''),
-          normalizeLinkKey(((card.path || '').split('/').pop() || '').replace(/\.md$/i, ''))
-        ]);
-        aliases.forEach(alias => {
-          if (alias && !aliasToId.has(alias)) aliasToId.set(alias, card.id);
-        });
         card.neighbors = new Set();
         card.incoming = [];
         card.outgoing = [];
@@ -3169,15 +3102,7 @@ function openCardModal(nodeId) {
     }
 
     function updateOutgoingLinks(card) {
-      // Preserve the same first-match alias semantics as a full rebuild.
-      const aliasToId = new Map();
-      for (const node of state.nodes) {
-        const filename = (node.path || '').split('/').pop() || '';
-        for (const value of [node.title,node.id,filename,filename.replace(/\.md$/i,'')]) {
-          const alias = normalizeLinkKey(value);
-          if (alias && !aliasToId.has(alias)) aliasToId.set(alias,node.id);
-        }
-      }
+      const aliasToId = linkAliasIndex;
       const old = new Set(card.outgoing || []);
       const outgoing = (card.links || []).map(value => aliasToId.get(normalizeLinkKey(value)))
         .filter(id => id && id !== card.id && state.nodeMap.has(id));
@@ -3212,16 +3137,17 @@ function openCardModal(nodeId) {
     function buildFirebasePayload(node) {
       const raw = node.rawContent || '';
       const h1Title = extractTitle(raw, node.id);
-      node.title = h1Title;
+      if (node.title !== h1Title) { node.title = h1Title; refreshExactCardIndex(); }
       return {
         id: node.id,
         title: h1Title,
         type: getTypeLabelByKey(node.type),
         typeKey: node.type || 'concept',
         domain: parseMetaValue(raw, 'domain') || node.folder || '',
+        groups: cardGroupPaths(node),
         noteCreatedAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
         createdAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
-        status: parseMetaValue(raw, 'status') || (node.done ? '已確認' : '待確認'),
+        ...(parseMetaValue(raw, 'status') || node.firebaseOriginal?.status ? {status: parseMetaValue(raw, 'status') || node.firebaseOriginal.status} : {}),
         rawContent: raw,
         content: stripLeadingTitleHeading(getBodyAfterMeta(raw), h1Title || ''),
         updatedAt: new Date().toISOString(),
@@ -3229,11 +3155,12 @@ function openCardModal(nodeId) {
     }
 
     const pendingCardSaves = new Map();
-    const draftPrefixBase = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
-    let draftPrefix = draftPrefixBase + ':signed-out:';
-    let saveStatusButton;
+    let draftPrefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
+    let archiveDraftPrefix='cardMapDraftArchive:v1:'+FIREBASE_CONFIG.databaseURL+'/'+FIREBASE_CARDS_PATH+':';
+    const trashPath=String(FIREBASE_CARDS_PATH).replace(/\/+$/,'')+'_trash';
+    let saveStatusButton,draftBackupWarning=false;
     function draftKeys() {
-      try { return Object.keys(localStorage).filter(key => key.startsWith(draftPrefix)); }
+      try { return Object.keys(localStorage).filter(key => key.startsWith(draftPrefix)||key.startsWith(archiveDraftPrefix)); }
       catch (_) { return []; }
     }
     function refreshSaveStatus() {
@@ -3244,7 +3171,8 @@ function openCardModal(nodeId) {
       saveStatusButton.textContent = failed ? '儲存失敗（' + failed + '）· 重試' :
         entries.length ? '儲存中（' + entries.length + '）' :
         drafts ? '有本機草稿（' + drafts + '）' : '無待儲存修改';
-      saveStatusButton.title = '點擊重試失敗的儲存，或匯出尚未確認的本機草稿';
+      if(draftBackupWarning)saveStatusButton.textContent+=' · 本機備份失敗';
+      saveStatusButton.title = '開啟本機草稿管理及儲存重試';
     }
     function queueCardSave(key, delay) {
       if (firebaseSaveTimers.has(key)) clearTimeout(firebaseSaveTimers.get(key));
@@ -3260,7 +3188,23 @@ function openCardModal(nodeId) {
       entry.failed = false;
       refreshSaveStatus();
       try {
-        await getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key).update(entry.payload);
+        const ref = getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key);
+        const node = state.nodes.find(n=>n.firebaseKey===key);
+        if(!node) throw Error('找不到待儲存卡片');
+        const expected = node.firebaseOriginal ?? null;
+        const current = (await ref.once('value')).val();
+        if (!sameRecord(current, expected)) {
+          entry.conflict = true;
+          throw Error('雲端卡片已變更，已保留本機草稿。');
+        }
+        let saved;
+        try { saved = await compareWrite(ref, expected, {...(current || {}), ...entry.payload}); }
+        catch (error) {
+          if (!sameRecord((await ref.once('value')).val(), expected)) entry.conflict = true;
+          throw error;
+        }
+        const savedNode=state.nodes.find(n=>n.firebaseKey===key);
+        if(savedNode)savedNode.firebaseOriginal=saved;
         if (pendingCardSaves.get(key) === entry) {
           pendingCardSaves.delete(key);
           try {
@@ -3275,7 +3219,17 @@ function openCardModal(nodeId) {
       } finally {
         entry.running = false;
         const latest = pendingCardSaves.get(key);
-        if (latest && latest !== entry) {
+        if (latest && entry.conflict) {
+          latest.running = false;
+          latest.failed = true;
+          latest.conflict = true;
+          try {
+            if (localStorage.getItem(draftPrefix + key) === latest.serialized) {
+              pendingCardSaves.delete(key);
+              alert('雲端卡片已變更或刪除，未覆蓋雲端。請由本機草稿比較或復原，並重新載入卡片庫。');
+            }
+          } catch (_) {}
+        } else if (latest && latest !== entry) {
           latest.running = false;
           queueCardSave(key, 0);
         } else if (latest && latest.failed && latest.attempts < 4) {
@@ -3285,7 +3239,7 @@ function openCardModal(nodeId) {
       }
     }
     function scheduleFirebaseCardSave(node, delay = 420) {
-      if (!node || !isOwnerUser(authUser)) return;
+      if (!node || !authController?.user) return;
       const key = escapeFirebaseKey(node.firebaseKey || node.id);
       node.firebaseKey = key;
       recordWorkspaceEdit(node.id);
@@ -3294,8 +3248,15 @@ function openCardModal(nodeId) {
       const previous = pendingCardSaves.get(key);
       const entry = { payload, serialized, running: !!previous?.running, failed: false, attempts: 0 };
       pendingCardSaves.set(key, entry);
-      try { localStorage.setItem(draftPrefix + key, serialized); }
-      catch (error) { console.warn('本機草稿備份失敗', error); }
+      try {
+        const localKey=draftPrefix+key,old=localStorage.getItem(localKey);
+        if(!previous&&old&&old!==serialized){
+          const archiveKey=archiveDraftPrefix+key+':'+Date.now()+':'+Math.random().toString(36).slice(2);
+          let oldPayload;try{oldPayload=JSON.parse(old);}catch(_){oldPayload={unparsed:old};}
+          localStorage.setItem(archiveKey,JSON.stringify({key,payload:oldPayload}));
+        }
+        localStorage.setItem(localKey,serialized);
+      }catch(error){draftBackupWarning=true;console.warn('本機草稿備份失敗',error);}
       if (!entry.running) queueCardSave(key, delay);
       refreshSaveStatus();
     }
@@ -3305,32 +3266,203 @@ function openCardModal(nodeId) {
       saveStatusButton.setAttribute('aria-live', 'polite');
       saveStatusButton.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:1000;padding:6px 10px;font-size:12px;';
       document.body.appendChild(saveStatusButton);
-      saveStatusButton.addEventListener('click', () => {
-        for (const [key, entry] of pendingCardSaves) {
-          if (entry.failed && !entry.running) { entry.attempts = 0; queueCardSave(key, 0); }
-        }
-        const drafts = {};
-        for (const key of draftKeys()) {
-          try { drafts[key.slice(draftPrefix.length)] = JSON.parse(localStorage.getItem(key)); } catch (_) {}
-        }
-        if (Object.keys(drafts).length && confirm('是否匯出本機未確認草稿？不會覆蓋 Firebase 資料。')) {
-          const url = URL.createObjectURL(new Blob([JSON.stringify(drafts, null, 2)], {type:'application/json'}));
-          const link = document.createElement('a');
-          link.href = url; link.download = 'card-drafts-' + Date.now() + '.json'; link.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }
-      });
+      saveStatusButton.addEventListener('click',()=>openRecoveryDialog('drafts'));
+      document.getElementById('openDraftsBtn')?.addEventListener('click',()=>openRecoveryDialog('drafts'));
+      document.getElementById('openTrashBtn')?.addEventListener('click',()=>openRecoveryDialog('trash'));
       window.addEventListener('online', () => {
         for (const [key, entry] of pendingCardSaves) {
           if (!entry.running) { entry.attempts = 0; queueCardSave(key, 0); }
         }
       });
       window.addEventListener('beforeunload', event => {
-        if (!pendingCardSaves.size) return;
+        if (!pendingCardSaves.size&&!recoveryBusy) return;
         event.preventDefault();
         event.returnValue = '';
       });
       refreshSaveStatus();
+    }
+
+
+    function downloadRecoveryJSON(value,name){
+      const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
+      const link=document.createElement('a');link.href=url;link.download=name+'-'+Date.now()+'.json';link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+    function getDraftEntries(){try{return readLocalDrafts(localStorage,draftPrefix,archiveDraftPrefix);}catch(error){throw Error('無法讀取本機草稿：'+error.message);}}
+    function removeDraftEntry(entry){
+      if(localStorage.getItem(entry.storageKey)===entry.serialized)localStorage.removeItem(entry.storageKey);
+      refreshSaveStatus();
+    }
+    function recoveryDialog(){
+      return document.getElementById('cardRecoveryDialog');
+    }
+    function recoveryMessage(text){
+      recoveryDialog().querySelector('[data-recovery-status]').textContent=text;
+    }
+    function recoveryButton(label,action){
+      return workspaceButton(label,()=>Promise.resolve().then(action).catch(error=>recoveryMessage(error.message||String(error))));
+    }
+    function recoveryContent(){
+      const dialog=recoveryDialog();
+      dialog.querySelector('[data-recovery-list]').replaceChildren();
+      dialog.querySelector('[data-recovery-detail]').replaceChildren();
+      return dialog;
+    }
+    async function withRecoveryLock(fn){
+      if(recoveryBusy)throw Error('另一項資料操作仍在進行。');
+      // Commit the currently focused field before checking pending writes.
+      if(document.activeElement?.closest('.card-editor-window'))document.activeElement.blur();
+      if(pendingCardSaves.size)throw Error('仍有待儲存卡片，請先完成儲存或重試。');
+      recoveryBusy=true;
+      const dialog=recoveryDialog();
+      const roots=[els.app,document.querySelector('.topbar'),document.getElementById('cardWindowLayer'),document.getElementById('cardWindowDock')].filter(Boolean);
+      const oldInert=roots.map(el=>el.inert);roots.forEach(el=>el.inert=true);
+      const close=dialog.querySelector('[data-recovery-close]');close.disabled=true;
+      try{return await fn();}
+      finally{roots.forEach((el,i)=>el.inert=oldInert[i]);close.disabled=false;recoveryBusy=false;}
+    }
+    function applyRecoveredCard(key,payload,position=null){
+      if(!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey)return false;
+      const file=normalizeFirebaseCards({[key]:payload})[0];
+      if(!file)return false;
+      const raw=file.content,id=extractCardId(raw,key),title=extractTitle(raw,file.name);
+      const existing=state.nodes.find(n=>n.firebaseKey===key);
+      if(state.nodeMap.has(id)&&state.nodeMap.get(id)!==existing)throw Error('雲端已復原，但目前地圖有重複卡片 ID，請重新載入。');
+      if(existing&&existing.id!==id)throw Error('雲端已復原，卡片 ID 已變更，請重新載入。');
+      const type=parseCardType(raw),links=extractInternalLinks(raw);
+      const next={id,title,folder:file.webkitRelativePath.split('/').slice(0,-1).join('/')||'root',
+        path:file.webkitRelativePath,firebaseKey:key,firebaseOriginal:payload,tags:extractTags(raw),rawContent:raw,
+        content:getBodyAfterMeta(raw),type,done:parseMetaValue(raw,'status')==='已確認',links,refCount:links.length,
+        citeCount:0,incoming:[],outgoing:[],neighbors:new Set()};
+      const node=existing||next;
+      if(existing)Object.assign(existing,next);
+      else{
+        state.nodes.push(node);if(state.rawCards!==state.nodes)state.rawCards.push(node);
+        state.nodeMap.set(id,node);
+      }
+      node.group=computeGroup(node,state.groupMode);
+      rebuildLinkState();
+      if(!existing){
+        if(Array.isArray(position)&&position.length===2&&position.every(Number.isFinite)){[node.x,node.y]=position;saveLayout([node]);}
+        else{node.x=state.width/2;node.y=state.height/2;arrangeLocalGraph(node,{isNew:true});saveLayout([node]);}
+      }
+      updateGroups();applyFiltersAndRender();updateStats();
+      previewCache.delete(id);windowManager?.refreshTitle(id);refreshOpenEditors();if(previewId)queuePreviewRefresh();
+      renderWorkspace();persistWorkspace();return true;
+    }
+    function recoveryCardSummary(container,heading,value,key){
+      const title=document.createElement('h4');title.textContent=heading;container.append(title);
+      const pre=document.createElement('pre');
+      pre.textContent=value===null?'（雲端目前沒有這張卡片）':(typeof value?.rawContent==='string'?value.rawContent:JSON.stringify(value,null,2));
+      container.append(pre);
+      if(value?.updatedAt){const time=document.createElement('small');time.textContent='更新時間：'+value.updatedAt;container.append(time);}
+    }
+    function renderDraftList(){
+      const dialog=recoveryContent(),list=dialog.querySelector('[data-recovery-list]'),entries=getDraftEntries();
+      dialog.querySelector('[data-recovery-title]').textContent='本機草稿';
+      const actions=document.createElement('div');actions.className='recovery-actions';
+      actions.append(recoveryButton('重試待儲存',()=>{
+        for(const [key,entry] of pendingCardSaves)if(!entry.running){entry.attempts=0;queueCardSave(key,0);}
+        recoveryMessage('已要求重試待儲存資料。');renderDraftList();
+      }),recoveryButton('匯出全部',()=>downloadRecoveryJSON(entries,'card-drafts')));
+      list.append(actions);
+      if(!entries.length){const e=document.createElement('p');e.textContent='目前沒有本機草稿。';list.append(e);}
+      for(const entry of entries){
+        const label=entry.payload?.title||entry.payload?.id||entry.key;
+        list.append(recoveryButton(label+(entry.archived?'（舊草稿）':'')+(pendingCardSaves.has(entry.key)?' · 待儲存':'')+(!entry.valid?' · 格式異常':''),()=>showDraft(entry)));
+      }
+    }
+    async function showDraft(entry){
+      const dialog=recoveryDialog(),detail=dialog.querySelector('[data-recovery-detail]');
+      detail.replaceChildren();recoveryCardSummary(detail,'本機草稿',entry.payload,entry.key);
+      const actions=document.createElement('div');actions.className='recovery-actions';
+      actions.append(recoveryButton('匯出此草稿',()=>downloadRecoveryJSON(entry,'card-draft')));
+      if(!pendingCardSaves.has(entry.key))actions.append(recoveryButton('捨棄本機草稿',()=>{
+        if(confirm('確定捨棄這份本機草稿？不會修改雲端。')){removeDraftEntry(entry);renderDraftList();recoveryMessage('已捨棄本機草稿。');}
+      }));
+      detail.append(actions);if(!entry.valid)return;
+      let cloud;
+      try{cloud=(await getFirebaseDatabase().ref(FIREBASE_CARDS_PATH+'/'+assertKey(entry.key)).once('value')).val();}
+      catch(error){recoveryMessage('無法讀取雲端版本：'+error.message);return;}
+      if(!detail.contains(actions))return; // The user switched selection while the network was busy.
+      recoveryCardSummary(detail,'目前雲端版本',cloud,entry.key);
+      const note=document.createElement('p');note.textContent='建議先復原為新卡片，不會覆蓋原卡。只有明確確認後才會以草稿取代原卡；若雲端版本在比對後改變，復原將中止。';detail.append(note);
+      const restoreActions=document.createElement('div');restoreActions.className='recovery-actions';
+      restoreActions.append(recoveryButton('復原為新卡片',async()=>{
+        if(!confirm('建立新的復原卡片？原卡及其雲端內容不會改變。'))return;
+        await withRecoveryLock(async()=>{
+          const db=getFirebaseDatabase(),key=db.ref(FIREBASE_CARDS_PATH).push().key;assertKey(key);
+          const original=entry.payload.rawContent,title=extractTitle(original,entry.payload.title||entry.payload.id);
+          const newTitle=title+'（草稿復原 '+key.slice(-6)+'）';
+          const raw=replaceMeta(replaceBody(original,newTitle,editableBody(original,title)),'id',key);
+          const payload={...entry.payload,id:key,title:newTitle,rawContent:raw,content:editableBody(raw,newTitle),updatedAt:new Date().toISOString()};
+          const result=await compareWrite(db.ref(FIREBASE_CARDS_PATH+'/'+key),null,payload);
+          // Copy recovery retains the old draft until the user explicitly discards it.
+          const applied=applyRecoveredCard(key,result);renderDraftList();
+          recoveryMessage(applied?'已復原為新卡片；原草稿保留。':'已在雲端建立復原卡片，請重新載入 Firebase 卡片庫。原草稿保留。');
+        });
+      }));
+      const cloudId=cloud===null?entry.payload.id:String(cloud.id||cloud.cardId||cloud._id||entry.key);
+      if(cloudId===entry.payload.id)restoreActions.append(recoveryButton('復原至原卡',async()=>{
+        if(!confirm('將以這份草稿取代剛才顯示的原卡內容。確定復原？'))return;
+        await withRecoveryLock(async()=>{
+          if(localStorage.getItem(entry.storageKey)!==entry.serialized)throw Error('本機草稿已改變，請重新選取。');
+          const db=getFirebaseDatabase(),ref=db.ref(FIREBASE_CARDS_PATH+'/'+entry.key);
+          // Retain a backup of the compared cloud version before any replacement.
+          if(cloud!==null){
+            const backup=db.ref(trashPath).push();
+            await backup.set({originalKey:entry.key,payload:cloud,deletedAt:new Date().toISOString(),state:'before-draft-restore'});
+          }
+          const payload={...(cloud&&typeof cloud==='object'?cloud:{}),...entry.payload,updatedAt:new Date().toISOString()};
+          const result=await compareWrite(ref,cloud,payload);
+          removeDraftEntry(entry);
+          const applied=applyRecoveredCard(entry.key,result);renderDraftList();
+          recoveryMessage(applied?'草稿已復原至原卡。':'草稿已復原至雲端，請重新載入 Firebase 卡片庫。');
+        });
+      }));
+      detail.append(restoreActions);
+    }
+    async function renderTrashList(){
+      const dialog=recoveryContent(),list=dialog.querySelector('[data-recovery-list]');
+      dialog.querySelector('[data-recovery-title]').textContent='雲端垃圾桶';
+      list.textContent='讀取垃圾桶中…';
+      const db=getFirebaseDatabase(),data=(await db.ref(trashPath).once('value')).val()||{};
+      list.replaceChildren();
+      const entries=Object.entries(data).filter(([id,r])=>validKey(id)&&r&&validKey(r.originalKey)&&r.payload!=null&&!r.restoredAt).sort((a,b)=>String(b[1].deletedAt||'').localeCompare(String(a[1].deletedAt||'')));
+      list.append(recoveryButton('匯出全部備份',()=>downloadRecoveryJSON(data,'card-trash')));
+      if(!entries.length){const e=document.createElement('p');e.textContent='目前沒有待復原的備份。';list.append(e);}
+      for(const [id,record] of entries){
+        const label=record.payload?.title||record.originalKey;
+        list.append(recoveryButton(label+' · '+(record.state==='deleted'?'已刪除':record.state==='before-draft-restore'?'草稿復原前備份':'待確認備份'),()=>showTrash(id,record)));
+      }
+    }
+    function showTrash(id,record){
+      const detail=recoveryDialog().querySelector('[data-recovery-detail]');detail.replaceChildren();
+      recoveryCardSummary(detail,'備份內容',record.payload,record.originalKey);
+      const info=document.createElement('p');info.textContent='備份時間：'+(record.deletedAt||'未知')+'。若原卡已存在，將拒絕復原，不會覆蓋。';detail.append(info);
+      const actions=document.createElement('div');actions.className='recovery-actions';
+      actions.append(recoveryButton('匯出備份',()=>downloadRecoveryJSON(record,'card-trash-item')),recoveryButton('復原原卡',async()=>{
+        if(!confirm('確定將這張卡片復原至原本的鍵值？不會覆蓋既有卡片。'))return;
+        await withRecoveryLock(async()=>{
+          const result=await restoreTrash(getFirebaseDatabase(),FIREBASE_CARDS_PATH,trashPath,id,record);
+          const applied=applyRecoveredCard(result.key,result.payload,result.position);
+          await renderTrashList();
+          recoveryMessage((applied?'已復原卡片與原有連結。':'已復原至雲端，請重新載入 Firebase 卡片庫。')+(result.marked?'':' 備份標記更新失敗，原備份仍保留。'));
+        });
+      }));detail.append(actions);
+    }
+    function openRecoveryDialog(mode){
+      const dialog=recoveryDialog();
+      if(recoveryBusy)return;
+      if(!dialog.open){dialog.showModal();}
+      recoveryMessage('');
+      if(mode==='drafts'){try{renderDraftList();}catch(error){recoveryMessage(error.message);}}
+      else renderTrashList().catch(error=>recoveryMessage('讀取垃圾桶失敗：'+error.message+'。請確認 Firebase 安全規則允許該路徑。'));
+    }
+    function initRecoveryDialog(){
+      const dialog=recoveryDialog();
+      dialog.querySelector('[data-recovery-close]').addEventListener('click',()=>{if(!recoveryBusy)dialog.close();});
+      dialog.addEventListener('cancel',e=>{if(recoveryBusy)e.preventDefault();});
     }
 
     function renameNodeId(node, nextId) {
@@ -3345,6 +3477,7 @@ function openCardModal(nodeId) {
       node.id = cleanId;
       node.firebaseKey = escapeFirebaseKey(node.firebaseKey || oldId);
       state.nodeMap.set(cleanId, node);
+      refreshExactCardIndex();
       state.selectedNodeId = cleanId;
       state.centerNodeId = state.centerNodeId === oldId ? cleanId : state.centerNodeId;
       state.localGraphRootId = state.localGraphRootId === oldId ? cleanId : state.localGraphRootId;
@@ -3379,17 +3512,19 @@ function openCardModal(nodeId) {
       const mdNew = nextName + '.md';
       const mdOldEsc = escapeRegExp(mdOld);
 
-      text = text.replace(new RegExp('\\[\\[' + oldEsc + '(#[^\\]|]+)?(?:\\|[^\\]]+)?\\]\\]', 'g'), (_, anchor = '') => '[[' + nextName + (anchor || '') + ']]');
+      text = text.replace(new RegExp('\\[\\[' + oldEsc + '(#[^\\]|]+)?(\\|[^\\]]+)?\\]\\]', 'g'), (_, anchor = '', alias = '') => '[[' + nextName + (anchor || '') + (alias || '') + ']]');
 
-      text = text.replace(/\[([^\]\n]+)\]\(([^)]+?\.md(?:#[^)]+)?)\)/gi, (match, label, href) => {
-        const cleanHref = String(href || '').replace(/\\([()])/g, '$1');
+      text = text.replace(/\[([^\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(\s+"[^"\n]*")?\)/gi, (match, label, href, linkTitle='') => {
+        const angle=href.startsWith('<')&&href.endsWith('>');
+        const cleanHref = String(href || '').replace(/^<|>$/g,'').replace(/\\([()])/g, '$1');
         const [pathPart, hashPart = ''] = cleanHref.split('#');
         const parts = pathPart.split('/');
-        const fileName = decodeURIComponent(parts.pop() || '');
+        const encodedFile=parts.pop()||'';let fileName;
+        try{fileName=decodeURIComponent(encodedFile);}catch(_){fileName=encodedFile;}
         if (normalizeTitle(fileName) !== oldName && normalizeTitle(fileName.replace(/\.md$/i, '')) !== oldName) return match;
         parts.push(encodeURIComponent(mdNew));
         const nextHref = parts.join('/') + (hashPart ? '#' + hashPart : '');
-        return '[' + nextName + '](' + nextHref + ')';
+        return '[' + (normalizeTitle(label)===oldName?nextName:label) + '](' + (angle?'<'+nextHref+'>':nextHref) + linkTitle + ')';
       });
 
       text = text.replace(new RegExp('\\[' + mdOldEsc + '\\]', 'gi'), '[' + mdNew + ']');
@@ -3430,9 +3565,14 @@ function openCardModal(nodeId) {
       return true;
     }
     function updateDetailField(nodeId, field, value) {
+      if(recoveryBusy)return;
       let node = state.nodeMap.get(nodeId);
       if (!node) return;
       const rawValue = String(value ?? '').trim();
+      if(field==='title'&&rawValue===node.title)return;
+      if(field==='type'&&rawValue===node.type)return;
+      if(field==='status'&&rawValue===(node.done?'已確認':'待確認'))return;
+      if(['domain','noteCreatedAt'].includes(field)&&rawValue===parseMetaValue(node.rawContent,field))return;
       let shouldRerenderDetail = false;
       let shouldReapplyGraph = false;
       if (field === 'id') {
@@ -3446,6 +3586,11 @@ function openCardModal(nodeId) {
         node.type = rawValue || 'concept';
         node.rawContent = setMetaValue(node.rawContent || '', 'type', getTypeLabelByKey(node.type));
         arrangeLocalGraph(node);
+       } else if (field === 'groups') {
+        const paths = [...new Set(rawValue.split(/[；;]/).map(p => p.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean))];
+        if (JSON.stringify(paths) === JSON.stringify(cardGroupPaths(node)) && parseMetaValue(node.rawContent || '', 'groups')) return;
+        node.rawContent = setMetaValue(node.rawContent || '', 'groups', JSON.stringify(paths));
+        shouldReapplyGraph = true;
       } else if (field === 'domain') {
         node.folder = rawValue || node.folder || 'root';
         node.rawContent = setMetaValue(node.rawContent || '', 'domain', rawValue);
@@ -3494,13 +3639,15 @@ function openCardModal(nodeId) {
       }
       updateStats();
       scheduleFirebaseCardSave(node);
-      if (shouldRerenderDetail && state.selectedNodeId === node.id) renderDetail(node.id);
+      if(shouldRerenderDetail)renderDetail(node.id);
     }
 
     async function deleteCard(nodeId) {
       const node = state.nodeMap.get(nodeId);
       if (!node) return;
-      const confirmed = confirm(`確定要刪除「${node.title || node.id}」嗎？這個動作會從 Firebase 卡片庫移除，且無法復原。`);
+      if(recoveryBusy)return;
+      if(!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey){alert('請先載入 Firebase 卡片庫，再執行雲端刪除。');return;}
+      const confirmed = confirm(`確定將「${node.title || node.id}」移至垃圾桶？備份成功後才會移除原卡。`);
       if (!confirmed) return;
 
       const key = escapeFirebaseKey(node.firebaseKey || node.id);
@@ -3509,9 +3656,10 @@ function openCardModal(nodeId) {
         return;
       }
 
+      let moved;
       try {
-        const db = getFirebaseDatabase();
-        await db.ref(`${FIREBASE_CARDS_PATH}/${key}`).remove();
+        if(!node.firebaseOriginal)throw Error('尚未取得已確認的雲端版本，請重新載入。');
+        moved=await withRecoveryLock(()=>moveToTrash(getFirebaseDatabase(),FIREBASE_CARDS_PATH,trashPath,key,node.firebaseOriginal,hasPosition(node)?[node.x,node.y]:null));
       } catch (error) {
         console.error('刪除 Firebase 卡片失敗：', error);
         alert(`刪除卡片時發生錯誤：${error?.message || error}`);
@@ -3521,6 +3669,7 @@ function openCardModal(nodeId) {
       state.nodes = state.nodes.filter(card => card.id !== node.id);
       state.rawCards = state.rawCards.filter(card => card.id !== node.id);
       state.nodeMap.delete(node.id);
+      previewCache.delete(node.id);refreshOpenEditors();
       saveLayout([], node);
       state.links = state.links.filter(link => sourceId(link) !== node.id && targetId(link) !== node.id);
       state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
@@ -3538,9 +3687,13 @@ function openCardModal(nodeId) {
       updateStats();
       updateCenterChip();
       hideTooltip();
-      cleanupDetail();
-      els.detailPanel.innerHTML = '<div class="empty">卡片已刪除。</div>';
-      alert('卡片已刪除。');
+      windowManager?.close(node.id);
+      for(const key of ['recent','edited','favorites','history'])workspace[key]=workspace[key].filter(id=>id!==node.id);
+      workspace.cursor=workspace.history.length-1;
+      if(workspace.active===node.id)workspace.active=null;
+      if(previewId===node.id){previewId=null;workspace.preview=null;els.detailPanel.innerHTML='<div class="empty">卡片已移至垃圾桶。</div>';}
+      graphSelection.delete(node.id);refreshGraphSelection();renderWorkspace();persistWorkspace();
+      alert(moved.marked?'卡片已移至垃圾桶，可於設定面板復原。':'卡片已移除，備份仍保留；垃圾桶狀態標記更新失敗。');
     }
 
     function normalizeCardTypeForMarkdown(type = '') {
@@ -3620,9 +3773,15 @@ function openCardModal(nodeId) {
     }
 
     async function loadFirebaseCards() {
+      if(recoveryBusy||syncBusy||syncSuspended)return;
+      if(document.activeElement?.closest('.card-editor-window'))document.activeElement.blur();
+      if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
       const btn = els.loadDemoBtn;
       const oldText = btn.textContent;
+      const roots=[els.app,document.querySelector('.topbar'),document.getElementById('cardWindowLayer'),document.getElementById('cardWindowDock')].filter(Boolean);
+      const inert=roots.map(x=>x.inert);
       try {
+        syncSuspended=true;firebaseLibraryLoaded=false;roots.forEach(x=>x.inert=true);updateSyncStatus();
         btn.disabled = true;
         btn.textContent = '讀取 Firebase 中…';
         cleanupDetail();
@@ -3634,16 +3793,22 @@ function openCardModal(nodeId) {
         const files = normalizeFirebaseCards(data);
 
         if (!files.length) {
-          clearAll();
+          clearAll(true);
+          firebaseLibraryLoaded=true;
           cleanupDetail();
           els.detailPanel.innerHTML = `<div class="empty">Firebase 路徑 /${escapeHtml(FIREBASE_CARDS_PATH)} 沒有讀到卡片資料。</div>`;
           return;
         }
 
         parseCards(files, firebaseLayoutKey);
+        firebaseLibraryLoaded=true;
         cleanupDetail();
         els.detailPanel.innerHTML = `<div class="empty">已從 Firebase Realtime Database 載入 ${files.length} 張卡片。點擊圖上的節點即可在右欄查看內容。</div>`;
-        restoreWorkspace();
+        restoreWorkspace();restoreLocalView();renderBookmarks();
+        if(metadataSync?.status().enabled){
+          try{const pulled=await metadataSync.pull();applyCloudMetadata(pulled.data);}
+          catch(error){console.warn('雲端工作區讀取失敗，使用本機資料',error);}
+        }
         if (!workspace.active) openCardListModal();
       } catch (error) {
         console.error('讀取 Firebase 卡片庫失敗：', error);
@@ -3652,10 +3817,164 @@ function openCardModal(nodeId) {
         els.detailPanel.innerHTML = `<div class="empty">讀取 Firebase 卡片庫時發生錯誤：${escapeHtml(message)}</div>`;
         alert(`讀取 Firebase 卡片庫時發生錯誤：${message}`);
       } finally {
+        roots.forEach((x,i)=>x.inert=inert[i]);syncSuspended=false;metadataSync?.schedule();updateSyncStatus();renderBookmarks();
         btn.disabled = false;
         btn.textContent = oldText;
       }
     }
+
+
+function getJSON(key,fallback){try{return JSON.parse(localStorage.getItem(key)||'null')??fallback;}catch(_){return fallback;}}
+function putJSON(key,value){try{localStorage.setItem(key,JSON.stringify(value));return true;}catch(_){return false;}}
+function currentGraphView(){
+  if(!state.svg?.node()||!state.width||!state.height)return null;
+  return captureView(d3.zoomTransform(state.svg.node()),state.width,state.height,state.currentMode,state.localGraphRootId,els.localDepth.value);
+}
+function rememberGraphView(){
+  if(syncApplying||syncSuspended||!state.nodes.length)return;
+  const view=currentGraphView();if(!view)return;
+  putJSON(localViewKey(),view);
+  if(canSync()){metadataSync.stage('view','shared',view);metadataSync.commitStages();}
+}
+function applyGraphView(view){
+  if(!validView(view))return false;
+  const prev=syncApplying;syncApplying=true;
+  try{
+    const depth=Math.max(1,Math.min(4,Number(view.depth)||1));els.localDepth.value=depth;els.localDepthValue.value=depth;
+    state.currentMode=view.mode==='local'&&state.nodeMap.has(view.root)?'local':'global';
+    state.localGraphRootId=state.currentMode==='local'?view.root:null;
+    applyFiltersAndRender();
+    const t=viewTransform(view,state.width,state.height);
+    state.svg.interrupt().call(state.zoom.transform,d3.zoomIdentity.translate(t.x,t.y).scale(t.k));
+    putJSON(localViewKey(),currentGraphView());return true;
+  }finally{syncApplying=prev;}
+}
+function restoreLocalView(){if(!applyGraphView(getJSON(localViewKey(),null)))state.svg.interrupt().call(state.zoom.transform,d3.zoomIdentity);}
+function localBookmarks(){
+  const raw=getJSON(bookmarkKey(),{}),out={};
+  for(const [id,b] of Object.entries(raw||{}))if(validKey(id)&&b&&typeof b.name==='string'&&validView(b.view))out[id]=b;
+  return out;
+}
+function renderBookmarks(){
+  const box=document.getElementById('viewBookmarks');if(!box)return;
+  box.replaceChildren();const entries=Object.entries(localBookmarks()).sort((a,b)=>String(b[1].createdAt||'').localeCompare(String(a[1].createdAt||'')));
+  if(!entries.length){const e=document.createElement('span');e.className='hint';e.textContent='尚未儲存視角。';box.append(e);}
+  for(const [id,b] of entries){
+    const row=document.createElement('div');row.className='bookmark-row';
+    row.append(workspaceButton(b.name,()=>{if(applyGraphView(b.view)){rememberGraphView();closeSidebar();}},'跳至 '+b.name),
+      workspaceButton('×',()=>{if(!confirm('刪除視角書籤「'+b.name+'」？'))return;
+        const all=localBookmarks();delete all[id];if(!putJSON(bookmarkKey(),all)){alert('無法儲存本機書籤。');return;}
+        if(canSync()){metadataSync.stage('bookmarks',id,null);metadataSync.commitStages();}renderBookmarks();},'刪除書籤'));
+    box.append(row);
+  }
+}
+function addViewBookmark(){
+  if(syncSuspended||syncBusy)return;
+  if(!state.nodes.length)return alert('請先載入卡片庫。');
+  const view=currentGraphView();if(!view)return;
+  const name=prompt('請輸入視角書籤名稱：',state.nodeMap.get(state.localGraphRootId)?.title||'知識地圖視角')?.trim();
+  if(!name)return;
+  const id='b_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10),all=localBookmarks();
+  const b={name:name.slice(0,120),view,createdAt:new Date().toISOString()};all[id]=b;
+  if(!putJSON(bookmarkKey(),all)){alert('無法儲存本機書籤。');return;}
+  if(canSync()){metadataSync.stage('bookmarks',id,b);metadataSync.commitStages();}renderBookmarks();
+}
+function updateSyncStatus(s=metadataSync?.status()){
+  const status=document.getElementById('cloudSyncStatus'),toggle=document.getElementById('enableCloudSyncBtn');
+  if(!status||!s)return;
+  toggle.textContent=s.enabled?'停用雲端同步':'啟用雲端同步';
+  const msg=!s.enabled?'未啟用；使用本機記憶。':s.conflict?'同步衝突：已保留本機待同步資料，請備份後下載雲端。':s.running?'同步寫入中…':s.error?'同步失敗：'+s.error:s.count?'有 '+s.count+' 筆待同步資料':s.ready?'已連接雲端配置':'尚未連接雲端配置';
+  status.textContent=msg+(s.storageFailed?'（本機佇列保存失敗）':'');
+  const summary=document.getElementById('settingsSyncSummary');if(summary)summary.textContent=status.textContent;
+  const ready=firebaseLibraryLoaded&&layoutStorageKey===firebaseLayoutKey&&!syncBusy&&!syncSuspended;
+  toggle.disabled=!ready||s.running;
+  document.getElementById('pullCloudSyncBtn').disabled=!ready||!s.enabled||s.running;
+  document.getElementById('flushCloudSyncBtn').disabled=!ready||!s.enabled||s.running;
+}
+function backupLocalMetadata(){
+  const backup={positions:Object.fromEntries(readLayout()),view:getJSON(localViewKey(),null),workspace:getJSON(workspaceKey(),workspace),bookmarks:localBookmarks(),sync:metadataSync.exportState(),createdAt:new Date().toISOString()};
+  const backupKey=syncStorageKey+':backup';
+  if(!putJSON(backupKey,backup))throw Error('無法建立本機配置備份，為避免遺失資料已中止。');
+  return backup;
+}
+function applyCloudMetadata(data){
+  const previous=syncApplying;syncApplying=true;
+  try{
+    // Only valid, existing Firebase keys are applied. Missing cloud coordinates stay local.
+    for(const node of state.nodes){
+      const p=data.positions?.[node.firebaseKey];if(validPosition(p))[node.x,node.y]=p;
+    }
+    saveLayout(state.nodes);applyFiltersAndRender();
+    if(data.workspace?.shared){
+      const local={...workspace,windows:windowManager.snapshot()};
+      restoreWorkspace(mergeWorkspace(local,data.workspace.shared,id=>typeof id==='string'&&state.nodeMap.has(id)));
+    }
+    if(data.view?.shared)applyGraphView(data.view.shared);
+    const books={};for(const [id,b] of Object.entries(data.bookmarks||{}))if(validKey(id)&&b&&typeof b.name==='string'&&validView(b.view))books[id]=b;
+    putJSON(bookmarkKey(),books);renderBookmarks();
+  }finally{syncApplying=previous;}
+}
+function seedCloudMetadata(){
+  for(const n of state.nodes)if(hasPosition(n))metadataSync.stage('positions',String(n.firebaseKey),[n.x,n.y]);
+  const view=currentGraphView();if(view)metadataSync.stage('view','shared',view);
+  metadataSync.stage('workspace','shared',sharedWorkspace({...workspace,windows:windowManager.snapshot()}));
+  for(const [id,b] of Object.entries(localBookmarks()))metadataSync.stage('bookmarks',id,b);
+  metadataSync.commitStages();
+}
+async function runSyncAction(action){
+  if(syncBusy||syncSuspended||recoveryBusy||!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey)return;
+  if(document.activeElement?.closest('.card-editor-window'))document.activeElement.blur();
+  if(pendingCardSaves.size){alert('請先完成卡片儲存，再同步工作區。');return;}
+  syncBusy=true;
+  const roots=[els.app,document.querySelector('.topbar'),document.getElementById('cardWindowLayer'),document.getElementById('cardWindowDock')].filter(Boolean);
+  const inert=roots.map(x=>x.inert);roots.forEach(x=>x.inert=true);
+  updateSyncStatus();
+  try{await action();}
+  catch(error){alert('同步操作未完成：'+(error.message||error));}
+  finally{roots.forEach((x,i)=>x.inert=inert[i]);syncBusy=false;updateSyncStatus();}
+}
+async function toggleMetadataSync(){
+  if(metadataSync.status().enabled){if(metadataSync.status().running)return;metadataSync.setEnabled(false);return;}
+  await runSyncAction(async()=>{
+    const pulled=await metadataSync.pull();
+    if(pulled.exists){
+      if(!confirm('已找到雲端配置。將使用雲端座標、視角、工作區與書籤，並先備份本機配置。是否啟用？'))return;
+      backupLocalMetadata();
+      applyCloudMetadata(pulled.data);metadataSync.setEnabled(true);metadataSync.schedule();
+    }else{
+      if(!confirm('雲端尚無配置。是否使用目前的本機座標、視角、工作區及書籤建立同步資料？'))return;
+      backupLocalMetadata();
+      metadataSync.setEnabled(true);seedCloudMetadata();
+    }
+  });
+}
+async function pullMetadata(){
+  await runSyncAction(async()=>{
+    const s=metadataSync.status();
+    if(!confirm(s.count?'將備份本機配置及待同步資料後，以雲端版本取代本機配置。確定繼續？':'下載雲端配置並套用至目前工作區？'))return;
+    backupLocalMetadata();const pulled=await metadataSync.pull({discardPending:true});applyCloudMetadata(pulled.data);
+  });
+}
+async function flushMetadata(){
+  await runSyncAction(async()=>{
+    if(metadataSync.status().conflict)throw Error('同步衝突尚未處理。請先匯出備份，再下載雲端。');
+    if(!metadataSync.status().ready){const p=await metadataSync.pull();applyCloudMetadata(p.data);}
+    await metadataSync.flush();
+    const s=metadataSync.status();if(s.conflict||s.error)throw Error(s.conflict?'雲端配置已改變，未覆蓋。':s.error);
+  });
+}
+function initMetadataSync(){
+  metadataSync=createMetadataSync({storage:localStorage,key:syncStorageKey,getRef:()=>getFirebaseDatabase().ref(syncPath),onStatus:updateSyncStatus});
+  document.getElementById('enableCloudSyncBtn').addEventListener('click',toggleMetadataSync);
+  document.getElementById('pullCloudSyncBtn').addEventListener('click',pullMetadata);
+  document.getElementById('flushCloudSyncBtn').addEventListener('click',flushMetadata);
+  document.getElementById('exportSyncBackupBtn').addEventListener('click',()=>{
+    try{const backup=getJSON(syncStorageKey+':backup',null);const current={positions:Object.fromEntries(readLayout()),view:getJSON(localViewKey(),null),workspace:{...workspace,windows:windowManager.snapshot()},bookmarks:localBookmarks(),sync:metadataSync.exportState()};downloadRecoveryJSON({previousBackup:backup,current},'card-workspace-backup');}catch(e){alert(e.message);}
+  });
+  document.getElementById('addViewBookmarkBtn').addEventListener('click',addViewBookmark);
+  window.addEventListener('online',()=>{if(canSync()&&metadataSync.status().ready)metadataSync.schedule();});
+  updateSyncStatus();renderBookmarks();
+}
 
     function formatExportDate(now = new Date()) {
       const pad = (num) => String(num).padStart(2, '0');
@@ -3820,7 +4139,22 @@ function openCardModal(nodeId) {
         e.target.value = '';
       });
 
-      els.openSettingsBtn.addEventListener('click', toggleSidebar);
+      const settingsTabs=[...document.querySelectorAll('[data-settings-tab]')];
+      const settingsPages=[...document.querySelectorAll('[data-settings-page]')];
+      const selectSettingsPage=id=>{
+        settingsTabs.forEach(tab=>tab.setAttribute('aria-pressed',String(tab.dataset.settingsTab===id)));
+        settingsPages.forEach(page=>page.hidden=page.dataset.settingsPage!==id);
+      };
+      settingsTabs.forEach(tab=>tab.addEventListener('click',()=>selectSettingsPage(tab.dataset.settingsTab)));
+      const bookmarkMenu=document.getElementById('bookmarkMenu');
+      document.addEventListener('click',e=>{if(bookmarkMenu.open&&!bookmarkMenu.contains(e.target))bookmarkMenu.open=false;});
+      document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(bookmarkMenu.open)bookmarkMenu.open=false;else if(document.body.classList.contains('sidebar-open')&&!document.querySelector('dialog[open]')&&!document.querySelector('.modal.open'))closeSidebar();}});
+      els.openSettingsBtn.addEventListener('click', ()=>{
+        bookmarkMenu.open=false;
+        document.getElementById('settingsDataSource').textContent=firebaseLibraryLoaded?'Firebase':state.nodes.length?'本機':'尚未載入';
+        document.getElementById('settingsSyncSummary').textContent=document.getElementById('cloudSyncStatus').textContent;
+        toggleSidebar();
+      });
       els.closeSettingsBtn.addEventListener('click', closeSidebar);
       els.sidebarBackdrop.addEventListener('click', closeSidebar);
       els.topbarSearchBtn.addEventListener('click', performTopbarSearch);
@@ -3878,11 +4212,11 @@ function openCardModal(nodeId) {
 
       els.localDepth.addEventListener('input', () => {
         syncLocalDepthInputs(true);
-        if (state.currentMode === 'local') applyFiltersAndRender();
+        if (state.currentMode === 'local') applyFiltersAndRender();rememberGraphView();
       });
       els.localDepthValue.addEventListener('input', () => {
         syncLocalDepthInputs(false);
-        if (state.currentMode === 'local') applyFiltersAndRender();
+        if (state.currentMode === 'local') applyFiltersAndRender();rememberGraphView();
       });
 
       els.focusLocalBtn?.addEventListener('click', () => {
@@ -3898,12 +4232,59 @@ function openCardModal(nodeId) {
 
     }
 
+    const OWNER_EMAIL = 'pickachu.tw@gmail.com';
+    let authController=null;
+    const legacyKeys={layout:firebaseLayoutKey,draft:draftPrefix,archive:archiveDraftPrefix,sync:syncStorageKey};
+    function initIntegratedAuth(){
+      const gate=document.getElementById('authGate'), status=document.getElementById('authStatus'), signIn=document.getElementById('googleSignInBtn'), bar=document.getElementById('authUserBar');
+      const roots=[...document.body.children].filter(el=>el!==gate && el.tagName!=='SCRIPT');
+      function locked(){
+        gate.hidden=false;document.body.classList.add('auth-locked');bar.hidden=true;
+        roots.forEach(el=>el.inert=true);signIn.disabled=false;status.textContent='請使用 owner 帳號登入';
+      }
+      locked();
+      try {
+        if(!firebase.apps.length)firebase.initializeApp(FIREBASE_CONFIG);
+        const auth=firebase.auth();
+        authController=createAuthController({auth,ownerEmail:OWNER_EMAIL,onLocked:locked,
+          beforeSignOut:async()=>{
+            if(syncBusy||syncSuspended||recoveryBusy||pendingCardSaves.size){alert('請先完成儲存及同步再登出');return false;}
+            return true;
+          },
+          onAuthorized:async(user,isCurrent)=>{
+            const uid=user.uid, suffix=':uid:'+uid;
+            firebaseLayoutKey=legacyKeys.layout+suffix;layoutStorageKey=firebaseLayoutKey;
+            draftPrefix=legacyKeys.draft+'uid:'+uid+':';archiveDraftPrefix=legacyKeys.archive+'uid:'+uid+':';
+            syncStorageKey=legacyKeys.sync+suffix;
+            for(const [oldKey,newKey] of [[legacyKeys.layout,firebaseLayoutKey],[legacyKeys.layout+':view',firebaseLayoutKey+':view'],[legacyKeys.layout+':bookmarks',firebaseLayoutKey+':bookmarks'],['cardMapWorkspace:v1:'+legacyKeys.layout,'cardMapWorkspace:v1:'+firebaseLayoutKey],['cardMapWorkspace:v2:'+legacyKeys.layout,'cardMapWorkspace:v2:'+firebaseLayoutKey],[legacyKeys.sync,syncStorageKey],[legacyKeys.sync+':backup',syncStorageKey+':backup']]){
+              const value=localStorage.getItem(oldKey);if(value!==null&&localStorage.getItem(newKey)===null)localStorage.setItem(newKey,value);
+            }
+            const conflicts=[...migrateLegacyDrafts(localStorage,legacyKeys.draft,uid),...migrateLegacyDrafts(localStorage,legacyKeys.archive,uid)];
+            if(conflicts.length)alert('有舊版草稿衝突，原始草稿已保留。');
+            initMetadataSync();
+            if(!isCurrent())return;
+            roots.forEach(el=>el.inert=false);gate.hidden=true;document.body.classList.remove('auth-locked');bar.hidden=false;
+            document.getElementById('authUserEmail').textContent=user.email;
+            document.getElementById('authUserUid').textContent=user.uid;
+            await loadFirebaseCards();
+            if(!isCurrent())location.reload();
+          }});
+        signIn.onclick=async()=>{signIn.disabled=true;try{await authController.signIn(new firebase.auth.GoogleAuthProvider());}catch(e){status.textContent=e.message;signIn.disabled=false;}};
+        document.getElementById('signOutBtn').onclick=async()=>{try{if(await authController.signOut())location.reload();}catch(e){status.textContent=e.message;}};
+        document.getElementById('authGateSignOutBtn').hidden=false;
+        document.getElementById('authGateSignOutBtn').onclick=async()=>{await auth.signOut();location.reload();};
+        document.getElementById('copyUidBtn').onclick=()=>navigator.clipboard.writeText(authController.user.uid);
+        authController.start();
+      }catch(e){status.textContent=e.message;signIn.disabled=true;}
+    }
     initGraph();
     bindEvents();
     initSaveStatus();
+    initRecoveryDialog();
     initWorkspace();
+    initGraphTools();
     initColumnResizer();
     restoreDetailWidth();
     updateCenterChip();
     updateModeChip();
-    initAuth();
+    initIntegratedAuth();
