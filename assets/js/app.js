@@ -1,3 +1,4 @@
+import { buildLocalGraph as selectLocalGraph, buildDisplayLinks, hasPosition, getStableAngleFromId } from './graph/graph-model.js';
 import {cardFromFile,createCardModel} from './core/card-model.js';
 import {writeDraft,draftKeys as listDraftKeys,removeMatchingDraft} from './data/draft-store.js';
 import { createPersistence } from './data/persistence.js';
@@ -603,9 +604,7 @@ function saveLayout(nodes, removedNode = null) {
   }
 }
 
-function hasPosition(node) {
-  return Number.isFinite(node.x) && Number.isFinite(node.y);
-}
+
 
 function layoutRadius(node) {
   const scale = node.type === 'concept' ? state.force.collisionScale * 1.25 : state.force.collisionScale;
@@ -800,25 +799,7 @@ function parseCards(files, storageKey) {
       return state.colorScale(node.group);
     }
 
-    function buildLocalGraph(rootId, depth = 1) {
-      if (!rootId || !state.nodeMap.has(rootId)) return { nodes: state.nodes, links: state.links };
-      const visited = new Set([rootId]);
-      const queue = [{ id: rootId, d: 0 }];
-      while (queue.length) {
-        const { id, d } = queue.shift();
-        if (d >= depth) continue;
-        const node = state.nodeMap.get(id);
-        node.neighbors.forEach(nextId => {
-          if (!visited.has(nextId)) {
-            visited.add(nextId);
-            queue.push({ id: nextId, d: d + 1 });
-          }
-        });
-      }
-      const nodes = state.nodes.filter(n => visited.has(n.id));
-      const links = state.links.filter(l => visited.has(sourceId(l)) && visited.has(targetId(l)));
-      return { nodes, links };
-    }
+    function buildLocalGraph(rootId, depth = 1) { return selectLocalGraph(state, rootId, depth); }
 
 
 
@@ -828,31 +809,7 @@ function parseCards(files, storageKey) {
     function refreshExactCardIndex() { cardIndex.refresh(state.nodes); }
     function resolveInternalCardTarget(target) { return cardIndex.resolve(target); }
 
-    function buildDisplayLinks(visibleLinks, isLocalMode) {
-      const pairMap = new Map();
-      const display = [];
 
-      visibleLinks.forEach(link => {
-        const s = sourceId(link);
-        const t = targetId(link);
-        const key = `${s}=>${t}`;
-        const reverseKey = `${t}=>${s}`;
-
-        if (pairMap.has(reverseKey)) {
-          const prev = pairMap.get(reverseKey);
-          prev.mutual = true;
-          prev.showArrow = false;
-          pairMap.delete(reverseKey);
-          return;
-        }
-
-        const item = { ...link, mutual: false, showArrow: true, key };
-        pairMap.set(key, item);
-        display.push(item);
-      });
-
-      return display;
-    }
 
     function getLinkEndpoints(d) {
       const sx = Number(d.source.x || 0);
@@ -2940,15 +2897,7 @@ function openCardModal(nodeId) {
       state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
     }
 
-    function getStableAngleFromId(id = '') {
-      const text = String(id || '');
-      let hash = 0;
-      for (let i = 0; i < text.length; i += 1) {
-        hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0;
-      }
-      const degrees = Math.abs(hash % 360);
-      return degrees * Math.PI / 180;
-    }
+
 
     function buildFirebasePayload(node) {
       const raw = node.rawContent || '';
