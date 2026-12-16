@@ -74,12 +74,6 @@ function editSpatialGroup(path, selected = []) {
   });
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();name.focus();
 }
-function primarySpatialGroup(node) {
-  const paths = cardGroupPaths(node);
-  const primary = paths[0] || '';
-  // Top-level legacy domains are classification only.
-  return primary && groupConfig(primary).strength > 0 ? primary : '';
-}
 function renderSpatialGroups(nodes) {
   const buckets = new Map();
   const configs = new Map();
@@ -106,28 +100,6 @@ function renderSpatialGroups(nodes) {
   sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key).attr('pointer-events','all').style('cursor','move').on('dblclick.group', (event,d)=>{event.stopPropagation();editSpatialGroup(d.key);}).call(d3.drag()
     .on('drag',(event,d)=>{for(const n of state.nodes.filter(n=>cardGroupPaths(n)[0]===d.key)){n.x+=event.dx;n.y+=event.dy;}state.gNodes.selectAll('g.node').attr('transform',n=>'translate('+n.x+','+n.y+')');renderSpatialGroups(nodes);})
     .on('end',(event,d)=>{saveLayout(state.nodes.filter(n=>cardGroupPaths(n)[0]===d.key));renderGraph();}));
-}
-function createGroupAttraction() {
-  let nodes = [];
-  function force(alpha) {
-    const buckets = new Map();
-    for (const n of nodes) {
-      const key = primarySpatialGroup(n);
-      if (!key) continue;
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key).push(n);
-    }
-    for (const members of buckets.values()) {
-      const x = d3.mean(members, n => n.x), y = d3.mean(members, n => n.y);
-      for (const n of members) {
-        const strength=groupConfig(primarySpatialGroup(n)).strength;
-        n.vx += (x - n.x) * alpha * strength;
-        n.vy += (y - n.y) * alpha * strength;
-      }
-    }
-  }
-  force.initialize = value => { nodes = value; };
-  return force;
 }
 function initGraph() {
       const svg = d3.select('#graphSvg');
@@ -768,9 +740,7 @@ function restoreGraphLayout() {
   for (const node of state.nodes) {
     if (hasPosition(node)) continue;
     const neighbors = [...node.neighbors].map(id => state.nodeMap.get(id)).filter(card => card && hasPosition(card));
-    const group = primarySpatialGroup(node);
-    const peers = group ? state.nodes.filter(card => card !== node && primarySpatialGroup(card) === group && hasPosition(card)) : [];
-    const center = peers.length ? peers : neighbors.length ? neighbors : state.nodes.filter(hasPosition);
+    const center = neighbors.length ? neighbors : state.nodes.filter(hasPosition);
     const x = center.reduce((sum, card) => sum + card.x, 0) / center.length;
     const y = center.reduce((sum, card) => sum + card.y, 0) / center.length;
     const angle = getStableAngleFromId(node.id);
