@@ -51,4 +51,13 @@ export const els = {
       sidebarDrawer: document.getElementById('sidebarDrawer'),
       columnResizer: document.getElementById('columnResizer'),
       app: document.querySelector('.app'),
+      authGate: document.getElementById('authGate'),
+      authStatus: document.getElementById('authStatus'),
+      googleSignInBtn: document.getElementById('googleSignInBtn'),
+      authGateSignOutBtn: document.getElementById('authGateSignOutBtn'),
+      authUserBar: document.getElementById('authUserBar'),
+      authUserEmail: document.getElementById('authUserEmail'),
+      authUserUid: document.getElementById('authUserUid'),
+      copyUidBtn: document.getElementById('copyUidBtn'),
+      signOutBtn: document.getElementById('signOutBtn'),
     };

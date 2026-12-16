@@ -2,6 +2,278 @@ import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
 import { els } from './dom.js';
 import { state } from './state.js';
 
+// ---- 登入（Google）----
+// 只有 owner 本人可使用；真正的存取強制靠 Realtime Database 規則，
+// 這裡的 email 檢查只是避免其他帳號誤入與載入資料。
+const OWNER_EMAIL = 'pickachu.tw@gmail.com';
+let authUser = null;
+let authorizedUid = null;
+let authStateKnown = false;
+
+function ensureFirebaseApp() {
+  if (!window.firebase) {
+    throw new Error('Firebase SDK 尚未載入。請確認網路連線，或改用本機伺服器開啟此 HTML。');
+  }
+  if (!hasFirebaseConfig(FIREBASE_CONFIG)) {
+    throw new Error('尚未填入 Firebase 設定。請在 assets/js/config.js 填入 apiKey、databaseURL、projectId 等資訊。');
+  }
+  if (!firebase.apps.length) {
+    firebase.initializeApp(FIREBASE_CONFIG);
+  }
+  return firebase.app();
+}
+
+function isOwnerUser(user) {
+  return Boolean(user && String(user.email || '').toLowerCase() === OWNER_EMAIL);
+}
+
+function scopedCacheKey(base, uid) {
+  return uid ? base + ':uid:' + uid : base + ':signed-out';
+}
+
+function applyAuthScopedKeys(uid) {
+  firebaseLayoutKey = scopedCacheKey(firebaseLayoutKeyBase, uid);
+  draftPrefix = scopedCacheKey(draftPrefixBase, uid) + ':';
+  layoutStorageKey = firebaseLayoutKey;
+  layoutCacheKey = null;
+  layoutCacheRaw = null;
+  layoutCache = null;
+}
+
+// 舊版未分帳號的快取只在 owner 登入後搬移到 owner 專屬 key 並刪除舊 key，
+// 未登入或其他帳號不會讀到。
+function migrateLegacyCaches(uid) {
+  try {
+    const legacyLayout = localStorage.getItem(firebaseLayoutKeyBase);
+    if (legacyLayout && !localStorage.getItem(firebaseLayoutKey)) {
+      localStorage.setItem(firebaseLayoutKey, legacyLayout);
+    }
+    localStorage.removeItem(firebaseLayoutKeyBase);
+
+    const legacyWorkspaceKey = 'cardMapWorkspace:v1:' + firebaseLayoutKeyBase;
+    const scopedWorkspaceKey = 'cardMapWorkspace:v1:' + firebaseLayoutKey;
+    const legacyWorkspace = localStorage.getItem(legacyWorkspaceKey);
+    if (legacyWorkspace && !localStorage.getItem(scopedWorkspaceKey)) {
+      localStorage.setItem(scopedWorkspaceKey, legacyWorkspace);
+    }
+    localStorage.removeItem(legacyWorkspaceKey);
+
+    const legacyDraftPrefix = draftPrefixBase + ':';
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(legacyDraftPrefix)) continue;
+      const scopedKey = draftPrefix + key.slice(legacyDraftPrefix.length);
+      if (!localStorage.getItem(scopedKey)) {
+        localStorage.setItem(scopedKey, localStorage.getItem(key));
+      }
+      localStorage.removeItem(key);
+    }
+  } catch (_) {}
+}
+
+function clearCardCaches() {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('cardMapLayout:') || key.startsWith('cardMapWorkspace:') || key.startsWith('cardMapDraft:')) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch (_) {}
+  layoutCacheKey = null;
+  layoutCacheRaw = null;
+  layoutCache = null;
+}
+
+function resetAppData() {
+  for (const timer of firebaseSaveTimers.values()) clearTimeout(timer);
+  firebaseSaveTimers.clear();
+  pendingCardSaves.clear();
+  state.simulation?.stop();
+  workspace = {tabs:[], recent:[], edited:[], favorites:[], history:[], cursor:-1, active:null, compare:null};
+  if (els.topbarSearchInput) els.topbarSearchInput.value = '';
+  if (els.searchInput) els.searchInput.value = '';
+  state.searchQuery = '';
+  closeSidebar();
+  closeSearchModal();
+  closeCardListModal();
+  closeLinkStatsModal();
+  clearAll();
+  renderWorkspace();
+  refreshSaveStatus();
+}
+
+function setAuthGate({ visible, status = '', isError = false, canSignIn = false, canSignOut = false }) {
+  if (els.authGate) els.authGate.hidden = !visible;
+  document.body.classList.toggle('auth-locked', visible);
+  if (els.authStatus) {
+    els.authStatus.textContent = status;
+    els.authStatus.classList.toggle('error', isError);
+  }
+  if (els.googleSignInBtn) els.googleSignInBtn.disabled = !canSignIn;
+  if (els.authGateSignOutBtn) els.authGateSignOutBtn.hidden = !canSignOut;
+}
+
+function updateAuthUserBar(user) {
+  if (!els.authUserBar) return;
+  const show = isOwnerUser(user);
+  els.authUserBar.hidden = !show;
+  if (show) {
+    els.authUserEmail.textContent = user.email || '';
+    els.authUserUid.textContent = 'UID：' + user.uid;
+    els.authUserUid.title = user.uid;
+  }
+}
+
+function authErrorMessage(error) {
+  const code = error?.code || '';
+  if (code === 'auth/operation-not-allowed') return 'Firebase 尚未啟用 Google 登入方式，請先到 Firebase Console 的 Authentication 啟用。';
+  if (code === 'auth/unauthorized-domain') return '目前網域尚未加入 Firebase Authentication 的授權網域，請先到 Firebase Console 設定。';
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return '登入視窗已關閉，尚未登入。';
+  if (code === 'auth/network-request-failed') return '網路連線失敗，請確認連線後再試。';
+  return '登入失敗：' + (error?.message || error);
+}
+
+async function signInWithGoogle() {
+  setAuthGate({ visible: true, status: '正在開啟 Google 登入…' });
+  try {
+    ensureFirebaseApp();
+    const provider = new firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({ login_hint: OWNER_EMAIL, prompt: 'select_account' });
+    await firebase.auth().signInWithPopup(provider);
+    // 後續由 onAuthStateChanged 處理
+  } catch (error) {
+    if (error?.code === 'auth/popup-blocked' || error?.code === 'auth/operation-not-supported-in-this-environment') {
+      try {
+        const provider = new firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ login_hint: OWNER_EMAIL, prompt: 'select_account' });
+        await firebase.auth().signInWithRedirect(provider);
+        return;
+      } catch (redirectError) {
+        setAuthGate({ visible: true, status: authErrorMessage(redirectError), isError: true, canSignIn: true });
+        return;
+      }
+    }
+    setAuthGate({ visible: true, status: authErrorMessage(error), isError: true, canSignIn: true });
+  }
+}
+
+async function signOutUser() {
+  if (pendingCardSaves.size) {
+    await Promise.all([...pendingCardSaves.keys()].map(key => flushCardSave(key)));
+    if (pendingCardSaves.size && !confirm('還有尚未儲存成功的修改，登出會清除本機草稿。確定要登出嗎？')) {
+      return;
+    }
+  }
+  try {
+    ensureFirebaseApp();
+    const db = firebase.database();
+    db.ref().off();
+    db.goOffline();
+  } catch (_) {}
+  authorizedUid = null;
+  authUser = null;
+  clearCardCaches();
+  applyAuthScopedKeys(null);
+  resetAppData();
+  updateAuthUserBar(null);
+  setAuthGate({ visible: true, status: '正在登出…' });
+  try {
+    await firebase.auth().signOut();
+  } catch (error) {
+    setAuthGate({ visible: true, status: authErrorMessage(error), isError: true, canSignIn: true });
+  }
+}
+
+async function copyUid() {
+  if (!authUser?.uid) return;
+  try {
+    await navigator.clipboard.writeText(authUser.uid);
+  } catch (_) {
+    const textarea = document.createElement('textarea');
+    textarea.value = authUser.uid;
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand('copy');
+    textarea.remove();
+  }
+  if (els.copyUidBtn) {
+    const oldText = els.copyUidBtn.textContent;
+    els.copyUidBtn.textContent = '已複製';
+    setTimeout(() => { els.copyUidBtn.textContent = oldText; }, 1500);
+  }
+}
+
+function handleAuthState(user) {
+  authStateKnown = true;
+  authUser = user;
+  if (!user) {
+    const hadAuthorized = Boolean(authorizedUid);
+    authorizedUid = null;
+    applyAuthScopedKeys(null);
+    if (hadAuthorized) {
+      clearCardCaches();
+      resetAppData();
+    }
+    updateAuthUserBar(null);
+    setAuthGate({ visible: true, status: '請使用 owner 的 Google 帳號登入。', canSignIn: true });
+    return;
+  }
+  if (!isOwnerUser(user)) {
+    authorizedUid = null;
+    clearCardCaches();
+    applyAuthScopedKeys(null);
+    resetAppData();
+    updateAuthUserBar(null);
+    setAuthGate({
+      visible: true,
+      status: '帳號 ' + (user.email || '') + ' 沒有使用權限，請改用 owner 帳號登入。',
+      isError: true,
+      canSignIn: true,
+      canSignOut: true,
+    });
+    return;
+  }
+  const isNewAuthorization = authorizedUid !== user.uid;
+  authorizedUid = user.uid;
+  applyAuthScopedKeys(user.uid);
+  migrateLegacyCaches(user.uid);
+  updateAuthUserBar(user);
+  setAuthGate({ visible: false });
+  try {
+    ensureFirebaseApp();
+    firebase.database().goOnline();
+  } catch (_) {}
+  if (isNewAuthorization) {
+    loadFirebaseCards();
+  }
+}
+
+function initAuth() {
+  els.googleSignInBtn?.addEventListener('click', signInWithGoogle);
+  els.authGateSignOutBtn?.addEventListener('click', signOutUser);
+  els.signOutBtn?.addEventListener('click', signOutUser);
+  els.copyUidBtn?.addEventListener('click', copyUid);
+  try {
+    ensureFirebaseApp();
+    const auth = firebase.auth();
+    auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+    auth.getRedirectResult().catch(error => {
+      setAuthGate({ visible: true, status: authErrorMessage(error), isError: true, canSignIn: true });
+    });
+    // Auth 狀態回呼若因網路緩慢遲遲不回，先開放登入按鈕，避免畫面卡住
+    setTimeout(() => {
+      if (!authStateKnown) {
+        setAuthGate({ visible: true, status: '請使用 owner 的 Google 帳號登入。', canSignIn: true });
+      }
+    }, 6000);
+    auth.onAuthStateChanged(handleAuthState, error => {
+      setAuthGate({ visible: true, status: authErrorMessage(error), isError: true, canSignIn: true });
+    });
+  } catch (error) {
+    setAuthGate({ visible: true, status: authErrorMessage(error), isError: true, canSignIn: false });
+  }
+}
+
+
 function initGraph() {
       const svg = d3.select('#graphSvg');
       state.svg = svg;
@@ -488,7 +760,8 @@ function createConceptRepelForce() {
   return force;
 }
 
-const firebaseLayoutKey = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
+const firebaseLayoutKeyBase = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
+let firebaseLayoutKey = firebaseLayoutKeyBase + ':signed-out';
 let layoutStorageKey = firebaseLayoutKey;
 
 let layoutCacheKey = null, layoutCacheRaw = null, layoutCache = null;
@@ -2681,15 +2954,10 @@ function openCardModal(nodeId) {
     }
 
     function getFirebaseDatabase() {
-      if (!window.firebase) {
-        throw new Error('Firebase SDK 尚未載入。請確認網路連線，或改用本機伺服器開啟此 HTML。');
+      if (!isOwnerUser(authUser)) {
+        throw new Error('尚未以 owner 帳號登入，已停止存取 Firebase 資料庫。');
       }
-      if (!hasFirebaseConfig(FIREBASE_CONFIG)) {
-        throw new Error('尚未填入 Firebase 設定。請在 HTML 內的 FIREBASE_CONFIG 填入 apiKey、databaseURL、projectId 等資訊。');
-      }
-      if (!firebase.apps.length) {
-        firebase.initializeApp(FIREBASE_CONFIG);
-      }
+      ensureFirebaseApp();
       return firebase.database();
     }
 
@@ -2961,7 +3229,8 @@ function openCardModal(nodeId) {
     }
 
     const pendingCardSaves = new Map();
-    const draftPrefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
+    const draftPrefixBase = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
+    let draftPrefix = draftPrefixBase + ':signed-out:';
     let saveStatusButton;
     function draftKeys() {
       try { return Object.keys(localStorage).filter(key => key.startsWith(draftPrefix)); }
@@ -3016,7 +3285,7 @@ function openCardModal(nodeId) {
       }
     }
     function scheduleFirebaseCardSave(node, delay = 420) {
-      if (!node) return;
+      if (!node || !isOwnerUser(authUser)) return;
       const key = escapeFirebaseKey(node.firebaseKey || node.id);
       node.firebaseKey = key;
       recordWorkspaceEdit(node.id);
@@ -3637,3 +3906,4 @@ function openCardModal(nodeId) {
     restoreDetailWidth();
     updateCenterChip();
     updateModeChip();
+    initAuth();
