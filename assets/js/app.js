@@ -7,7 +7,17 @@ import {sameRecord,validKey,assertKey,compareWrite,moveToTrash,restoreTrash,vali
 import {editorToMarkdown,splitFrontmatter,editableBody,replaceBody,createRenderCache,replaceMeta,safeDecode} from './markdown-editor.js?v=1.3.7';
 
 // Group paths are stored in card frontmatter; legacy domains remain readable.
+const groupPathCache = new WeakMap();
 function cardGroupPaths(node) {
+  const raw = node.rawContent || '';
+  const legacyDomain = node.firebaseOriginal?.domain;
+  const cached = groupPathCache.get(node);
+  if (cached && cached.raw === raw && cached.legacyDomain === legacyDomain) return cached.paths;
+  const paths = parseCardGroupPaths(node);
+  groupPathCache.set(node, {raw, legacyDomain, paths});
+  return paths;
+}
+function parseCardGroupPaths(node) {
   const raw = node.rawContent || '';
   const stored = parseMetaValue(raw, 'groups');
   if (stored) {
@@ -16,15 +26,20 @@ function cardGroupPaths(node) {
   const legacy = parseMetaValue(raw, 'domain') || node.firebaseOriginal?.domain || '';
   return legacy && legacy !== 'firebase' && legacy !== 'root' ? [legacy] : [];
 }
-let spatialGroupFilter = '';
-const collapsedSpatialGroups = new Set();
 function groupConfig(path) {
   const defaults={color:'#6496dc',strength:0,visible:path.includes('/') || !state.nodes.some(n=>!parseMetaValue(n.rawContent||'','groups')&&cardGroupPaths(n).includes(path))};
   const owner=state.nodes.find(n=>belongsToGroup(n,path)&&readGroupConfigs(n)[path]);
   return {...defaults,...(owner?readGroupConfigs(owner)[path]:{})};
 }
+const groupConfigCache = new WeakMap();
 function readGroupConfigs(node) {
-  try{return JSON.parse(parseMetaValue(node.rawContent||'','groupConfig'))||{};}catch(_){return {};}
+  const raw = node.rawContent || '';
+  const cached = groupConfigCache.get(node);
+  if (cached && cached.raw === raw) return {...cached.config};
+  let config = {};
+  try { config = JSON.parse(parseMetaValue(raw,'groupConfig')) || {}; } catch (_) {}
+  groupConfigCache.set(node, {raw, config});
+  return {...config};
 }
 function allGroupPaths(){
   return [...new Set(state.nodes.flatMap(n=>cardGroupPaths(n).flatMap(p=>p.split('/').map((_,i,a)=>a.slice(0,i+1).join('/')))))].sort();
@@ -67,9 +82,11 @@ function primarySpatialGroup(node) {
 }
 function renderSpatialGroups(nodes) {
   const buckets = new Map();
+  const configs = new Map();
+  const configFor = key => { if (!configs.has(key)) configs.set(key, groupConfig(key)); return configs.get(key); };
   for (const n of nodes) {
     const key = cardGroupPaths(n)[0];
-    if (!key || !hasPosition(n) || !groupConfig(key).visible) continue;
+    if (!key || !hasPosition(n) || !configFor(key).visible) continue;
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(n);
   }
@@ -85,7 +102,7 @@ function renderSpatialGroups(nodes) {
     return g;
   });
   sel.select('text').on('contextmenu.group',(event,d)=>{event.preventDefault();event.stopPropagation();editSpatialGroup(d.key);});
-  sel.select('rect').attr('fill',d=>groupConfig(d.key).color+'18').attr('stroke',d=>groupConfig(d.key).color+'88').attr('x',d=>d.x).attr('y',d=>d.y).attr('width',d=>d.w).attr('height',d=>d.h);
+  sel.select('rect').attr('fill',d=>configFor(d.key).color+'18').attr('stroke',d=>configFor(d.key).color+'88').attr('x',d=>d.x).attr('y',d=>d.y).attr('width',d=>d.w).attr('height',d=>d.h);
   sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key).attr('pointer-events','all').style('cursor','move').on('dblclick.group', (event,d)=>{event.stopPropagation();editSpatialGroup(d.key);}).call(d3.drag()
     .on('drag',(event,d)=>{for(const n of state.nodes.filter(n=>cardGroupPaths(n)[0]===d.key)){n.x+=event.dx;n.y+=event.dy;}state.gNodes.selectAll('g.node').attr('transform',n=>'translate('+n.x+','+n.y+')');renderSpatialGroups(nodes);})
     .on('end',(event,d)=>{saveLayout(state.nodes.filter(n=>cardGroupPaths(n)[0]===d.key));renderGraph();}));
@@ -838,6 +855,7 @@ function parseCards(files, storageKey) {
   state.links = dedupeLinks(links);
   state.visibleLinks = getVisibleLinks(state.links, nodeMap);
   state.nodeMap = nodeMap;
+  refreshExactCardIndex();
   state.selectedNodeId = null;
   state.centerNodeId = null;
   state.localGraphRootId = null;
@@ -915,16 +933,20 @@ function dedupeLinks(links) {
       return typeof link.target === 'object' ? link.target.id : link.target;
     }
 
+    let exactCardIndex = new Map();
+    function refreshExactCardIndex() {
+      exactCardIndex = new Map();
+      for (const node of state.nodes) {
+        for (const key of [node.id, node.title]) if (!exactCardIndex.has(key)) exactCardIndex.set(key, node);
+      }
+    }
     function resolveInternalCardTarget(target) {
       const raw = String(target || '').trim();
       if (!raw) return null;
       const clean = raw.replace(/^\[\[|\]\]$/g, '').split('#')[0].trim();
       if (!clean) return null;
 
-      for (const node of state.nodes) {
-        if (node.id === clean || node.title === clean) return node;
-      }
-      return null;
+      return exactCardIndex.get(clean) || null;
     }
 
     function buildDisplayLinks(visibleLinks, isLocalMode) {
@@ -1012,7 +1034,6 @@ function dedupeLinks(links) {
       }
 
       const q = state.searchQuery.trim().toLowerCase();
-      baseNodes=baseNodes.filter(n=>(!spatialGroupFilter||belongsToGroup(n,spatialGroupFilter))&&![...collapsedSpatialGroups].some(p=>belongsToGroup(n,p)));
       let finalNodes = baseNodes;
       let finalLinks = baseLinks;
       let finalVisibleLinks = getVisibleLinks(baseLinks, state.nodeMap);
@@ -2478,6 +2499,7 @@ function openCardModal(nodeId) {
       state.activeLinks = [];
       state.activeVisibleLinkKeys = new Set();
       state.nodeMap = new Map();
+      refreshExactCardIndex();
       state.selectedNodeId = null;
       state.centerNodeId = null;
       state.localGraphRootId = null;
@@ -3052,6 +3074,7 @@ function openCardModal(nodeId) {
     function setBodyContent(content,title,body){return replaceBody(content,title,body);}
 
     function rebuildLinkState() {
+      refreshExactCardIndex();
       const aliasToId = new Map();
       state.nodes.forEach(card => {
         const aliases = new Set([
@@ -3136,7 +3159,7 @@ function openCardModal(nodeId) {
     function buildFirebasePayload(node) {
       const raw = node.rawContent || '';
       const h1Title = extractTitle(raw, node.id);
-      node.title = h1Title;
+      if (node.title !== h1Title) { node.title = h1Title; refreshExactCardIndex(); }
       return {
         id: node.id,
         title: h1Title,
@@ -3146,7 +3169,7 @@ function openCardModal(nodeId) {
         groups: cardGroupPaths(node),
         noteCreatedAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
         createdAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
-        status: parseMetaValue(raw, 'status') || (node.done ? '已確認' : '待確認'),
+        ...(parseMetaValue(raw, 'status') || node.firebaseOriginal?.status ? {status: parseMetaValue(raw, 'status') || node.firebaseOriginal.status} : {}),
         rawContent: raw,
         content: stripLeadingTitleHeading(getBodyAfterMeta(raw), h1Title || ''),
         updatedAt: new Date().toISOString(),
@@ -3476,6 +3499,7 @@ function openCardModal(nodeId) {
       node.id = cleanId;
       node.firebaseKey = escapeFirebaseKey(node.firebaseKey || oldId);
       state.nodeMap.set(cleanId, node);
+      refreshExactCardIndex();
       state.selectedNodeId = cleanId;
       state.centerNodeId = state.centerNodeId === oldId ? cleanId : state.centerNodeId;
       state.localGraphRootId = state.localGraphRootId === oldId ? cleanId : state.localGraphRootId;
