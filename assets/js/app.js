@@ -1,3 +1,4 @@
+import {cardFromFile,createCardModel} from './core/card-model.js';
 import {writeDraft,draftKeys as listDraftKeys,removeMatchingDraft} from './data/draft-store.js';
 import { createPersistence } from './data/persistence.js';
 import { getFirebaseDatabase as openFirebaseDatabase, escapeFirebaseKey, makeTimestampId } from './data/firebase.js';
@@ -744,39 +745,12 @@ function restoreGraphLayout() {
   }
 }
 
+function cardParsers(){return {extractTitle,extractCardId,extractTags,extractInternalLinks,getBodyAfterMeta,parseCardType,parseMetaValue};}
+
 function parseCards(files, storageKey) {
   layoutStorageKey = storageKey;
   graphSelection.clear();graphMoveHistory.length=0;
-  const rawCards = files.map(file => {
-    const relPath = file.webkitRelativePath || file.name;
-    const folder = relPath.includes('/') ? relPath.split('/').slice(0, -1).join('/') : 'root';
-    const title = extractTitle(file.content, file.name);
-    const cardId = extractCardId(file.content, file.name);
-    const tags = extractTags(file.content);
-    const links = extractInternalLinks(file.content);
-    const rawContent = file.content;
-    const content = getBodyAfterMeta(file.content);
-    const type = parseCardType(file.content);
-    return {
-      id: cardId,
-      title,
-      folder,
-      path: relPath,
-      firebaseKey: file.firebaseKey || cardId,
-      firebaseOriginal: file.firebaseOriginal || null,
-      done:parseMetaValue(rawContent,'status')==='已確認',
-      tags,
-      rawContent,
-      content,
-      type,
-      links,
-      citeCount: 0,
-      refCount: links.length,
-      neighbors: new Set(),
-      incoming: new Set(),
-      outgoing: new Set(),
-    };
-  });
+  const rawCards = files.map(file => cardFromFile(file, cardParsers()));
 
   const { nodeMap, links } = buildInitialLinks(rawCards);
   rawCards.forEach(card => { card.group = computeGroup(card, state.groupMode); });
@@ -2879,7 +2853,7 @@ function openCardModal(nodeId) {
         + 'createdAt: \n'
         + '---\n'
         + '# ' + title + '\n\n';
-      const node = {
+      const node = createCardModel({
         id,
         title,
         folder: '',
@@ -2891,14 +2865,9 @@ function openCardModal(nodeId) {
         content: getBodyAfterMeta(rawContent),
         type,
         links: [],
-        citeCount: 0,
-        refCount: 0,
-        neighbors: new Set(),
-        incoming: [],
-        outgoing: [],
         x: Number.isFinite(point?.x) ? point.x : state.width / 2,
         y: Number.isFinite(point?.y) ? point.y : state.height / 2,
-      };
+      });
       node.group = computeGroup(node, state.groupMode);
 
       addCard(state, node);
@@ -3108,15 +3077,10 @@ function openCardModal(nodeId) {
       if(!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey)return false;
       const file=normalizeFirebaseCards({[key]:payload})[0];
       if(!file)return false;
-      const raw=file.content,id=extractCardId(raw,key),title=extractTitle(raw,file.name);
+      const next=cardFromFile(file,cardParsers(),{key,payload}),id=next.id;
       const existing=state.nodes.find(n=>n.firebaseKey===key);
       if(state.nodeMap.has(id)&&state.nodeMap.get(id)!==existing)throw Error('雲端已復原，但目前地圖有重複卡片 ID，請重新載入。');
       if(existing&&existing.id!==id)throw Error('雲端已復原，卡片 ID 已變更，請重新載入。');
-      const type=parseCardType(raw),links=extractInternalLinks(raw);
-      const next={id,title,folder:file.webkitRelativePath.split('/').slice(0,-1).join('/')||'root',
-        path:file.webkitRelativePath,firebaseKey:key,firebaseOriginal:payload,tags:extractTags(raw),rawContent:raw,
-        content:getBodyAfterMeta(raw),type,done:parseMetaValue(raw,'status')==='已確認',links,refCount:links.length,
-        citeCount:0,incoming:[],outgoing:[],neighbors:new Set()};
       const node=existing||next;
       if(existing)Object.assign(existing,next);
       else{
