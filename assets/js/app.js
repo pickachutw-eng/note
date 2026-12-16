@@ -1,3 +1,4 @@
+import { getFirebaseDatabase as openFirebaseDatabase, escapeFirebaseKey, makeTimestampId } from './data/firebase.js';
 import { replaceCards, addCard, removeCard, changeCardId } from './core/card-store.js';
 import { buildInitialLinks, renameLinkEndpoints, rebuildLinkState as rebuildGraphLinks, updateOutgoingLinks as updateGraphLinks } from './core/link-engine.js';
 import { normalizeTitle, normalizeLinkKey, extractInternalLinks, createCardIndex, dedupeLinks, sourceId, targetId } from './core/card-index.js';
@@ -2826,23 +2827,9 @@ function openCardModal(nodeId) {
       return out;
     }
 
-    function hasFirebaseConfig(config = {}) {
-      return Boolean(config.databaseURL && config.apiKey && config.projectId);
-    }
 
-    function getFirebaseDatabase() {
-      if (!authController?.user) throw new Error('請先登入 owner 帳號');
-      if (!window.firebase) {
-        throw new Error('Firebase SDK 尚未載入。請確認網路連線，或改用本機伺服器開啟此 HTML。');
-      }
-      if (!hasFirebaseConfig(FIREBASE_CONFIG)) {
-        throw new Error('尚未填入 Firebase 設定。請在 HTML 內的 FIREBASE_CONFIG 填入 apiKey、databaseURL、projectId 等資訊。');
-      }
-      if (!firebase.apps.length) {
-        firebase.initializeApp(FIREBASE_CONFIG);
-      }
-      return firebase.database();
-    }
+
+    function getFirebaseDatabase() { return openFirebaseDatabase(window.firebase, FIREBASE_CONFIG, authController?.user); }
 
     function pickFirstValue(obj, keys, fallback = '') {
       for (const key of keys) {
@@ -2863,14 +2850,9 @@ function openCardModal(nodeId) {
     const DETAIL_DOMAIN_OPTIONS = ['自我', '理論', '宇宙', '未來', '事件'];
     const firebaseSaveTimers = new Map();
 
-    function escapeFirebaseKey(key = '') {
-      return String(key || '').trim().replace(/[.#$\/[\]]/g, '_') || makeTimestampId();
-    }
 
-    function makeTimestampId(date = new Date()) {
-      const pad = n => String(n).padStart(2, '0');
-      return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
-    }
+
+
 
     function makeUniqueTimestampId(date = new Date()) {
       let cursor = new Date(date);
