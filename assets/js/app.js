@@ -19,7 +19,7 @@ function cardGroupPaths(node) {
 let spatialGroupFilter = '';
 const collapsedSpatialGroups = new Set();
 function groupConfig(path) {
-  const defaults={color:'#6496dc',strength:path.includes('/')?0.12:0,visible:path.includes('/')};
+  const defaults={color:'#6496dc',strength:0,visible:path.includes('/') || !state.nodes.some(n=>!parseMetaValue(n.rawContent||'','groups')&&cardGroupPaths(n).includes(path))};
   const owner=state.nodes.find(n=>belongsToGroup(n,path)&&readGroupConfigs(n)[path]);
   return {...defaults,...(owner?readGroupConfigs(owner)[path]:{})};
 }
@@ -30,37 +30,34 @@ function allGroupPaths(){
   return [...new Set(state.nodes.flatMap(n=>cardGroupPaths(n).flatMap(p=>p.split('/').map((_,i,a)=>a.slice(0,i+1).join('/')))))].sort();
 }
 function belongsToGroup(n,path){return cardGroupPaths(n).some(p=>p===path||p.startsWith(path+'/'));}
-function openGroupManager(){
+function editSpatialGroup(path, selected = []) {
   if(recoveryBusy)return;
   const dialog=document.createElement('dialog');
-  const title=document.createElement('h3');title.textContent='群組管理';
-  const search=document.createElement('input');search.placeholder='搜尋群組';
-  const list=document.createElement('div');list.style.maxHeight='55vh';list.style.overflow='auto';
-  const close=document.createElement('button');close.textContent='關閉';close.onclick=()=>dialog.close();
-  const reset=document.createElement('button');reset.textContent='顯示全部';reset.onclick=()=>{spatialGroupFilter='';collapsedSpatialGroups.clear();applyFiltersAndRender();};
-  dialog.append(title,search,reset,list,close);
-  const draw=()=>{
-    list.replaceChildren();
-    for(const path of allGroupPaths().filter(p=>p.toLowerCase().includes(search.value.toLowerCase()))){
-      const row=document.createElement('div');row.style.padding='8px';row.style.borderBottom='1px solid #666';
-      const label=document.createElement('div');label.textContent=path+'（'+state.nodes.filter(n=>belongsToGroup(n,path)).length+'）';
-      const cfg=groupConfig(path),color=document.createElement('input');color.type='color';color.value=cfg.color;
-      const strength=document.createElement('select');
-      for(const [v,t] of [[0,'無引力'],[0.05,'弱'],[0.12,'中'],[0.25,'強']]){const o=new Option(t,v);strength.add(o);}strength.value=String(cfg.strength);
-      const button=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b;};
-      const save=()=>{
-        for(const n of state.nodes.filter(n=>belongsToGroup(n,path))){
-          const configs=readGroupConfigs(n);configs[path]={color:color.value,strength:Number(strength.value),visible:true};
-          n.rawContent=setMetaValue(n.rawContent,'groupConfig',JSON.stringify(configs));scheduleFirebaseCardSave(n);
-        }
-        renderGraph();
-      };
-      color.onchange=save;strength.onchange=save;
-      row.append(label,color,strength,button('篩選',()=>{spatialGroupFilter=path;applyFiltersAndRender();}),button('收合／展開',()=>{if(collapsedSpatialGroups.has(path))collapsedSpatialGroups.delete(path);else collapsedSpatialGroups.add(path);applyFiltersAndRender();}),button('解散',()=>{if(!confirm('移除群組歸屬，不刪除卡片？'))return;for(const n of state.nodes.filter(n=>cardGroupPaths(n).includes(path)))updateDetailField(n.id,'groups',cardGroupPaths(n).filter(p=>p!==path).join('；'));draw();}));
-      list.append(row);
+  dialog.className='recovery-dialog spatial-group-dialog';
+  const heading=document.createElement('h3');heading.textContent=path?'編輯群組':'建立／加入群組';
+  const form=document.createElement('form');form.method='dialog';
+  const name=document.createElement('input');name.placeholder='群組名稱，例如 政治學/國際關係';name.value=path||'';name.required=true;name.setAttribute('aria-label','群組名稱');
+  const list=document.createElement('datalist');list.id='spatial-group-names';for(const p of allGroupPaths()){const o=document.createElement('option');o.value=p;list.append(o);}name.setAttribute('list',list.id);
+  const color=document.createElement('input');color.type='color';color.value=path?groupConfig(path).color:'#6496dc';color.setAttribute('aria-label','群組顏色');
+  const actions=document.createElement('div');actions.className='spatial-group-actions';
+  const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b;};
+  const save=document.createElement('button');save.type='submit';save.textContent='儲存';
+  actions.append(button('取消',()=>dialog.close()),save);
+  if(path){name.readOnly=true;actions.prepend(button('解散',()=>{if(!confirm('移除群組歸屬，不刪除卡片？'))return;for(const n of state.nodes.filter(n=>cardGroupPaths(n).includes(path)))updateDetailField(n.id,'groups',cardGroupPaths(n).filter(p=>p!==path).join('；'));dialog.close();}));}
+  form.append(name,list,color,actions);dialog.append(heading,form);
+  form.addEventListener('submit',event=>{
+    event.preventDefault();const p=name.value.split('/').map(x=>x.trim()).filter(Boolean).join('/');
+    if(!p||/[；;]/.test(p))return;
+    const members=path?state.nodes.filter(n=>belongsToGroup(n,path)):selected;
+    if(!members.length)return;
+    for(const n of members){
+      if(!path)updateDetailField(n.id,'groups',[p,...cardGroupPaths(n).filter(x=>x!==p)].join('；'));
+      const configs=readGroupConfigs(n);configs[p]={color:color.value,strength:0,visible:true};
+      n.rawContent=setMetaValue(n.rawContent,'groupConfig',JSON.stringify(configs));scheduleFirebaseCardSave(n);
     }
-  };
-  search.oninput=draw;dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);draw();dialog.showModal();
+    dialog.close();renderGraph();
+  });
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();name.focus();
 }
 function primarySpatialGroup(node) {
   const paths = cardGroupPaths(node);
@@ -87,8 +84,9 @@ function renderSpatialGroups(nodes) {
     g.append('text').attr('fill','#a9c8ef').attr('font-size',13).attr('pointer-events','none');
     return g;
   });
+  sel.select('text').on('contextmenu.group',(event,d)=>{event.preventDefault();event.stopPropagation();editSpatialGroup(d.key);});
   sel.select('rect').attr('fill',d=>groupConfig(d.key).color+'18').attr('stroke',d=>groupConfig(d.key).color+'88').attr('x',d=>d.x).attr('y',d=>d.y).attr('width',d=>d.w).attr('height',d=>d.h);
-  sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key).attr('pointer-events','all').style('cursor','move').call(d3.drag()
+  sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key).attr('pointer-events','all').style('cursor','move').on('dblclick.group', (event,d)=>{event.stopPropagation();editSpatialGroup(d.key);}).call(d3.drag()
     .on('drag',(event,d)=>{for(const n of state.nodes.filter(n=>cardGroupPaths(n)[0]===d.key)){n.x+=event.dx;n.y+=event.dy;}state.gNodes.selectAll('g.node').attr('transform',n=>'translate('+n.x+','+n.y+')');renderSpatialGroups(nodes);})
     .on('end',(event,d)=>{saveLayout(state.nodes.filter(n=>cardGroupPaths(n)[0]===d.key));renderGraph();}));
 }
@@ -218,7 +216,7 @@ function initGraph() {
       const cancel=()=>{if(gesture)finish({type:'pointercancel',pointerId:gesture.id});};
       svg.addEventListener('pointerdown',event=>{
         suppressClick=false;
-        if(event.button!==0||event.target.closest('g.node')||gesture)return;
+        if(event.button!==0||event.target.closest('g.node, g.spatial-group')||gesture)return;
         event.preventDefault();event.stopPropagation();hideGraphContextMenu();
         gesture={id:event.pointerId,start:d3.pointer(event,svg),clientX:event.clientX,clientY:event.clientY,point:getGraphPointFromClient(event),moved:false,rect:null};
         window.addEventListener('pointermove',move,true);
@@ -227,7 +225,7 @@ function initGraph() {
         window.addEventListener('blur',cancel);
       },true);
       let rightStart=null;
-      svg.addEventListener('pointerdown',event=>{if(event.button===2)rightStart={id:event.pointerId,x:event.clientX,y:event.clientY,point:getGraphPointFromClient(event),moved:false};},true);
+      svg.addEventListener('pointerdown',event=>{if(event.button===2&&!event.target.closest('g.spatial-group'))rightStart={id:event.pointerId,x:event.clientX,y:event.clientY,point:getGraphPointFromClient(event),moved:false};},true);
       window.addEventListener('pointermove',event=>{if(rightStart&&event.pointerId===rightStart.id&&Math.hypot(event.clientX-rightStart.x,event.clientY-rightStart.y)>6)rightStart.moved=true;},true);
       window.addEventListener('pointerup',event=>{if(!rightStart||event.pointerId!==rightStart.id||event.button!==2)return;const g=rightStart;rightStart=null;if(!g.moved&&Math.hypot(event.clientX-g.x,event.clientY-g.y)<=6&&svg.contains(event.target))showGraphContextMenu(event,g.point);},true);
       window.addEventListener('pointercancel',event=>{if(rightStart?.id===event.pointerId)rightStart=null;},true);
@@ -235,7 +233,7 @@ function initGraph() {
       svg.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();});
       svg.addEventListener('click',event=>{
         if(suppressClick){suppressClick=false;event.preventDefault();event.stopImmediatePropagation();return;}
-        if(event.button===0&&!event.target.closest('g.node')){graphSelection.clear();refreshGraphSelection();}
+        if(event.button===0&&!event.target.closest('g.node, g.spatial-group')){graphSelection.clear();refreshGraphSelection();}
       },true);
     }
 
@@ -652,7 +650,7 @@ function arrangeWholeGraph() {
     .force('center', d3.forceCenter(state.width / 2, state.height / 2).strength(state.force.centerStrength))
     .force('collision', d3.forceCollide().radius(layoutRadius))
     .force('conceptRepel', createConceptRepelForce())
-    .force('groupAttraction', createGroupAttraction());
+    ;
 
   simulation.alphaDecay(1 - Math.pow(simulation.alphaMin(), 1 / 100));
   for (let tick = 0; tick < 100; tick += 1) {
@@ -1075,10 +1073,8 @@ function dedupeLinks(links) {
 
     const graphSelection = new Set();
     const graphMoveHistory = [];
-    let graphTools;
     function refreshGraphSelection() {
       state.gNodes.selectAll('g.node').classed('multi-selected',d=>graphSelection.has(d.id));
-      if(graphTools) graphTools.querySelector('output').textContent='已選 '+graphSelection.size+' 張';
     }
     function undoGraphMove() {
       const entry=graphMoveHistory.pop(); if(!entry || entry.key!==layoutStorageKey)return;
@@ -1088,11 +1084,6 @@ function dedupeLinks(links) {
       if(state.minimap.visible){captureGlobalSnapshot();renderMinimapSnapshot();}
     }
     function initGraphTools() {
-      graphTools=document.createElement('div');graphTools.className='graph-tools';
-      graphTools.append(document.createElement('output'));
-      const groupsButton=document.createElement('button');groupsButton.textContent='群組';groupsButton.onclick=openGroupManager;graphTools.append(groupsButton);
-      graphTools.querySelector('output').setAttribute('aria-live','polite');
-      state.svg.node().parentElement.append(graphTools);
       refreshGraphSelection();
       document.addEventListener('keydown',e=>{if(e.key==='Escape'){graphSelection.clear();refreshGraphSelection();}});
     }
@@ -1549,7 +1540,7 @@ function bindRenderedCardLinks(root) {
       return resolveInternalCardTarget(target);
     };
     const openLink = (event) => {
-      if (el.closest('[contenteditable="true"]') && !event?.ctrlKey && !event?.metaKey) return;
+      event?.preventDefault(); event?.stopPropagation();
       const matched = getMatchedNode();
       if (!matched) return;
       selectNode(matched.id, false);
@@ -4275,4 +4266,4 @@ function initMetadataSync(){
     initColumnResizer();
     restoreDetailWidth();
     updateCenterChip();
-    updateModeChip();
+    updateModeChip();           editSpatialGroup('', [...graphSelection].map(id=>state.nodeMap.get(id)).filter(Boolean));
