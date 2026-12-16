@@ -16,11 +16,57 @@ function cardGroupPaths(node) {
   const legacy = parseMetaValue(raw, 'domain') || node.firebaseOriginal?.domain || '';
   return legacy && legacy !== 'firebase' && legacy !== 'root' ? [legacy] : [];
 }
+let spatialGroupFilter = '';
+const collapsedSpatialGroups = new Set();
+function groupConfig(path) {
+  const defaults={color:'#6496dc',strength:path.includes('/')?0.12:0,visible:true};
+  const owner=state.nodes.find(n=>cardGroupPaths(n).includes(path)&&readGroupConfigs(n)[path]);
+  return {...defaults,...(owner?readGroupConfigs(owner)[path]:{})};
+}
+function readGroupConfigs(node) {
+  try{return JSON.parse(parseMetaValue(node.rawContent||'','groupConfig'))||{};}catch(_){return {};}
+}
+function allGroupPaths(){
+  return [...new Set(state.nodes.flatMap(n=>cardGroupPaths(n).flatMap(p=>p.split('/').map((_,i,a)=>a.slice(0,i+1).join('/')))))].sort();
+}
+function belongsToGroup(n,path){return cardGroupPaths(n).some(p=>p===path||p.startsWith(path+'/'));}
+function openGroupManager(){
+  if(recoveryBusy)return;
+  const dialog=document.createElement('dialog');
+  const title=document.createElement('h3');title.textContent='群組管理';
+  const search=document.createElement('input');search.placeholder='搜尋群組';
+  const list=document.createElement('div');list.style.maxHeight='55vh';list.style.overflow='auto';
+  const close=document.createElement('button');close.textContent='關閉';close.onclick=()=>dialog.close();
+  const reset=document.createElement('button');reset.textContent='顯示全部';reset.onclick=()=>{spatialGroupFilter='';collapsedSpatialGroups.clear();applyFiltersAndRender();};
+  dialog.append(title,search,reset,list,close);
+  const draw=()=>{
+    list.replaceChildren();
+    for(const path of allGroupPaths().filter(p=>p.toLowerCase().includes(search.value.toLowerCase()))){
+      const row=document.createElement('div');row.style.padding='8px';row.style.borderBottom='1px solid #666';
+      const label=document.createElement('div');label.textContent=path+'（'+state.nodes.filter(n=>belongsToGroup(n,path)).length+'）';
+      const cfg=groupConfig(path),color=document.createElement('input');color.type='color';color.value=cfg.color;
+      const strength=document.createElement('select');
+      for(const [v,t] of [[0,'無引力'],[0.05,'弱'],[0.12,'中'],[0.25,'強']]){const o=new Option(t,v);strength.add(o);}strength.value=String(cfg.strength);
+      const button=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b;};
+      const save=()=>{
+        for(const n of state.nodes.filter(n=>cardGroupPaths(n).includes(path))){
+          const configs=readGroupConfigs(n);configs[path]={color:color.value,strength:Number(strength.value),visible:true};
+          n.rawContent=setMetaValue(n.rawContent,'groupConfig',JSON.stringify(configs));scheduleFirebaseCardSave(n);
+        }
+        renderGraph();
+      };
+      color.onchange=save;strength.onchange=save;
+      row.append(label,color,strength,button('篩選',()=>{spatialGroupFilter=path;applyFiltersAndRender();}),button('收合／展開',()=>{if(collapsedSpatialGroups.has(path))collapsedSpatialGroups.delete(path);else collapsedSpatialGroups.add(path);applyFiltersAndRender();}),button('解散',()=>{if(!confirm('移除群組歸屬，不刪除卡片？'))return;for(const n of state.nodes.filter(n=>cardGroupPaths(n).includes(path)))updateDetailField(n.id,'groups',cardGroupPaths(n).filter(p=>p!==path).join('；'));draw();}));
+      list.append(row);
+    }
+  };
+  search.oninput=draw;dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);draw();dialog.showModal();
+}
 function primarySpatialGroup(node) {
   const paths = cardGroupPaths(node);
   const primary = paths[0] || '';
   // Top-level legacy domains are classification only.
-  return primary.includes('/') ? primary : '';
+  return primary && groupConfig(primary).strength > 0 ? primary : '';
 }
 function renderSpatialGroups(nodes) {
   const buckets = new Map();
@@ -41,8 +87,10 @@ function renderSpatialGroups(nodes) {
     g.append('text').attr('fill','#a9c8ef').attr('font-size',13).attr('pointer-events','none');
     return g;
   });
-  sel.select('rect').attr('x',d=>d.x).attr('y',d=>d.y).attr('width',d=>d.w).attr('height',d=>d.h);
-  sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key);
+  sel.select('rect').attr('fill',d=>groupConfig(d.key).color+'18').attr('stroke',d=>groupConfig(d.key).color+'88').attr('x',d=>d.x).attr('y',d=>d.y).attr('width',d=>d.w).attr('height',d=>d.h);
+  sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key).attr('pointer-events','all').style('cursor','move').call(d3.drag()
+    .on('drag',(event,d)=>{for(const n of state.nodes.filter(n=>primarySpatialGroup(n)===d.key)){n.x+=event.dx;n.y+=event.dy;}state.gNodes.selectAll('g.node').attr('transform',n=>'translate('+n.x+','+n.y+')');renderSpatialGroups(nodes);})
+    .on('end',(event,d)=>{saveLayout(state.nodes.filter(n=>primarySpatialGroup(n)===d.key));renderGraph();}));
 }
 function createGroupAttraction() {
   let nodes = [];
@@ -57,8 +105,9 @@ function createGroupAttraction() {
     for (const members of buckets.values()) {
       const x = d3.mean(members, n => n.x), y = d3.mean(members, n => n.y);
       for (const n of members) {
-        n.vx += (x - n.x) * alpha * 0.12;
-        n.vy += (y - n.y) * alpha * 0.12;
+        const strength=groupConfig(primarySpatialGroup(n)).strength;
+        n.vx += (x - n.x) * alpha * strength;
+        n.vy += (y - n.y) * alpha * strength;
       }
     }
   }
@@ -965,6 +1014,7 @@ function dedupeLinks(links) {
       }
 
       const q = state.searchQuery.trim().toLowerCase();
+      baseNodes=baseNodes.filter(n=>(!spatialGroupFilter||belongsToGroup(n,spatialGroupFilter))&&![...collapsedSpatialGroups].some(p=>belongsToGroup(n,p)));
       let finalNodes = baseNodes;
       let finalLinks = baseLinks;
       let finalVisibleLinks = getVisibleLinks(baseLinks, state.nodeMap);
@@ -1004,7 +1054,7 @@ function dedupeLinks(links) {
         cached = {title:node.title, content:node.content, folder:node.folder, tags, text:[node.title,node.content,node.folder,tags].join(' ').toLowerCase()};
         searchCache.set(node,cached);
       }
-      return cached.text.includes(q);
+      return cached.text.includes(q)||cardGroupPaths(node).some(p=>p.toLowerCase().includes(q));
     }
 
     function nodeIsHighlighted(node) {
@@ -1040,6 +1090,7 @@ function dedupeLinks(links) {
     function initGraphTools() {
       graphTools=document.createElement('div');graphTools.className='graph-tools';
       graphTools.append(document.createElement('output'));
+      const groupsButton=document.createElement('button');groupsButton.textContent='群組';groupsButton.onclick=openGroupManager;graphTools.append(groupsButton);
       graphTools.querySelector('output').setAttribute('aria-live','polite');
       state.svg.node().parentElement.append(graphTools);
       refreshGraphSelection();
