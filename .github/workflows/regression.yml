@@ -12,5 +12,5 @@ jobs:
         with:
           node-version: '22'
       - run: |
-          for f in assets/js/*.js; do node --input-type=module --check < "$f" || exit 1; done
-          node --test tests/*.test.mjs
+          find assets/js -name '*.js' -print0 | while IFS= read -r -d '' f; do node --input-type=module --check < "$f" || exit 1; done
+          node --experimental-default-type=module --test tests/*.test.mjs
