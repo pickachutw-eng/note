@@ -6,6 +6,43 @@ import {createMetadataSync,validPosition,validView,captureView,viewTransform,sha
 import {sameRecord,validKey,assertKey,compareWrite,moveToTrash,restoreTrash,validDraft,readLocalDrafts} from './card-recovery.js?v=1.3.7';
 import {editorToMarkdown,splitFrontmatter,editableBody,replaceBody,createRenderCache,replaceMeta,safeDecode} from './markdown-editor.js?v=1.3.7';
 
+// Group paths are stored in card frontmatter; legacy domains remain readable.
+function cardGroupPaths(node) {
+  const raw = node.rawContent || '';
+  const stored = parseMetaValue(raw, 'groups');
+  if (stored) {
+    try { const paths = JSON.parse(stored); if (Array.isArray(paths)) return paths.filter(p => typeof p === 'string' && p.trim()); } catch (_) {}
+  }
+  const legacy = parseMetaValue(raw, 'domain') || node.firebaseOriginal?.domain || '';
+  return legacy && legacy !== 'firebase' && legacy !== 'root' ? [legacy] : [];
+}
+function primarySpatialGroup(node) {
+  const paths = cardGroupPaths(node);
+  const primary = paths[0] || '';
+  // Top-level legacy domains are classification only.
+  return primary.includes('/') ? primary : '';
+}
+function createGroupAttraction() {
+  let nodes = [];
+  function force(alpha) {
+    const buckets = new Map();
+    for (const n of nodes) {
+      const key = primarySpatialGroup(n);
+      if (!key) continue;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(n);
+    }
+    for (const members of buckets.values()) {
+      const x = d3.mean(members, n => n.x), y = d3.mean(members, n => n.y);
+      for (const n of members) {
+        n.vx += (x - n.x) * alpha * 0.12;
+        n.vy += (y - n.y) * alpha * 0.12;
+      }
+    }
+  }
+  force.initialize = value => { nodes = value; };
+  return force;
+}
 function initGraph() {
       const svg = d3.select('#graphSvg');
       state.svg = svg;
@@ -523,7 +560,8 @@ function arrangeWholeGraph() {
     }))
     .force('center', d3.forceCenter(state.width / 2, state.height / 2).strength(state.force.centerStrength))
     .force('collision', d3.forceCollide().radius(layoutRadius))
-    .force('conceptRepel', createConceptRepelForce());
+    .force('conceptRepel', createConceptRepelForce())
+    .force('groupAttraction', createGroupAttraction());
 
   simulation.alphaDecay(1 - Math.pow(simulation.alphaMin(), 1 / 100));
   for (let tick = 0; tick < 100; tick += 1) {
@@ -624,7 +662,9 @@ function restoreGraphLayout() {
   for (const node of state.nodes) {
     if (hasPosition(node)) continue;
     const neighbors = [...node.neighbors].map(id => state.nodeMap.get(id)).filter(card => card && hasPosition(card));
-    const center = neighbors.length ? neighbors : state.nodes.filter(hasPosition);
+    const group = primarySpatialGroup(node);
+    const peers = group ? state.nodes.filter(card => card !== node && primarySpatialGroup(card) === group && hasPosition(card)) : [];
+    const center = peers.length ? peers : neighbors.length ? neighbors : state.nodes.filter(hasPosition);
     const x = center.reduce((sum, card) => sum + card.x, 0) / center.length;
     const y = center.reduce((sum, card) => sum + card.y, 0) / center.length;
     const angle = getStableAngleFromId(node.id);
@@ -1486,7 +1526,7 @@ function mountCardEditor(nodeId,root) {
 
   const raw = node.rawContent || '';
   const typeKey = node.type || getTypeKeyByLabel(parseMetaValue(raw, 'type'));
-  const domainRaw = parseMetaValue(raw, 'domain') || node.folder || '';
+  const domainRaw = cardGroupPaths(node).join('；');
   const timeRaw = parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '';
   const statusRaw = parseMetaValue(raw, 'status') || (node.done ? '已確認' : '待確認');
   const isDone = statusRaw === '已確認' || node.done === true;
@@ -1546,7 +1586,7 @@ function mountCardEditor(nodeId,root) {
     <div data-editor-id="yamlMetaSection" class="meta-grid yaml-meta-grid collapsed" style="grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; margin-top:8px;">
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">ID</div><input value="${escapeAttr(node.id)}" readonly title="ID 固定，不可修改" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.08); background:transparent; color:var(--muted); font-size:12px; outline:none; padding:2px 0; cursor:default;"></div>
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">卡片時間</div><input class="detail-field-input" data-field="noteCreatedAt" value="${escapeAttr(timeRaw)}" placeholder="自行填寫" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:transparent; color:var(--text); font-size:12px; outline:none; padding:2px 0;"></div>
-      <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">領域</div><select class="detail-field-input" data-field="domain" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:rgba(20,24,36,0.96); color:var(--text); font-size:12px; outline:none; padding:2px 0;">${buildOptions(DETAIL_DOMAIN_OPTIONS, domainRaw)}</select></div>
+      <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">群組（主要群組在前）</div><input class="detail-field-input" data-field="groups" value="${escapeAttr(domainRaw)}" title="以全形分號分隔群組；以 / 表示子群組，例如 政治學/國際關係" style="width:100%;color:var(--text);background:transparent;border:0;border-bottom:1px solid rgba(255,255,255,0.14);font-size:12px;"></div>
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">類型</div><select class="detail-field-input" data-field="type" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:rgba(20,24,36,0.96); color:var(--text); font-size:12px; outline:none; padding:2px 0;">${buildOptions(DETAIL_TYPE_OPTIONS, typeKey)}</select></div>
     </div>
 
@@ -2008,7 +2048,7 @@ function mountCardEditor(nodeId,root) {
     if(knob)knob.style.left=current.done?'17px':'3px';
     for(const input of root.querySelectorAll('.detail-field-input')){
       if(input===document.activeElement)continue;
-      const field=input.dataset.field,value=field==='type'?current.type:parseMetaValue(current.rawContent,field)||(field==='domain'?current.folder:'')||'';
+      const field=input.dataset.field,value=field==='type'?current.type:(field==='groups'?cardGroupPaths(current).join('；'):parseMetaValue(current.rawContent,field)||(field==='domain'?current.folder:'')||'');
       if(input.tagName==='SELECT'&&![...input.options].some(o=>o.value===value))input.add(new Option(value,value));
       input.value=value;
     }
@@ -2959,6 +2999,7 @@ function openCardModal(nodeId) {
         type: getTypeLabelByKey(node.type),
         typeKey: node.type || 'concept',
         domain: parseMetaValue(raw, 'domain') || node.folder || '',
+        groups: cardGroupPaths(node),
         noteCreatedAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
         createdAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
         status: parseMetaValue(raw, 'status') || (node.done ? '已確認' : '待確認'),
@@ -3399,6 +3440,11 @@ function openCardModal(nodeId) {
         node.type = rawValue || 'concept';
         node.rawContent = setMetaValue(node.rawContent || '', 'type', getTypeLabelByKey(node.type));
         arrangeLocalGraph(node);
+       } else if (field === 'groups') {
+        const paths = [...new Set(rawValue.split(/[；;]/).map(p => p.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean))];
+        if (JSON.stringify(paths) === JSON.stringify(cardGroupPaths(node))) return;
+        node.rawContent = setMetaValue(node.rawContent || '', 'groups', JSON.stringify(paths));
+        shouldReapplyGraph = true;
       } else if (field === 'domain') {
         node.folder = rawValue || node.folder || 'root';
         node.rawContent = setMetaValue(node.rawContent || '', 'domain', rawValue);
