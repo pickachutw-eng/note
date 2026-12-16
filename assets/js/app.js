@@ -19,8 +19,8 @@ function cardGroupPaths(node) {
 let spatialGroupFilter = '';
 const collapsedSpatialGroups = new Set();
 function groupConfig(path) {
-  const defaults={color:'#6496dc',strength:path.includes('/')?0.12:0,visible:true};
-  const owner=state.nodes.find(n=>cardGroupPaths(n).includes(path)&&readGroupConfigs(n)[path]);
+  const defaults={color:'#6496dc',strength:path.includes('/')?0.12:0,visible:path.includes('/')};
+  const owner=state.nodes.find(n=>belongsToGroup(n,path)&&readGroupConfigs(n)[path]);
   return {...defaults,...(owner?readGroupConfigs(owner)[path]:{})};
 }
 function readGroupConfigs(node) {
@@ -49,7 +49,7 @@ function openGroupManager(){
       for(const [v,t] of [[0,'無引力'],[0.05,'弱'],[0.12,'中'],[0.25,'強']]){const o=new Option(t,v);strength.add(o);}strength.value=String(cfg.strength);
       const button=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b;};
       const save=()=>{
-        for(const n of state.nodes.filter(n=>cardGroupPaths(n).includes(path))){
+        for(const n of state.nodes.filter(n=>belongsToGroup(n,path))){
           const configs=readGroupConfigs(n);configs[path]={color:color.value,strength:Number(strength.value),visible:true};
           n.rawContent=setMetaValue(n.rawContent,'groupConfig',JSON.stringify(configs));scheduleFirebaseCardSave(n);
         }
@@ -71,8 +71,8 @@ function primarySpatialGroup(node) {
 function renderSpatialGroups(nodes) {
   const buckets = new Map();
   for (const n of nodes) {
-    const key = primarySpatialGroup(n);
-    if (!key || !hasPosition(n)) continue;
+    const key = cardGroupPaths(n)[0];
+    if (!key || !hasPosition(n) || !groupConfig(key).visible) continue;
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(n);
   }
@@ -89,8 +89,8 @@ function renderSpatialGroups(nodes) {
   });
   sel.select('rect').attr('fill',d=>groupConfig(d.key).color+'18').attr('stroke',d=>groupConfig(d.key).color+'88').attr('x',d=>d.x).attr('y',d=>d.y).attr('width',d=>d.w).attr('height',d=>d.h);
   sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key).attr('pointer-events','all').style('cursor','move').call(d3.drag()
-    .on('drag',(event,d)=>{for(const n of state.nodes.filter(n=>primarySpatialGroup(n)===d.key)){n.x+=event.dx;n.y+=event.dy;}state.gNodes.selectAll('g.node').attr('transform',n=>'translate('+n.x+','+n.y+')');renderSpatialGroups(nodes);})
-    .on('end',(event,d)=>{saveLayout(state.nodes.filter(n=>primarySpatialGroup(n)===d.key));renderGraph();}));
+    .on('drag',(event,d)=>{for(const n of state.nodes.filter(n=>cardGroupPaths(n)[0]===d.key)){n.x+=event.dx;n.y+=event.dy;}state.gNodes.selectAll('g.node').attr('transform',n=>'translate('+n.x+','+n.y+')');renderSpatialGroups(nodes);})
+    .on('end',(event,d)=>{saveLayout(state.nodes.filter(n=>cardGroupPaths(n)[0]===d.key));renderGraph();}));
 }
 function createGroupAttraction() {
   let nodes = [];
