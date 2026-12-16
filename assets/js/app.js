@@ -1823,6 +1823,43 @@ function mountCardEditor(nodeId,root) {
   contentInput.addEventListener('blur',saveSource);
   contentPreview?.addEventListener('input', e => { syncWysiwygToMarkdown(e.inputType==='insertText'||e.inputType==='deleteContentBackward'?'typing':'edit'); showFloatingToolbarForSelection(); });
   contentPreview?.addEventListener('blur', () => { syncWysiwygToMarkdown(); hideFloatingToolbar(); });
+  const editorCommands = [
+    ['段落','formatBlock','P'],['標題 H2','formatBlock','H2'],['標題 H3','formatBlock','H3'],
+    ['項目清單','insertUnorderedList'],['編號清單','insertOrderedList'],['引用','formatBlock','BLOCKQUOTE'],
+    ['程式碼區塊','formatBlock','PRE'],['分隔線','insertHorizontalRule'],
+    ['粗體','bold'],['斜體','italic'],['刪除線','strikeThrough']
+  ];
+  function openEditorCommands() {
+    const sel=window.getSelection();
+    if(!sel?.rangeCount || !contentPreview.contains(sel.anchorNode))return;
+    const range=sel.getRangeAt(0).cloneRange();
+    const dialog=document.createElement('dialog');
+    dialog.setAttribute('aria-label','編輯指令');
+    const input=document.createElement('input');input.placeholder='搜尋編輯指令';input.setAttribute('aria-label','搜尋編輯指令');
+    const list=document.createElement('div');
+    dialog.append(input,list);
+    const close=()=>{dialog.close();};
+    dialog.addEventListener('close',()=>{dialog.remove();contentPreview.focus();sel.removeAllRanges();sel.addRange(range);},{once:true});
+    const draw=()=>{
+      list.replaceChildren();
+      for(const [label,cmd,value] of editorCommands.filter(c=>c[0].includes(input.value)||c[1].toLowerCase().includes(input.value.toLowerCase()))){
+        const btn=document.createElement('button');btn.type='button';btn.textContent=label;btn.style.display='block';
+        btn.onclick=()=>{close();contentPreview.focus();sel.removeAllRanges();sel.addRange(range);runWysiwygCommand(cmd,value||null);syncWysiwygToMarkdown();};
+        list.append(btn);
+      }
+    };
+    input.oninput=draw;input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();list.querySelector('button')?.click();}};
+    document.body.append(dialog);draw();dialog.showModal();input.focus();
+  }
+  contentPreview.addEventListener('keydown',e=>{
+    if(e.isComposing||composing)return;
+    const sel=window.getSelection();
+    if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='p'){
+      e.preventDefault();e.stopPropagation();openEditorCommands();
+    }else if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&sel?.isCollapsed&&sel.anchorOffset===0){
+      e.preventDefault();openEditorCommands();
+    }
+  });
   contentPreview?.addEventListener('paste', e => {
     if (!contentPreview || contentPreview.getAttribute('contenteditable') !== 'true') return;
     const data = e.clipboardData;
@@ -1831,9 +1868,37 @@ function mountCardEditor(nodeId,root) {
     const text = data.getData('text/plain');
     const rows = extractTableRowsFromHtml(html);
     const tableRows = rows.length ? rows : extractTableRowsFromPlainText(text);
-    if (!tableRows.length) return;
+    const image = [...(data.items||[])].find(item=>/^image\/(png|jpeg|gif|webp)$/.test(item.type))?.getAsFile();
+    if(image && !html){
+      e.preventDefault();
+      if(image.size>512000){alert('圖片超過 500 KB，請先縮小或使用圖片網址。');return;}
+      const sel=window.getSelection(),range=sel?.rangeCount?sel.getRangeAt(0).cloneRange():null;
+      const reader=new FileReader();
+      reader.onload=()=>{
+        if(!contentPreview.isConnected||!range||!contentPreview.contains(range.commonAncestorContainer))return;
+        contentPreview.focus();sel.removeAllRanges();sel.addRange(range);
+        insertHtmlAtCurrentSelection('<img alt="剪貼簿圖片" src="'+escapeAttr(String(reader.result))+'">');
+        syncWysiwygToMarkdown();
+      };
+      reader.readAsDataURL(image);return;
+    }
+    if (!tableRows.length && !html) return;
     e.preventDefault();
-    insertHtmlAtCurrentSelection(buildEditableHtmlTable(tableRows));
+    if(tableRows.length) insertHtmlAtCurrentSelection(buildEditableHtmlTable(tableRows));
+    else {
+      const doc=new DOMParser().parseFromString(html,'text/html');
+      const allowed=new Set(['P','DIV','BR','B','STRONG','I','EM','U','S','DEL','H1','H2','H3','H4','H5','H6','UL','OL','LI','BLOCKQUOTE','PRE','CODE','HR','A','IMG','SPAN']);
+      for(const el of [...doc.body.querySelectorAll('*')]){
+        if(['SCRIPT','STYLE','IFRAME','OBJECT','SVG','FORM'].includes(el.tagName)){el.remove();continue;}
+        if(!allowed.has(el.tagName)){el.replaceWith(...el.childNodes);continue;}
+        for(const attr of [...el.attributes]){
+          const key=attr.name.toLowerCase(),v=attr.value.trim();
+          const safe=(el.tagName==='A'&&key==='href'&&/^(https?:|mailto:|#)/i.test(v))||(el.tagName==='IMG'&&key==='src'&&/^(https?:|data:image\/(png|jpeg|gif|webp);base64,)/i.test(v))||(['alt','title'].includes(key));
+          if(!safe)el.removeAttribute(attr.name);
+        }
+      }
+      insertHtmlAtCurrentSelection(doc.body.innerHTML);
+    }
     syncWysiwygToMarkdown();
     hideFloatingToolbar();
     setTimeout(updateMentionPopover, 0);
