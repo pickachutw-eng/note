@@ -1,3 +1,4 @@
+import { workspaceButton, renderPreviewView, renderWorkspaceView } from './ui/workspace-view.js';
 import { bindRenderedCardLinks as bindCardLinks } from './ui/card-links.js';
 import { renderEditorMarkup } from './ui/editor-markup.js';
 import { createMarkdownRenderer } from './ui/markdown-renderer.js';
@@ -721,9 +722,6 @@ function restoreWorkspace(override=null){
     else if(!state.nodeMap.has(workspace.active)){workspace.active=null;state.selectedNodeId=null;}
   }finally{restoringWorkspace=false;renderWorkspace();persistWorkspace();}
 }
-function workspaceButton(label,action,title=label){
-  const b=document.createElement('button');b.type='button';b.textContent=label;b.title=title;b.addEventListener('click',action);return b;
-}
 function recordWorkspaceEdit(id){
   workspace.edited=[id,...workspace.edited.filter(x=>x!==id)].slice(0,50);
   windowManager?.refreshTitle(id);persistWorkspace();
@@ -744,41 +742,9 @@ function renderCardPreview(id,force=false,remember=true){
   const same=previewId===id,scroll=els.detailPanel.scrollTop;previewId=id;workspace.preview=id;persistWorkspace();
   const raw=node.rawContent||'',title=extractFirstMarkdownH1(raw)||node.title||id;
   previewSignature=getPreviewSignature(node);
-  els.detailPanel.replaceChildren();
-  const heading=document.createElement('h2');heading.className='map-preview-title';heading.textContent=title;
-  const meta=document.createElement('div');meta.className='map-preview-meta';meta.textContent=[getTypeLabelByKey(node.type),parseMetaValue(raw,'domain')||node.folder,parseMetaValue(raw,'status')].filter(Boolean).join(' · ');
-  const body=document.createElement('div');body.className='content-box map-preview-body detail-body';body.innerHTML=previewCache.get(id,editableBody(raw,title))||'<div class="empty">目前沒有卡片內容。</div>';
-  const refs=document.createElement('div');refs.className='map-preview-refs';
-  const label=document.createElement('h4');label.textContent='被以下卡片引用';refs.append(label);
-  for(const rid of node.incoming||[]){const related=state.nodeMap.get(rid);if(related)refs.append(workspaceButton(related.title,()=>selectNode(rid),'開啟卡片'));}
-  if(refs.children.length===1){const e=document.createElement('div');e.className='empty';e.textContent='目前沒有其他卡片引用。';refs.append(e);}
-  els.detailPanel.append(heading,meta,body,refs);bindRenderedCardLinks(body);els.detailPanel.scrollTop=same?scroll:0;renderWorkspace();
+  renderPreviewView({els,state,node,id,raw,title,previewCache,editableBody,getTypeLabelByKey,parseMetaValue,selectNode,bindRenderedCardLinks,same,scroll});renderWorkspace();
 }
-function renderWorkspace(){
-  if(!workspaceBar)return;
-  workspaceBar.replaceChildren();
-  const title=document.createElement('strong');title.textContent='即時卡片預覽';
-  const controls=document.createElement('div');controls.className='workspace-controls';
-  const back=workspaceButton('<',()=>navigateWorkspace(-1),'上一張預覽');
-  const next=workspaceButton('>',()=>navigateWorkspace(1),'下一張預覽');
-  back.disabled=workspace.cursor<=0;next.disabled=workspace.cursor>=workspace.history.length-1;
-  controls.append(back,next,workspaceButton('最近',()=>{workspaceMenu.hidden=!workspaceMenu.hidden;}),workspaceButton('收合',()=>setWorkspaceCollapsed(true)));
-  workspaceBar.append(title,controls);
-  workspaceMenu.replaceChildren();
-  for(const [label,ids] of [['最近閱讀',workspace.recent],['最近編輯',workspace.edited]]){
-    const heading=document.createElement('strong');heading.textContent=label;workspaceMenu.append(heading);
-    for(const id of ids.slice(0,15)){const n=state.nodeMap.get(id);if(n)workspaceMenu.append(workspaceButton(n.title,()=>{workspaceMenu.hidden=true;renderCardPreview(id,true);}));}
-  }
-  const dock=document.getElementById('cardWindowDock');if(!dock)return;dock.replaceChildren();
-  const list=[...(windowManager?.windows.values()||[])],count=document.createElement('span');count.textContent='已開啟 '+list.length+' 張';dock.append(count);
-  if(list.length>1)dock.append(workspaceButton('平鋪',()=>windowManager.tile()));
-  for(const w of list){
-    const n=state.nodeMap.get(w.id);if(!n)continue;
-    const item=workspaceButton(n.title,()=>windowManager.toggle(w.id),(w.el.hidden?'展開：':'收合：')+n.title);
-    item.className='card-window-dock-item'+(w.el.hidden?' is-minimized':' is-visible');
-    item.setAttribute('aria-pressed',String(!w.el.hidden));dock.append(item);
-  }
-}
+function renderWorkspace(){return renderWorkspaceView({workspaceBar,workspaceMenu,workspace,state,windowManager,navigateWorkspace,setWorkspaceCollapsed,renderCardPreview});}
 function navigateWorkspace(delta){
   const next=workspace.cursor+delta;if(next<0||next>=workspace.history.length)return;
   workspace.cursor=next;renderCardPreview(workspace.history[next],true,false);persistWorkspace();

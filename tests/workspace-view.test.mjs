@@ -1,0 +1,5 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {renderWorkspaceView,renderPreviewView} from '../assets/js/ui/workspace-view.js';
+test('unmounted workspace is a no-op',()=>assert.doesNotThrow(()=>renderWorkspaceView({})));
+test('preview retains scroll for same card and binds links',()=>{const old=globalThis.document;const make=()=>({children:[],append(...x){this.children.push(...x)},replaceChildren(){this.children=[]}});globalThis.document={createElement:make};try{const panel=make();let bound;renderPreviewView({els:{detailPanel:panel},state:{nodeMap:new Map()},node:{type:'concept'},id:'a',raw:'',title:'Title',previewCache:{get:()=>'<p>Body</p>'},editableBody:()=>'',getTypeLabelByKey:()=>'',parseMetaValue:()=>'',bindRenderedCardLinks:x=>bound=x,same:true,scroll:42});assert.equal(panel.scrollTop,42);assert.equal(panel.children[0].textContent,'Title');assert.equal(bound.innerHTML,'<p>Body</p>');}finally{if(old===undefined)delete globalThis.document;else globalThis.document=old;}});
