@@ -191,9 +191,7 @@ main {
 }
 #pools button,
 #actions button,
-#tools button,
-#batch,
-#queueVisible {
+#tools button {
   font-size: 14px;
   padding: 6px 9px;
 }
@@ -211,11 +209,6 @@ main {
 }
 .danger {
   color: #b2392e;
-}
-#queueVisible,
-#batch {
-  width: 100%;
-  margin-bottom: 6px;
 }
 #body {
   min-height: 180px;

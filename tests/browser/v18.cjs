@@ -122,7 +122,10 @@ module.exports = async function (page, errors) {
   await tab('待匯入區 1').click();
   await action('退回編輯池');
   await tab('編輯池 2').click();
-  await studio.locator('#queueVisible').click();
+  assert.equal(await studio.locator('#batch, #queueVisible').count(), 0);
+  await action('放入待匯入區');
+  await tab('待匯入區 1').waitFor();
+  await action('放入待匯入區');
   await tab('待匯入區 2').click();
   await studio.locator('#search').fill('整編圖例');
   assert.equal(await studio.locator('nav button').count(), 1);

@@ -25,10 +25,3 @@ export function progress(snapshot) {
   });
 }
 export const types = ['概念卡', '資料卡', '問題卡', '判斷卡'];
-export function batch(cards, group, type) {
-  if (type && !types.includes(type)) throw Error('未知卡片類型');
-  for (const c of cards) {
-    if (group && !c.groups.includes(group)) c.groups.push(group);
-    if (type) c.type = type;
-  }
-}

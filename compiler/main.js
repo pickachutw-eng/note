@@ -5,7 +5,7 @@ import { collect, compile } from './import.js';
 import { createMarkdownRenderer } from '../assets/js/ui/markdown-renderer.js';
 import { normalizeTitle } from '../assets/js/core/card-index.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
-import { progress, types, batch } from './progress.js';
+import { progress, types } from './progress.js';
 import { suggest } from './suggestions.js';
 import { applyReceipt, inPool, move, poolOf, pools, undoReceipt } from './pools.js';
 import { exportZip, unpack, pack } from '../assets/js/exchange/archive.js';
@@ -40,7 +40,6 @@ function controls() {
     b.setAttribute('aria-pressed', String(key === pool));
     tabs.append(b);
   }
-  $('#batch').hidden = $('#queueVisible').hidden = !editable();
   $('#sendPanel').hidden = pool !== 'queue';
   $('#send').disabled = !queued().length || !window.frameElement?.submitCards;
   $('#scope').textContent = window.frameElement?.submitCards
@@ -193,11 +192,6 @@ $('#mode').onclick = () => {
   mode(!$('#body').hidden);
   render();
 };
-$('#queueVisible').onclick = () => {
-  const cards = visible();
-  if (cards.length && confirm('將目前篩選的 ' + cards.length + ' 張放入待匯入區？此步驟不會寫入 Firebase。'))
-    transfer(cards, 'queue');
-};
 $('#title').oninput = (e) => {
   active.title = e.target.value;
   list();
@@ -337,23 +331,6 @@ function attributes(c) {
   props.replaceChildren(c.id, document.createElement('br'), c.createdAt, type, groups, warning);
 }
 $('#issues').onchange = filter;
-$('#batch').onclick = () => {
-  const cards = visible();
-  if (!cards.length) return;
-  const group = prompt('新增群組（留空保留原群組）');
-  if (group === null) return;
-  const type = prompt(types.join('、') + '（留空保留原類型）');
-  if (type === null) return;
-  if (confirm('套用到 ' + cards.length + ' 張卡片？')) {
-    try {
-      batch(cards, group.trim(), type.trim());
-      refresh();
-      select(active);
-    } catch (e) {
-      status(e.message);
-    }
-  }
-};
 $('#save').onclick = async () => {
   if (!workspace.cards.length) return;
   try {
