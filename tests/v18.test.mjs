@@ -14,3 +14,11 @@ test('image markup defers media and escapes names',()=>{
  const html=attachmentHTML('data:image/png;base64,YQ==','<a>',s=>s.replaceAll('<','&lt;'));
  assert.ok(!html.includes('<img')&&!html.includes('<a>'));assert.match(html,/aria-expanded="false"/);
 });
+import {createAttachments} from '../assets/js/data/attachments.js';
+test('storage coalesces concurrent uploads and denies signed out users',async()=>{
+ let writes=0,user={uid:'one',emailVerified:true},index,stored;
+ const repo=createAttachments({account:()=>user,db:()=>({ref:()=>({once:async()=>({val:()=>index}),transaction:async fn=>index=fn(index)})}),storage:()=>({ref:()=>({getMetadata:async()=>{if(stored)return stored;throw {code:'storage/object-not-found'}},put:async(file,m)=>{writes++;return {metadata:stored={...m,size:file.size}}}})})});
+ const f=new Blob(['abc'],{type:'image/png'});
+ await Promise.all([repo.put(f),repo.put(f)]);assert.equal(writes,1);assert.equal(index.hash,await sha256(f));
+ user=null;await assert.rejects(repo.put(f),/登入/);
+});
