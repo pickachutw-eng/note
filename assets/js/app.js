@@ -1,3 +1,4 @@
+import {bindExchange} from './exchange/controller.js';
 import {createAttachments} from './data/attachments.js';
 import {bindImages,menu} from './ui/attachments.js';
 import { createCardFields, escapeRegExp } from './core/card-fields.js';
@@ -454,6 +455,7 @@ function closeSidebar() {
 }
 initGraph();
 bindEvents();
+bindExchange({session,attachments,getFirebaseDatabase,pendingCardSaves,loadFirebaseCards});
 initSaveStatus();
 initRecoveryDialog();
 initWorkspace();

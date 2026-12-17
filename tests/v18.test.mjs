@@ -66,3 +66,15 @@ test('archive round trip verifies hashes, positions and deduplicates embedded fi
  assert.equal(restored.assets.size,1);assert.deepEqual(restored.cards[0].positions,c.positions);
  files.set('metadata/cards.json',new Blob(['[]']));await assert.rejects(unpack(files),/完整性/);
 });
+import {commitPlan,plan,rollback} from '../assets/js/exchange/plan.js';
+test('backup precedes uploads, failure leaves library intact and rollback refuses drift',async()=>{
+ const before={a:{id:'a'}},change=plan(before,[card('old','a'),card('new','b')]);
+ assert.deepEqual(change.skipped,['a']);const events=[];
+ let data=before;const ref={once:async()=>({val:()=>data}),transaction:async fn=>{
+ const next=fn(data);if(next!==undefined)data=next;return {committed:next!==undefined,snapshot:{val:()=>data}}}};
+ await assert.rejects(commitPlan(ref,change,async()=>events.push('backup'),async()=>{events.push('upload');throw Error('denied')}),/denied/);
+ assert.deepEqual(events,['backup','upload']);assert.equal(data,before);
+ await commitPlan(ref,change,async()=>{},async()=>{});assert.equal(data.b.id,'b');
+ await rollback(ref,change);assert.deepEqual(data,before);
+ data={...change.after,other:{id:'x'}};await assert.rejects(rollback(ref,change),/拒絕/);
+});

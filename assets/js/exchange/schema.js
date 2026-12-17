@@ -28,6 +28,6 @@ export function card(raw,id,title){
 }
 export function markdown(c){
  let raw=splitFrontmatter(c.raw||'').meta+'# '+c.title.replace(/[\r\n]/g,' ')+'\n\n'+c.body;
- for(const [k,v] of Object.entries({id:JSON.stringify(c.id),type:c.type,groups:JSON.stringify(c.groups),noteLinks:JSON.stringify(c.links),noteCreatedAt:c.createdAt}))if(v)raw=replaceMeta(raw,k,v);
+ for(const [k,v] of Object.entries({id:JSON.stringify(c.id),type:c.type,groups:JSON.stringify(c.groups),noteLinks:JSON.stringify(c.links),notePositions:JSON.stringify(c.positions),noteCreatedAt:c.createdAt}))if(v)raw=replaceMeta(raw,k,v);
  return raw;
 }

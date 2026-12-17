@@ -296,7 +296,7 @@ export function createGraphController({
   function restoreGraphLayout() {
     const saved = readLayout();
     for (const node of state.nodes) {
-      const position = saved.get(layoutId(node));
+      const position = saved.get(layoutId(node)) ?? node.firebaseOriginal?.noteLayout;
       if (Array.isArray(position) && position.length === 2 && position.every(Number.isFinite)) {
         [node.x, node.y] = position;
       }
