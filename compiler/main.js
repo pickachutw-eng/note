@@ -60,7 +60,7 @@ async function load(e){
  const files=Array.from(e.target.files);
  const next=new Map(inputs);
  for(const [path,file] of await collect(files,window.JSZip))next.set(path,file);
- const result=restoreRelations(await compile(next));
+ const result=next.has('manifest.json')?await unpack(next):restoreRelations(await compile(next));
  if(!result.cards.length){inputs=next;status('已讀取檔案，請加入卡片資料');return}
  if(active&&!confirm('從原始檔重新建立工作副本？目前整編修改將被取代。'))return;
  inputs=next;clearMedia();workspace=result;refresh();select(workspace.cards[0]);
@@ -159,3 +159,19 @@ $('#tools').append(button('分析建議',async()=>{
  dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();status(result.mode);
  }catch(e){status('模型無法完成分析，未修改資料。'+e.message)}
 }));
+import {exportZip,unpack} from '../assets/js/exchange/archive.js';
+import {locate,typed} from './media.js';
+$('#export').onclick=async()=>{
+ if(!active)return;
+ if(workspace.conflicts.length||workspace.unresolved.length){
+  if(!confirm('仍有重複版本或未配對連線。只匯出目前工作卡片，請保留原始檔。繼續？'))return;
+ }
+ const w=structuredClone(workspace);
+ try{
+ await exportZip(w.cards,(path,c)=>{
+ const {key,issue}=locate(w.assets,c.path,path);
+ if(issue)throw Error(issue+' '+path);
+ return typed(w.assets.get(key),key);
+ });status('已產生標準 ZIP');
+ }catch(error){status(error.message)}
+};

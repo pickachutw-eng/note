@@ -58,3 +58,11 @@ test('recommendations do not mutate inputs or trust invented IDs',async()=>{
  const result=await suggest([a,b],a,{availability:async()=>'available',create:async()=>({prompt:async()=>'{"links":["not-found"],"type":"資料卡"}',destroy(){}})});
  assert.deepEqual(result.duplicates,['b']);assert.deepEqual(result.links,[]);assert.equal(JSON.stringify(a),old);
 });
+import {pack,unpack} from '../assets/js/exchange/archive.js';
+test('archive round trip verifies hashes, positions and deduplicates embedded files',async()=>{
+ const data='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+ const c=card('![a]('+data+') ![b]('+data+')','a');c.positions=[{board:'W',x:1,y:-2}];
+ const files=await pack([c]);const restored=await unpack(files);
+ assert.equal(restored.assets.size,1);assert.deepEqual(restored.cards[0].positions,c.positions);
+ files.set('metadata/cards.json',new Blob(['[]']));await assert.rejects(unpack(files),/完整性/);
+});
