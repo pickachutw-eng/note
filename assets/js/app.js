@@ -1,3 +1,4 @@
+import {createWorkspaceController} from './ui/workspace-controller.js';
 import { mountCardEditor as mountEditorController } from './ui/editor-controller.js';
 import { workspaceButton, renderPreviewView, renderWorkspaceView } from './ui/workspace-view.js';
 import { bindRenderedCardLinks as bindCardLinks } from './ui/card-links.js';
@@ -686,102 +687,27 @@ function parseCards(files, storageKey) {
       }
     }
 
-    let workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};
-let workspaceBar,workspaceMenu,workspaceToggle,windowManager;
-let previewId=null,previewTimer=null,previewFrame=null,restoringWorkspace=false;
-const previewCache=createRenderCache(renderMarkdown);
-let previewSignature=null;
-function getPreviewSignature(node){return JSON.stringify([node.rawContent,node.title,node.type,node.folder,(node.incoming||[]).map(id=>[id,state.nodeMap.get(id)?.title])]);}
-const editorViews=new Map();let editorRefreshFrame=null;
-function refreshOpenEditors(){
-  if(editorRefreshFrame!==null)return;
-  editorRefreshFrame=requestAnimationFrame(()=>{editorRefreshFrame=null;for(const refresh of editorViews.values())refresh();});
-}
-function workspaceKey(){return 'cardMapWorkspace:v2:'+layoutStorageKey;}
-function persistWorkspace(){
-  if(restoringWorkspace)return;
-  if(windowManager)workspace.windows=windowManager.snapshot();
-  try{localStorage.setItem(workspaceKey(),JSON.stringify(workspace));}catch(_){}
-  if(canSync()){
-    // Persist the shared state immediately in the local outbox; network writes are debounced.
-    metadataSync.stage('workspace','shared',sharedWorkspace(workspace));metadataSync.commitStages();
-  }
-}
-function restoreWorkspace(override=null){
-  const empty={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};
-  restoringWorkspace=true;
-  try{
-    windowManager?.closeAll();
-    try{workspace={...empty,...(override||JSON.parse(localStorage.getItem(workspaceKey())||localStorage.getItem('cardMapWorkspace:v1:'+layoutStorageKey)||'{}'))};}catch(_){workspace=empty;}
-    for(const key of ['recent','edited','favorites','history'])workspace[key]=Array.isArray(workspace[key])?workspace[key].filter(id=>state.nodeMap.has(id)):[];
-    const desired=workspace.active,desiredPreview=workspace.preview||desired;
-    for(const r of Array.isArray(workspace.windows)?workspace.windows:[]){if(r&&state.nodeMap.has(r.id))windowManager.open(r.id,r);}
-    previewId=null;
-    if(state.nodeMap.has(desired)){workspace.active=desired;state.selectedNodeId=desired;}
-    if(state.nodeMap.has(desiredPreview))renderCardPreview(desiredPreview,true,false);
-    else if(!state.nodeMap.has(workspace.active)){workspace.active=null;state.selectedNodeId=null;}
-  }finally{restoringWorkspace=false;renderWorkspace();persistWorkspace();}
-}
-function recordWorkspaceEdit(id){
-  workspace.edited=[id,...workspace.edited.filter(x=>x!==id)].slice(0,50);
-  windowManager?.refreshTitle(id);persistWorkspace();
-  refreshOpenEditors();if(previewId)queuePreviewRefresh();
-}
-function queuePreviewRefresh(){
-  if(previewFrame!==null)return;
-  previewFrame=requestAnimationFrame(()=>{previewFrame=null;const node=state.nodeMap.get(previewId);if(node&&getPreviewSignature(node)!==previewSignature)renderCardPreview(previewId,true,false);});
-}
-function renderCardPreview(id,force=false,remember=true){
-  const node=state.nodeMap.get(id);if(!node)return;
-  if(remember&&previewId!==id){
-    workspace.recent=[id,...workspace.recent.filter(x=>x!==id)].slice(0,50);
-    workspace.history=workspace.history.slice(0,workspace.cursor+1);
-    if(workspace.history.at(-1)!==id)workspace.history.push(id);
-    workspace.history=workspace.history.slice(-100);workspace.cursor=workspace.history.length-1;
-  }
-  const same=previewId===id,scroll=els.detailPanel.scrollTop;previewId=id;workspace.preview=id;persistWorkspace();
-  const raw=node.rawContent||'',title=extractFirstMarkdownH1(raw)||node.title||id;
-  previewSignature=getPreviewSignature(node);
-  renderPreviewView({els,state,node,id,raw,title,previewCache,editableBody,getTypeLabelByKey,parseMetaValue,selectNode,bindRenderedCardLinks,same,scroll});renderWorkspace();
-}
-function renderWorkspace(){return renderWorkspaceView({workspaceBar,workspaceMenu,workspace,state,windowManager,navigateWorkspace,setWorkspaceCollapsed,renderCardPreview});}
-function navigateWorkspace(delta){
-  const next=workspace.cursor+delta;if(next<0||next>=workspace.history.length)return;
-  workspace.cursor=next;renderCardPreview(workspace.history[next],true,false);persistWorkspace();
-}
-function setWorkspaceCollapsed(collapsed){
-  els.detailPanel.hidden=collapsed;workspaceBar.hidden=collapsed;workspaceMenu.hidden=true;workspaceToggle.hidden=!collapsed;
-  if(els.columnResizer)els.columnResizer.hidden=collapsed;
-  els.app.classList.toggle('workspace-collapsed',collapsed);handleResize();
-}
-function initWorkspace(){
-  workspaceBar=document.getElementById('mapPreviewBar');workspaceMenu=document.getElementById('mapPreviewMenu');workspaceToggle=document.getElementById('mapPreviewToggle');
-  workspaceToggle.addEventListener('click',()=>setWorkspaceCollapsed(false));
-  windowManager=createWindowManager({layer:document.getElementById('cardWindowLayer'),mountEditor:mountCardEditor,titleFor:id=>state.nodeMap.get(id)?.title||id,
-    onActivate:id=>{state.selectedNodeId=id;workspace.active=id;},
-    onChange:()=>{if(!restoringWorkspace){renderWorkspace();persistWorkspace();}}});
-  window.addEventListener('resize',()=>windowManager.clampAll());
-  renderWorkspace();
-}
-const editorContextJump=new Map();
-function selectNode(nodeId,openModal=false,fromHistory=false){
-  if(!state.nodeMap.has(nodeId))return;
-  clearTimeout(previewTimer);previewTimer=null;workspace.active=nodeId;state.selectedNodeId=nodeId;
-  if(previewId!==nodeId)renderCardPreview(nodeId);
-  windowManager.open(nodeId);persistWorkspace();
-}
-function cleanupDetail(){
-  clearTimeout(previewTimer);previewTimer=null;previewId=null;previewSignature=null;previewCache.clear();
-  if(previewFrame!==null){cancelAnimationFrame(previewFrame);previewFrame=null;}
-  const was=restoringWorkspace;restoringWorkspace=true;
-  try{windowManager?.closeAll();}finally{restoringWorkspace=was;}
-  renderWorkspace();
-}
-function renderDetail(nodeId){if(!state.nodeMap.has(nodeId))return;windowManager?.refreshTitle(nodeId);if(previewId===nodeId)queuePreviewRefresh();}
+    let workspaceControllerInstance;
+function getWorkspaceController(){return workspaceControllerInstance ??= createWorkspaceController({state,els,createRenderCache,renderMarkdown,canSync,sharedWorkspace,extractFirstMarkdownH1,editableBody,getTypeLabelByKey,parseMetaValue,bindRenderedCardLinks,handleResize,createWindowManager,mountCardEditor,renderPreviewView,renderWorkspaceView,getLayoutStorageKey:()=>layoutStorageKey,getMetadataSync:()=>metadataSync});}
+function getPreviewSignature(...args){return getWorkspaceController().getPreviewSignature(...args);}
+function refreshOpenEditors(...args){return getWorkspaceController().refreshOpenEditors(...args);}
+function workspaceKey(...args){return getWorkspaceController().workspaceKey(...args);}
+function persistWorkspace(...args){return getWorkspaceController().persistWorkspace(...args);}
+function restoreWorkspace(...args){return getWorkspaceController().restoreWorkspace(...args);}
+function recordWorkspaceEdit(...args){return getWorkspaceController().recordWorkspaceEdit(...args);}
+function queuePreviewRefresh(...args){return getWorkspaceController().queuePreviewRefresh(...args);}
+function renderCardPreview(...args){return getWorkspaceController().renderCardPreview(...args);}
+function renderWorkspace(...args){return getWorkspaceController().renderWorkspace(...args);}
+function navigateWorkspace(...args){return getWorkspaceController().navigateWorkspace(...args);}
+function setWorkspaceCollapsed(...args){return getWorkspaceController().setWorkspaceCollapsed(...args);}
+function initWorkspace(...args){return getWorkspaceController().initWorkspace(...args);}
+function selectNode(...args){return getWorkspaceController().selectNode(...args);}
+function cleanupDetail(...args){return getWorkspaceController().cleanupDetail(...args);}
+function renderDetail(...args){return getWorkspaceController().renderDetail(...args);}
 
 function bindRenderedCardLinks(root) { return bindCardLinks(root,{resolveInternalCardTarget,selectNode,els,showTooltip,hideTooltip}); }
 
-function scheduleDetailContentHeightAdjust(){windowManager?.clampAll();}
+function scheduleDetailContentHeightAdjust(){getWorkspaceController().windowManager?.clampAll();}
 
 function runWysiwygCommand(command,value=null){ document.execCommand(command,false,value); }
 function buildEditableHtmlTable(rows){return buildPastedTable(rows,escapeHtml);}
@@ -789,7 +715,7 @@ function insertHtmlAtCurrentSelection(html){
   if (!html) return;
   document.execCommand('insertHTML', false, html);
 }
-function mountCardEditor(nodeId,root){return mountEditorController(nodeId,root,{state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS,updateDetailField,editorToMarkdown,bindRenderedCardLinks,runWysiwygCommand,extractTableRowsFromHtml,extractTableRowsFromPlainText,insertHtmlAtCurrentSelection,buildEditableHtmlTable,getTypeLabelByKey,deleteCard,selectNode,showTooltip,hideTooltip,normalizeLinkKey,extractInternalLinks,workspaceButton,editorContextJump,editorViews});}
+function mountCardEditor(nodeId,root){return mountEditorController(nodeId,root,{state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS,updateDetailField,editorToMarkdown,bindRenderedCardLinks,runWysiwygCommand,extractTableRowsFromHtml,extractTableRowsFromPlainText,insertHtmlAtCurrentSelection,buildEditableHtmlTable,getTypeLabelByKey,deleteCard,selectNode,showTooltip,hideTooltip,normalizeLinkKey,extractInternalLinks,workspaceButton,editorContextJump:getWorkspaceController().editorContextJump,editorViews:getWorkspaceController().editorViews});}
 
 function openCardModal(nodeId) {
       const node = state.nodeMap.get(nodeId);
@@ -861,12 +787,12 @@ function openCardModal(nodeId) {
     }
 
     function showTooltip(event,d){
-      clearTimeout(previewTimer);
-      if(!d||previewId===d.id)return;
-      const id=d.id;previewTimer=setTimeout(()=>{previewTimer=null;renderCardPreview(id);},200);
+      clearTimeout(getWorkspaceController().previewTimer);
+      if(!d||getWorkspaceController().previewId===d.id)return;
+      const id=d.id;getWorkspaceController().previewTimer=setTimeout(()=>{getWorkspaceController().previewTimer=null;renderCardPreview(id);},200);
     }
     function moveTooltip(event){return;}
-    function hideTooltip(){clearTimeout(previewTimer);previewTimer=null;els.tooltip?.classList.remove('show');}
+    function hideTooltip(){clearTimeout(getWorkspaceController().previewTimer);getWorkspaceController().previewTimer=null;els.tooltip?.classList.remove('show');}
 
     const cardDialogs = createCardDialogs({els,state,matchesQuery,getAllNeighborCount,applyFiltersAndRender,stripLeadingTitleHeading,getBodyAfterMeta,escapeHtml,selectNode});
     function performTopbarSearch(...args) { return cardDialogs.performTopbarSearch(...args); }
@@ -914,7 +840,7 @@ function openCardModal(nodeId) {
       state.gLinks.selectAll('*').remove();
       state.gNodes.selectAll('*').remove();
       state.gArrows.selectAll('*').remove();
-      workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};renderWorkspace();
+      getWorkspaceController().workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};renderWorkspace();
     }
 
     async function readFilesFromInput(fileList) {
@@ -1287,7 +1213,7 @@ function openCardModal(nodeId) {
         else{node.x=state.width/2;node.y=state.height/2;arrangeLocalGraph(node,{isNew:true});saveLayout([node]);}
       }
       updateGroups();applyFiltersAndRender();updateStats();
-      previewCache.delete(id);windowManager?.refreshTitle(id);refreshOpenEditors();if(previewId)queuePreviewRefresh();
+      getWorkspaceController().previewCache.delete(id);getWorkspaceController().windowManager?.refreshTitle(id);refreshOpenEditors();if(getWorkspaceController().previewId)queuePreviewRefresh();
       renderWorkspace();persistWorkspace();return true;
     }
     function recoveryCardSummary(container,heading,value,key){
@@ -1612,11 +1538,11 @@ function openCardModal(nodeId) {
       updateStats();
       updateCenterChip();
       hideTooltip();
-      windowManager?.close(node.id);
-      for(const key of ['recent','edited','favorites','history'])workspace[key]=workspace[key].filter(id=>id!==node.id);
-      workspace.cursor=workspace.history.length-1;
-      if(workspace.active===node.id)workspace.active=null;
-      if(previewId===node.id){previewId=null;workspace.preview=null;els.detailPanel.innerHTML='<div class="empty">卡片已移至垃圾桶。</div>';}
+      getWorkspaceController().windowManager?.close(node.id);
+      for(const key of ['recent','edited','favorites','history'])getWorkspaceController().workspace[key]=getWorkspaceController().workspace[key].filter(id=>id!==node.id);
+      getWorkspaceController().workspace.cursor=getWorkspaceController().workspace.history.length-1;
+      if(getWorkspaceController().workspace.active===node.id)getWorkspaceController().workspace.active=null;
+      if(getWorkspaceController().previewId===node.id){getWorkspaceController().previewId=null;getWorkspaceController().workspace.preview=null;els.detailPanel.innerHTML='<div class="empty">卡片已移至垃圾桶。</div>';}
       graphSelection.delete(node.id);refreshGraphSelection();renderWorkspace();persistWorkspace();
       alert(moved.marked?'卡片已移至垃圾桶，可於設定面板復原。':'卡片已移除，備份仍保留；垃圾桶狀態標記更新失敗。');
     }
@@ -1734,7 +1660,7 @@ function openCardModal(nodeId) {
           try{const pulled=await metadataSync.pull();applyCloudMetadata(pulled.data);}
           catch(error){console.warn('雲端工作區讀取失敗，使用本機資料',error);}
         }
-        if (!workspace.active) openCardListModal();
+        if (!getWorkspaceController().workspace.active) openCardListModal();
       } catch (error) {
         console.error('讀取 Firebase 卡片庫失敗：', error);
         const message = error?.message || String(error);
@@ -1817,7 +1743,7 @@ function updateSyncStatus(s=metadataSync?.status()){
   document.getElementById('flushCloudSyncBtn').disabled=!ready||!s.enabled||s.running;
 }
 function backupLocalMetadata(){
-  const backup={positions:Object.fromEntries(readLayout()),view:getJSON(localViewKey(),null),workspace:getJSON(workspaceKey(),workspace),bookmarks:localBookmarks(),sync:metadataSync.exportState(),createdAt:new Date().toISOString()};
+  const backup={positions:Object.fromEntries(readLayout()),view:getJSON(localViewKey(),null),workspace:getJSON(workspaceKey(),getWorkspaceController().workspace),bookmarks:localBookmarks(),sync:metadataSync.exportState(),createdAt:new Date().toISOString()};
   const backupKey=syncStorageKey+':backup';
   if(!putJSON(backupKey,backup))throw Error('無法建立本機配置備份，為避免遺失資料已中止。');
   return backup;
@@ -1831,7 +1757,7 @@ function applyCloudMetadata(data){
     }
     saveLayout(state.nodes);applyFiltersAndRender();
     if(data.workspace?.shared){
-      const local={...workspace,windows:windowManager.snapshot()};
+      const local={...getWorkspaceController().workspace,windows:getWorkspaceController().windowManager.snapshot()};
       restoreWorkspace(mergeWorkspace(local,data.workspace.shared,id=>typeof id==='string'&&state.nodeMap.has(id)));
     }
     if(data.view?.shared)applyGraphView(data.view.shared);
@@ -1842,7 +1768,7 @@ function applyCloudMetadata(data){
 function seedCloudMetadata(){
   for(const n of state.nodes)if(hasPosition(n))metadataSync.stage('positions',String(n.firebaseKey),[n.x,n.y]);
   const view=currentGraphView();if(view)metadataSync.stage('view','shared',view);
-  metadataSync.stage('workspace','shared',sharedWorkspace({...workspace,windows:windowManager.snapshot()}));
+  metadataSync.stage('workspace','shared',sharedWorkspace({...getWorkspaceController().workspace,windows:getWorkspaceController().windowManager.snapshot()}));
   for(const [id,b] of Object.entries(localBookmarks()))metadataSync.stage('bookmarks',id,b);
   metadataSync.commitStages();
 }
@@ -1894,7 +1820,7 @@ function initMetadataSync(){
   document.getElementById('pullCloudSyncBtn').addEventListener('click',pullMetadata);
   document.getElementById('flushCloudSyncBtn').addEventListener('click',flushMetadata);
   document.getElementById('exportSyncBackupBtn').addEventListener('click',()=>{
-    try{const backup=getJSON(syncStorageKey+':backup',null);const current={positions:Object.fromEntries(readLayout()),view:getJSON(localViewKey(),null),workspace:{...workspace,windows:windowManager.snapshot()},bookmarks:localBookmarks(),sync:metadataSync.exportState()};downloadRecoveryJSON({previousBackup:backup,current},'card-workspace-backup');}catch(e){alert(e.message);}
+    try{const backup=getJSON(syncStorageKey+':backup',null);const current={positions:Object.fromEntries(readLayout()),view:getJSON(localViewKey(),null),workspace:{...getWorkspaceController().workspace,windows:getWorkspaceController().windowManager.snapshot()},bookmarks:localBookmarks(),sync:metadataSync.exportState()};downloadRecoveryJSON({previousBackup:backup,current},'card-workspace-backup');}catch(e){alert(e.message);}
   });
   document.getElementById('addViewBookmarkBtn').addEventListener('click',addViewBookmark);
   window.addEventListener('online',()=>{if(canSync()&&metadataSync.status().ready)metadataSync.schedule();});
