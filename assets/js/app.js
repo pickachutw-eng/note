@@ -1,3 +1,6 @@
+import {createController as create_zip_export} from './data/zip-export.js';
+import {createController as create_markdown_import} from './data/markdown-import.js';
+import {createController as create_firebase_codec} from './data/firebase-codec.js';
 import {createShellController} from './ui/shell-controller.js';
 import {createWorkspaceController} from './ui/workspace-controller.js';
 import { mountCardEditor as mountEditorController } from './ui/editor-controller.js';
@@ -844,66 +847,10 @@ function openCardModal(nodeId) {
       getWorkspaceController().workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};renderWorkspace();
     }
 
-    async function readFilesFromInput(fileList) {
-      if(recoveryBusy||syncBusy||syncSuspended)return;
-      if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
-      try {
-        const mdFiles = [...fileList].filter(file => file.name.toLowerCase().endsWith('.md'));
-        cleanupDetail();
-        els.detailPanel.innerHTML = `<div class="empty">正在讀取 ${mdFiles.length} 張 Markdown 卡片……</div>`;
-        if (!mdFiles.length) {
-          cleanupDetail();
-          els.detailPanel.innerHTML = '<div class="empty">沒有讀到 .md 卡片檔案。請確認選取的是包含 Markdown 卡片的資料夾。</div>';
-          return;
-        }
-        const results = await Promise.all(mdFiles.map(file => readFileAsText(file).then(content => ({
-          name: file.name,
-          webkitRelativePath: file.webkitRelativePath || file.name,
-          content,
-        }))));
-        const ids=new Map(), titles=new Map();
-        for(const f of results){
-          const id=extractCardId(f.content,f.name), title=extractTitle(f.content,f.name);
-          ids.set(id,(ids.get(id)||0)+1);titles.set(title,(titles.get(title)||0)+1);
-        }
-        const duplicates=[...ids].filter(([,count])=>count>1);
-        if(duplicates.length){alert('匯入中止：發現 '+duplicates.length+' 組重複卡片 ID。請先修正來源資料。');return;}
-        const duplicateTitles=[...titles].filter(([,count])=>count>1).length;
-        const metadataFiles=[...fileList].filter(f=>/\.(json|csv|canvas)$/i.test(f.name));
-        const folder = results[0].webkitRelativePath.split('/')[0];
-        const summary='匯入預檢：'+results.length+' 張 Markdown 卡片；'+duplicateTitles+' 組重複標題；'+metadataFiles.length+' 個可能的結構資料檔。\n此階段只讀取 Markdown，不還原白板座標或連線，也不寫入 Firebase。\n是否繼續載入本機預覽？';
-        if(!confirm(summary))return;
-        if(confirm('是否將 Markdown 子資料夾轉成群組？這不代表已還原 Heptabase Section。')){
-          for(const f of results){
-            const parts=f.webkitRelativePath.split('/').slice(1,-1);
-            if(parts.length&&!parseMetaValue(f.content,'groups')){
-              f.content=setMetaValue(f.content,'groups',JSON.stringify([parts.join('/')]));
-            }
-          }
-        }
-        firebaseLibraryLoaded=false;
-        parseCards(results, 'cardMapLayout:v1:folder:' + folder);
-        restoreWorkspace();restoreLocalView();renderBookmarks();updateSyncStatus();
-        if (!results.length) {
-          cleanupDetail();
-          els.detailPanel.innerHTML = '<div class="empty">沒有可載入的卡片。</div>';
-        }
-      } catch (error) {
-        console.error('讀取卡片失敗：', error);
-        cleanupDetail();
-        els.detailPanel.innerHTML = `<div class="empty">讀取卡片時發生錯誤：${escapeHtml(error?.message || String(error))}</div>`;
-        alert(`讀取卡片時發生錯誤：${error?.message || error}`);
-      }
-    }
-
-    function readFileAsText(file) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = reject;
-        reader.readAsText(file, 'utf-8');
-      });
-    }
+    let markdown_importInstance;
+    function get_markdown_import(){return markdown_importInstance ??= create_markdown_import({getBusy:()=>recoveryBusy||syncBusy||syncSuspended,getPendingCount:()=>pendingCardSaves.size,setFirebaseLibraryLoaded:value=>{firebaseLibraryLoaded=value;},cleanupDetail,els,extractCardId,extractTitle,parseMetaValue,setMetaValue,parseCards,restoreWorkspace,restoreLocalView,renderBookmarks,updateSyncStatus,escapeHtml});}
+    function readFilesFromInput(...args){return get_markdown_import().readFilesFromInput(...args);}
+    function readFileAsText(...args){return get_markdown_import().readFileAsText(...args);}
 
     function syncLocalDepthInputs(fromRange = true) {
       const value = fromRange ? els.localDepth.value : els.localDepthValue.value;
@@ -1548,81 +1495,12 @@ function openCardModal(nodeId) {
       alert(moved.marked?'卡片已移至垃圾桶，可於設定面板復原。':'卡片已移除，備份仍保留；垃圾桶狀態標記更新失敗。');
     }
 
-    function normalizeCardTypeForMarkdown(type = '') {
-      const raw = String(type || '').trim();
-      const map = {
-        concept: '概念卡',
-        source: '資料卡',
-        question: '問題卡',
-        judgment: '判斷卡',
-        '概念卡': '概念卡',
-        '資料卡': '資料卡',
-        '問題卡': '問題卡',
-        '判斷卡': '判斷卡',
-      };
-      return map[raw] || raw || '概念卡';
-    }
-
-    function normalizeFirebaseDataToList(data) {
-      if (!data) return [];
-      if (Array.isArray(data)) {
-        return data.filter(Boolean).map((value, index) => ({ key: String(index), value }));
-      }
-      if (data.cards && typeof data.cards === 'object') {
-        return normalizeFirebaseDataToList(data.cards);
-      }
-      return Object.entries(data).map(([key, value]) => ({ key, value }));
-    }
-
-    function buildMarkdownFromFirebaseCard(card, key) {
-      const value = (card && typeof card === 'object') ? card : { content: String(card || '') };
-      const id = String(pickFirstValue(value, ['id', 'cardId', '_id'], key)).trim() || key;
-      const type = normalizeCardTypeForMarkdown(pickFirstValue(value, ['type', 'cardType'], '概念卡'));
-      const domain = String(pickFirstValue(value, ['domain', '領域', 'field', 'category', 'folder'], 'firebase')).trim() || 'firebase';
-      const status = String(pickFirstValue(value, ['status', 'state', '確認狀態'], '')).trim();
-      const createdAt = String(pickFirstValue(value, ['noteCreatedAt', 'createdAt', 'createdDate', 'date', '生成日期', '筆記生成日期'], '')).trim();
-      const raw = String(pickFirstValue(value, ['rawContent', 'markdown', 'md'], '') || '').replace(/\r\n?/g, '\n');
-      const body = String(pickFirstValue(value, ['content', 'body', 'text', '正文'], '') || '').replace(/\r\n?/g, '\n');
-      const fallbackTitle = normalizeTitle(id) || '未命名卡片';
-      const firebaseTitle = normalizeTitle(String(pickFirstValue(value, ['title', 'name', 'cardTitle'], '') || ''));
-      const makeMeta = () => '---\n' + 'id: ' + id + '\n' + 'type: ' + type + '\n' + 'domain: ' + domain + '\n' + 'status: ' + status + '\n' + 'noteCreatedAt: ' + createdAt + '\n' + 'createdAt: ' + createdAt + '\n' + '---\n';
-      const hasH1 = text => !!extractFirstMarkdownH1(text);
-      const hasFrontmatter = text => /^---[\s\S]*?---\n?/m.test(String(text || ''));
-      const rawH1 = extractFirstMarkdownH1(raw);
-      const bodyH1 = extractFirstMarkdownH1(body);
-
-      // 標題判定原則：優先採用 Markdown 本文自己的 H1。
-      // 若 rawContent 的 H1 看起來只是舊 title 欄位產生的殘留，而 content/body 有另一個 H1，改採 content/body。
-      if (bodyH1 && (!rawH1 || (firebaseTitle && rawH1 === firebaseTitle && bodyH1 !== rawH1))) {
-        const meta = hasFrontmatter(raw) ? (raw.match(/^---[\s\S]*?---\n?/m)?.[0] || makeMeta()) : makeMeta();
-        return meta + body.trim();
-      }
-
-      if (raw.trim()) {
-        if (hasH1(raw) && hasFrontmatter(raw)) return raw.trim();
-        if (hasH1(raw)) return makeMeta() + raw.trim();
-        return makeMeta() + '# ' + fallbackTitle + '\n\n' + raw.trim();
-      }
-
-      if (bodyH1) return makeMeta() + body.trim();
-      return makeMeta() + '# ' + fallbackTitle + '\n\n' + body.trim();
-    }
-
-    function normalizeFirebaseCards(data) {
-      return normalizeFirebaseDataToList(data).map(({ key, value }) => {
-        const card = (value && typeof value === 'object') ? value : { content: String(value || '') };
-        const domain = String(pickFirstValue(card, ['domain', '領域', 'field', 'category', 'folder'], 'firebase')).trim() || 'firebase';
-        const content = buildMarkdownFromFirebaseCard(card, key);
-        const displayTitle = extractTitle(content, String(pickFirstValue(card, ['id', 'cardId', '_id'], key)).trim() || key);
-        return {
-          name: `${displayTitle}.md`,
-          webkitRelativePath: `${domain}/${displayTitle}.md`,
-          content,
-          firebaseKey: key,
-          firebaseOriginal: card,
-        };
-      });
-    }
+    let firebase_codecInstance;
+    function get_firebase_codec(){return firebase_codecInstance ??= create_firebase_codec({pickFirstValue,normalizeTitle,extractFirstMarkdownH1,extractTitle});}
+    function normalizeCardTypeForMarkdown(...args){return get_firebase_codec().normalizeCardTypeForMarkdown(...args);}
+    function normalizeFirebaseDataToList(...args){return get_firebase_codec().normalizeFirebaseDataToList(...args);}
+    function buildMarkdownFromFirebaseCard(...args){return get_firebase_codec().buildMarkdownFromFirebaseCard(...args);}
+    function normalizeFirebaseCards(...args){return get_firebase_codec().normalizeFirebaseCards(...args);}
 
     async function loadFirebaseCards() {
       if(recoveryBusy||syncBusy||syncSuspended)return;
@@ -1828,60 +1706,10 @@ function initMetadataSync(){
   updateSyncStatus();renderBookmarks();
 }
 
-    function formatExportDate(now = new Date()) {
-      const pad = (num) => String(num).padStart(2, '0');
-      return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    }
-
-    async function exportFirebaseCardsZip() {
-      const btn = els.exportFirebaseZipBtn;
-      if (!btn) return;
-      const oldText = btn.textContent;
-
-      try {
-        if (!window.JSZip) throw new Error('JSZip 尚未載入，請重新整理頁面後再試。');
-        btn.disabled = true;
-        btn.textContent = '匯出中…';
-
-        const db = getFirebaseDatabase();
-        const snapshot = await db.ref(FIREBASE_CARDS_PATH).once('value');
-        const data = snapshot.val();
-        const files = normalizeFirebaseCards(data);
-        if (!files.length) {
-          alert(`Firebase 路徑 /${FIREBASE_CARDS_PATH} 沒有可匯出的卡片資料。`);
-          return;
-        }
-
-        const zip = new window.JSZip();
-        files.forEach((file) => {
-          const safePath = String(file.webkitRelativePath || file.name || 'untitled.md')
-            .replace(/^\/+/, '')
-            .replace(/\.\.(\/|\\)/g, '')
-            .trim() || 'untitled.md';
-          zip.file(safePath, String(file.content || ''), { binary: false });
-        });
-
-        const blob = await zip.generateAsync({ type: 'blob' });
-        const timestamp = formatExportDate();
-        const fileName = `firebase-cards-${timestamp}.zip`;
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = fileName;
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        URL.revokeObjectURL(url);
-
-        alert(`已匯出 ${files.length} 張卡片為 ${fileName}`);
-      } catch (error) {
-        console.error('匯出 Firebase 卡片 ZIP 失敗：', error);
-        alert(`匯出 Firebase 卡片 ZIP 失敗：${error?.message || error}`);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = oldText;
-      }
-    }
+    let zip_exportInstance;
+    function get_zip_export(){return zip_exportInstance ??= create_zip_export({els,getFirebaseDatabase,FIREBASE_CARDS_PATH,normalizeFirebaseCards});}
+    function formatExportDate(...args){return get_zip_export().formatExportDate(...args);}
+    function exportFirebaseCardsZip(...args){return get_zip_export().exportFirebaseCardsZip(...args);}
 
     function escapeHtml(str = '') {
       return str
