@@ -1520,7 +1520,7 @@ function openCardModal(nodeId) {
       }
 
       removeCard(state, node.id);
-      previewCache.delete(node.id);refreshOpenEditors();
+      getWorkspaceController().previewCache.delete(node.id);refreshOpenEditors();
       saveLayout([], node);
       state.links = state.links.filter(link => sourceId(link) !== node.id && targetId(link) !== node.id);
       state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
