@@ -19,6 +19,7 @@ export function extractInternalLinks(content) {
       const markdownLinkMatches = [...text.matchAll(/\[([^\[\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(?:\s+"[^"\n]*")?\)/gi)];
       markdownLinkMatches.forEach(m => {
         const href = String(m[2] || '').replace(/^<|>$/g,'').replace(/\\([()])/g, '$1').split('#')[0].trim();
+        if (/^(?:https?:)?\/\//i.test(href)) return;
         const fileName = href.split('/').pop() || '';
         const value = normalizeTitle(safeDecode(fileName));
         if (value) links.push(value);

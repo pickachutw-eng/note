@@ -15,3 +15,6 @@ test('index preserves exact lookup and first matching alias',()=>{
 test('supported reference formats are deduplicated',()=>{
  assert.deepEqual(extractInternalLinks('[A](./A.md) [B.md] [[A]] [[C#section|label]]'),['A','B','C']);
 });
+test('external Markdown files do not create graph edges',()=>{
+ assert.deepEqual(extractInternalLinks('[web](https://example.org/page.md) [card](./local.md)'),['local']);
+});

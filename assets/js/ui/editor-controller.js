@@ -1,3 +1,4 @@
+import {bindEditorWebLinks} from './web-links.js';
 import {renderEditorMarkup} from './editor-markup.js';
 import {bindEditorTitle,rankMentionCards} from './editor-events.js';
 export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS,updateDetailField,editorToMarkdown,bindRenderedCardLinks,runWysiwygCommand,extractTableRowsFromHtml,extractTableRowsFromPlainText,insertHtmlAtCurrentSelection,buildEditableHtmlTable,getTypeLabelByKey,deleteCard,selectNode,showTooltip,hideTooltip,normalizeLinkKey,extractInternalLinks,workspaceButton,editorContextJump,editorViews}) {
@@ -120,6 +121,7 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
     contentPreview.setAttribute('contenteditable','true');
     contentPreview.classList.add('wysiwyg-editing');
     bindRenderedCardLinks(contentPreview);
+    bindEditorWebLinks(contentPreview);
     lastEditorHtml=contentPreview.innerHTML;
   }
   const modeBtn=root.querySelector('[data-editor-id="markdownMode"]');

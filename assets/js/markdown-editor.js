@@ -15,6 +15,7 @@ function inline(n){
   if(n.classList?.contains('internal-card-link'))return attr(n,'data-md-source')||'[['+(attr(n,'data-target')||n.textContent.replace(/^\[|\]$/g,''))+']]';
   if(t==='br')return '\n';
   if(t==='img')return '!['+esc(attr(n,'alt')).replace(/[\[\]]/g,'\\$&')+']('+url(attr(n,'src'))+title(attr(n,'title'))+')';
+  if(t==='a' && n.hasAttribute?.('data-bare-url'))return n.textContent;
   if(t==='a')return '['+inside()+']('+url(attr(n,'href'))+title(attr(n,'title'))+')';
   if(t==='code'){
     const s=String(n.textContent||''),d='\x60'.repeat(1+Math.max(0,...(s.match(/\x60+/g)||[]).map(x=>x.length)));

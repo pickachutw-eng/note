@@ -1,3 +1,4 @@
+import {linkWebText} from './web-links.js';
 export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,escapeAttr,escapeRegExp}) {
     let markdownItRenderer = null;
 
@@ -22,6 +23,11 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
         }
         s.pos=end+2;return true;
       });
+      md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+        const token = tokens[index];
+        if (token.markup === 'linkify' && /^https?:/i.test(token.attrGet('href'))) token.attrSet('data-bare-url', '');
+        return renderer.renderToken(tokens, index, options);
+      };
       md.renderer.rules.table_open = () => '<div class="md-table-wrap"><table class="md-table">';
       md.renderer.rules.table_close = () => '</table></div>';
       markdownItRenderer = md;
@@ -38,7 +44,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
           console.warn('markdown-it 渲染失敗，改用內建簡易渲染器：', error);
         }
       }
-      return renderMarkdownFallback(normalized);
+      return enhanceRenderedMarkdownLinks(renderMarkdownFallback(normalized));
     }
 
     function extractMarkdownTables(content = '') {
@@ -79,7 +85,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
 
     function getMarkdownCardTargetFromHref(href = '') {
       const cleanHref = String(href || '').replace(/\\([()])/g, '$1').split('#')[0].trim();
-      if (!cleanHref || !/\.md$/i.test(cleanHref)) return '';
+      if (/^(?:https?:)?\/\//i.test(cleanHref) || !cleanHref || !/\.md$/i.test(cleanHref)) return '';
       const fileName = cleanHref.split('/').pop() || '';
       if (!fileName) return '';
       try {
@@ -126,6 +132,12 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
       template.innerHTML = html;
 
       template.content.querySelectorAll('a[href]').forEach(anchor => {
+        if (anchor.hasAttribute('data-bare-url') && anchor.childNodes.length === 1 &&
+            anchor.firstChild.nodeType === Node.TEXT_NODE && /^(https?:\/\/|www\.)/i.test(anchor.textContent)) {
+          linkWebText(anchor.firstChild);
+          return;
+        }
+        anchor.removeAttribute('data-bare-url');
         const target = getMarkdownCardTargetFromHref(anchor.getAttribute('href') || '');
         if (target) {
           const href=anchor.getAttribute('href')||'',label=anchor.textContent||target;
@@ -150,6 +162,14 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
       while (walker.nextNode()) linkedTextNodes.push(walker.currentNode);
       linkedTextNodes.forEach(replaceWikiLinksInTextNode);
 
+      // Also handle URLs next to CJK text and the built-in fallback renderer.
+      const urls = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (urls.nextNode()) {
+        const node = urls.currentNode;
+        if (/https?:\/\/|www\./i.test(node.data) && !node.parentElement?.closest('a')) nodes.push(node);
+      }
+      nodes.forEach(node => linkWebText(node));
       return template.innerHTML;
     }
 
@@ -294,6 +314,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
       out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
       out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
       out = out.replace(/\[([^\[\]\n]+)\]\((.+?\.md(?:#.+?)?)\)/gi, (_, label, href) => {
+        if (/^https?:\/\//i.test(href)) return `<a href="${href.replace(/"/g, '&quot;')}">${label}</a>`;
         const cleanHref = String(href || '').replace(/\\([()])/g, '$1').split('#')[0].trim();
         const fileName = cleanHref.split('/').pop() || '';
         const target = normalizeTitle(safeDecode(fileName));

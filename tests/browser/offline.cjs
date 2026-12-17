@@ -29,7 +29,7 @@ async function run() {
       'markdown-it@': path.resolve(path.dirname(require.resolve('markdown-it')), 'markdown-it.min.js'),
       'jszip@': path.resolve(path.dirname(require.resolve('jszip')), '../dist/jszip.min.js'),
     };
-    await page.route('**/*', (route) => {
+    await page.context().route('**/*', (route) => {
       const url = new URL(route.request().url());
       if (
         url.hostname === 'localhost' &&
@@ -42,7 +42,14 @@ async function run() {
     });
     await page.addInitScript(() => {
       const records = {
-        cards: { alpha: { id: 'alpha', content: '[[Beta]]' }, beta: { id: 'beta', content: 'sample' } },
+        cards: {
+          alpha: { id: 'alpha', content: '[[Beta]]' },
+          beta: {
+            id: 'beta',
+            content:
+              '網址：https://example.org/a?q=1&b=2。 [File](https://example.org/file.md) `https://example.org/code`',
+          },
+        },
         cards_trash: {},
       };
       window.writes = [];
@@ -80,15 +87,36 @@ async function run() {
       };
     });
     await page.goto('http://localhost/index.html');
+    await page.locator('#cardListResults tbody tr').last().click();
+    const beta = page.locator('[data-editor-id="detailContentPreview"]').first();
+    const links = beta.locator('a');
+    assert.equal(await links.count(), 2);
+    assert.equal(await links.last().getAttribute('href'), 'https://example.org/file.md');
+    const opened = page.waitForEvent('popup');
+    await links.first().click();
+    const popup = await opened;
+    await popup.waitForLoadState();
+    assert.equal(popup.url(), 'https://example.org/a?q=1&b=2');
+    assert.equal(await popup.evaluate(() => window.opener), null);
+    await popup.close();
+    await page.getByRole('button', { name: '關閉卡片', exact: true }).click();
+    await page.evaluate(() => document.getElementById('cardListBtn').click());
     await page.locator('#cardListResults tbody tr').first().click();
     assert.equal(await page.locator('g.node').count(), 2);
     const editor = page.locator('[data-editor-id="detailContentPreview"]').first();
     await editor.click();
     await page.keyboard.press('Control+a');
     await page.keyboard.type('changed');
+    await page.keyboard.type(' https://example.org/test_a ');
+    assert.equal(await editor.locator('a').getAttribute('href'), 'https://example.org/test_a');
+    await page.keyboard.insertText("參考：https://example.org/second。");
+    assert.equal(await editor.locator("a").last().getAttribute("href"), "https://example.org/second");
     await editor.blur();
     await page.waitForFunction(() => window.writes.length === 1);
-    assert.match(await page.evaluate(() => window.writes[0].rawContent), /changed/);
+    assert.match(
+      await page.evaluate(() => window.writes[0].rawContent),
+      /changed https:\/\/example.org\/test_a/,
+    );
     await page.evaluate(() => document.getElementById('openDraftsBtn').click());
     const close = page.locator('#cardRecoveryDialog[open] [data-recovery-close]');
     await close.click();
