@@ -9,3 +9,8 @@ test('legacy metadata survives and images do not add graph links',async()=>{
  assert.deepEqual(extractInternalLinks(text),['uuid','B']);
  assert.equal((await sha256('abc')).slice(0,8),'ba7816bf');
 });
+import {attachmentHTML} from '../assets/js/ui/attachments.js';
+test('image markup defers media and escapes names',()=>{
+ const html=attachmentHTML('data:image/png;base64,YQ==','<a>',s=>s.replaceAll('<','&lt;'));
+ assert.ok(!html.includes('<img')&&!html.includes('<a>'));assert.match(html,/aria-expanded="false"/);
+});

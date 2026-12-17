@@ -10,6 +10,7 @@ function inline(n){
   if(n.nodeType===3)return esc(n.nodeValue);
   if(n.nodeType!==1)return '';
   const t=tag(n),inside=()=>children(n).map(inline).join('');
+  if(n.classList?.contains('note-image'))return attr(n,'data-source');
   // Chromium can retain a link span when its entire label is replaced.
   if(n.classList?.contains('internal-card-link') && n.dataset?.renderedText != null && n.textContent !== n.dataset.renderedText) return inside();
   if(n.classList?.contains('internal-card-link'))return attr(n,'data-md-source')||'[['+(attr(n,'data-target')||n.textContent.replace(/^\[|\]$/g,''))+']]';

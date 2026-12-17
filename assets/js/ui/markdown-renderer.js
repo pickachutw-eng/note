@@ -1,3 +1,4 @@
+import {attachmentHTML} from './attachments.js';
 import {linkWebText} from './web-links.js';
 export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,escapeAttr,escapeRegExp}) {
     let markdownItRenderer = null;
@@ -23,6 +24,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
         }
         s.pos=end+2;return true;
       });
+      md.renderer.rules.image = (tokens,i) => {const t=tokens[i];return attachmentHTML(t.attrGet("src"),t.content,escapeHtml)};
       md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
         const token = tokens[index];
         if (token.markup === 'linkify' && /^https?:/i.test(token.attrGet('href'))) token.attrSet('data-bare-url', '');
