@@ -10,6 +10,8 @@ function inline(n){
   if(n.nodeType===3)return esc(n.nodeValue);
   if(n.nodeType!==1)return '';
   const t=tag(n),inside=()=>children(n).map(inline).join('');
+  // Chromium can retain a link span when its entire label is replaced.
+  if(n.classList?.contains('internal-card-link') && n.dataset?.renderedText != null && n.textContent !== n.dataset.renderedText) return inside();
   if(n.classList?.contains('internal-card-link'))return attr(n,'data-md-source')||'[['+(attr(n,'data-target')||n.textContent.replace(/^\[|\]$/g,''))+']]';
   if(t==='br')return '\n';
   if(t==='img')return '!['+esc(attr(n,'alt')).replace(/[\[\]]/g,'\\$&')+']('+url(attr(n,'src'))+title(attr(n,'title'))+')';

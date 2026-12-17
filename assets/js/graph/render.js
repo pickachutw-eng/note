@@ -1,4 +1,4 @@
-export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,resolveLinksToActiveNodes,buildDisplayLinks,getLinkEndpoints,getArrowPoints,renderSpatialGroups,graphSelection,graphMoveHistory,getLayoutStorageKey,saveLayout,renderGraph,captureGlobalSnapshot,renderMinimapSnapshot,getNodeSymbolPath,getNodeRadius,nodeIsHighlighted,getNodeColor,getNodeOpacity,getNodeStrokeWidth,refreshGraphSelection,selectNode,showTooltip,hideTooltip,truncateLabel,updateMinimapViewport}) {
+export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,resolveLinksToActiveNodes,buildDisplayLinks,getLinkEndpoints,getArrowPoints,renderSpatialGroups,graphSelection,saveLayout,renderGraph,captureGlobalSnapshot,renderMinimapSnapshot,getNodeSymbolPath,getNodeRadius,nodeIsHighlighted,getNodeColor,getNodeOpacity,getNodeStrokeWidth,refreshGraphSelection,selectNode,showTooltip,hideTooltip,truncateLabel,updateMinimapViewport}) {
       const nodes = state.activeNodes;
       const links = state.activeLinks;
       const activeNodeMap = new Map(nodes.map(n => [n.id, n]));
@@ -58,8 +58,6 @@ export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,re
           if (dragFrame) cancelAnimationFrame(dragFrame);
           flushDrag();
           if(dragGroup.some(p=>p.x!==p.node.x||p.y!==p.node.y)) {
-            graphMoveHistory.push({key:getLayoutStorageKey(),positions:dragGroup.map(p=>[p.node.id,p.x,p.y])});
-            if(graphMoveHistory.length>50)graphMoveHistory.shift();
             saveLayout(dragGroup.map(p=>p.node));renderGraph();
             if(state.minimap.visible){captureGlobalSnapshot();renderMinimapSnapshot();}
           }

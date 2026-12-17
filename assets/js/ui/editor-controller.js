@@ -9,7 +9,7 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
     return ()=>lifecycle.abort();
   }
 
-  const {raw,typeKey,domainRaw,timeRaw,displayH1Title,bodyHtml,incomingNodes,incomingHtml} = renderEditorMarkup(node,root,{state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS});
+  const {raw,displayH1Title} = renderEditorMarkup(node,root,{state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS});
 
   const currentNodeId = node.id;
 
@@ -18,8 +18,6 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
   const contentInput = root.querySelector('[data-editor-id="detailContentInput"]');
   const contentPreview = root.querySelector('[data-editor-id="detailContentPreview"]');
   const contentEditorPanel = root.querySelector('[data-editor-id="detailContentEditorPanel"]');
-  const contentEditBtn = root.querySelector('[data-editor-id="contentEditBtn"]');
-  const contentPreviewBtn = root.querySelector('[data-editor-id="contentPreviewBtn"]');
   let lastEditorHtml=contentPreview?.innerHTML;
   let savedBody=editableBody(raw,displayH1Title),sourceMode=false,composing=false;
   contentInput.value=savedBody;
@@ -115,28 +113,6 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
     const sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(savedWysiwygRange);
-  };
-  const showContentEditor = () => {
-    if (!contentInput || !contentPreview || !contentEditorPanel) return;
-    if (contentPreview.querySelector('.empty')) contentPreview.innerHTML = '<p></p>';
-    ensureFloatingToolbarLayer();
-    hideFloatingToolbar();
-    contentPreview.setAttribute('contenteditable','true');
-    contentPreview.classList.add('wysiwyg-editing');
-    if (contentEditBtn) contentEditBtn.style.display='none';
-    if (contentPreviewBtn) contentPreviewBtn.style.display='inline-flex';
-    contentPreview.focus(); 
-  };
-  const hideContentEditor = () => {
-    if (!contentInput || !contentPreview || !contentEditorPanel) return;
-    syncWysiwygToMarkdown();
-    contentPreview.setAttribute('contenteditable','false');
-    contentPreview.classList.remove('wysiwyg-editing');
-    hideFloatingToolbar();
-    contentPreview.innerHTML = renderMarkdown(contentInput.value) || '<div class=\"empty\">目前沒有卡片內容。</div>';
-    bindRenderedCardLinks(contentPreview);
-    if (contentEditBtn) contentEditBtn.style.display='inline-flex';
-    if (contentPreviewBtn) contentPreviewBtn.style.display='none'; 
   };
   // 點選卡片後，內容區直接處於可編輯狀態；不再區分「編輯／完成」按鈕。
   if (contentPreview) {

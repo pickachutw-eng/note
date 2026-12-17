@@ -1,1797 +1,460 @@
-import {createController as create_zip_export} from './data/zip-export.js';
-import {createController as create_markdown_import} from './data/markdown-import.js';
-import {createController as create_firebase_codec} from './data/firebase-codec.js';
-import {createShellController} from './ui/shell-controller.js';
-import {createWorkspaceController} from './ui/workspace-controller.js';
-import { mountCardEditor as mountEditorController } from './ui/editor-controller.js';
-import { workspaceButton, renderPreviewView, renderWorkspaceView } from './ui/workspace-view.js';
-import { bindRenderedCardLinks as bindCardLinks } from './ui/card-links.js';
-import { createMarkdownRenderer } from './ui/markdown-renderer.js';
-import { createCardDialogs } from './ui/card-dialogs.js';
-import { buildEditableHtmlTable as buildPastedTable, extractTableRowsFromHtml, extractTableRowsFromPlainText } from './ui/table-paste.js';
-import { createMinimap } from './graph/minimap.js';
-import { renderGraphModule } from './graph/render.js';
-import { setupGraphContextMenuNativeListenersModule } from './graph/gestures.js';
-import { getLinkEndpoints as linkEndpoints, getArrowPoints as arrowPoints } from './graph/geometry.js';
-import { initializeGraphView } from './graph/view.js';
-import { applyTypeDynamics, createConceptRepelForce as makeConceptRepelForce } from './graph/forces.js';
-import { arrangeWholeGraph as runWholeLayout, arrangeLocalGraph as runLocalLayout } from './graph/layout.js';
-import { buildLocalGraph as selectLocalGraph, buildDisplayLinks, hasPosition, getStableAngleFromId } from './graph/graph-model.js';
-import {cardFromFile,createCardModel} from './core/card-model.js';
-import {writeDraft,draftKeys as listDraftKeys,removeMatchingDraft} from './data/draft-store.js';
-import { createPersistence } from './data/persistence.js';
-import { getFirebaseDatabase as openFirebaseDatabase, escapeFirebaseKey, makeTimestampId } from './data/firebase.js';
-import { replaceCards, addCard, removeCard, changeCardId } from './core/card-store.js';
-import { buildInitialLinks, renameLinkEndpoints, rebuildLinkState as rebuildGraphLinks, updateOutgoingLinks as updateGraphLinks } from './core/link-engine.js';
-import { normalizeTitle, normalizeLinkKey, extractInternalLinks, createCardIndex, dedupeLinks, sourceId, targetId } from './core/card-index.js';
-import { createAuthController, migrateLegacyDrafts } from './auth.js';
-import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
-import { els } from './dom.js';
+import { createCardFields, escapeRegExp } from './core/card-fields.js';
+import { createGraphController } from './graph/controller.js';
+import { createSpatialGroups } from './graph/groups.js';
+import { createCardSaves } from './data/card-saves.js';
+import { createRecoveryController } from './data/recovery-controller.js';
+import { createCardActions } from './core/card-actions.js';
+import { createMetadataController } from './data/metadata-controller.js';
+import { createLibraryController } from './data/library-controller.js';
+import { createAuthGate } from './ui/auth-controller.js';
+import { createWorkspaceController } from './ui/workspace-controller.js';
 import { state } from './state.js';
+import { els } from './dom.js';
+import { createRenderCache, editableBody, editorToMarkdown, safeDecode } from './markdown-editor.js?v=1.3.7';
+import { sharedWorkspace } from './workspace-sync.js?v=1.4.4.1';
 import { createWindowManager } from './window-manager.js?v=1.4.4.1';
-import {createMetadataSync,validPosition,validView,captureView,viewTransform,sharedWorkspace,mergeWorkspace} from './workspace-sync.js?v=1.4.4.1';
-import {sameRecord,validKey,assertKey,compareWrite,moveToTrash,restoreTrash,validDraft,readLocalDrafts} from './card-recovery.js?v=1.3.7';
-import {editorToMarkdown,splitFrontmatter,editableBody,replaceBody,createRenderCache,replaceMeta,safeDecode} from './markdown-editor.js?v=1.3.7';
-
-// Group paths are stored in card frontmatter; legacy domains remain readable.
-const groupPathCache = new WeakMap();
-function cardGroupPaths(node) {
-  const raw = node.rawContent || '';
-  const legacyDomain = node.firebaseOriginal?.domain;
-  const cached = groupPathCache.get(node);
-  if (cached && cached.raw === raw && cached.legacyDomain === legacyDomain) return cached.paths;
-  const paths = parseCardGroupPaths(node);
-  groupPathCache.set(node, {raw, legacyDomain, paths});
-  return paths;
-}
-function parseCardGroupPaths(node) {
-  const raw = node.rawContent || '';
-  const stored = parseMetaValue(raw, 'groups');
-  if (stored) {
-    try { const paths = JSON.parse(stored); if (Array.isArray(paths)) return paths.filter(p => typeof p === 'string' && p.trim()); } catch (_) {}
-  }
-  const legacy = parseMetaValue(raw, 'domain') || node.firebaseOriginal?.domain || '';
-  return legacy && legacy !== 'firebase' && legacy !== 'root' ? [legacy] : [];
-}
-function buildGroupIndex(nodes = state.nodes) {
-  const index = new Map();
-  for (const node of nodes) {
-    const paths = cardGroupPaths(node);
-    const explicit = !!parseMetaValue(node.rawContent || '', 'groups');
-    const configs = readGroupConfigs(node);
-    for (const path of paths) {
-      const parts = path.split('/');
-      for (let i = 1; i <= parts.length; i++) {
-        const key = parts.slice(0,i).join('/');
-        if (!index.has(key)) index.set(key,{members:new Set(),primary:[],legacy:false,owner:null});
-        const entry = index.get(key);
-        entry.members.add(node);
-        if (key === path && !explicit) entry.legacy = true;
-        if (entry.owner === null && configs[key]) entry.owner = configs[key];
-      }
-    }
-    if (paths[0]) index.get(paths[0]).primary.push(node);
-  }
-  return index;
-}
-function groupConfig(path, index = buildGroupIndex()) {
-  const entry = index.get(path);
-  return {color:'#6496dc',visible:path.includes('/') || !entry?.legacy,...entry?.owner};
-}
-const groupConfigCache = new WeakMap();
-function readGroupConfigs(node) {
-  const raw = node.rawContent || '';
-  const cached = groupConfigCache.get(node);
-  if (cached && cached.raw === raw) return {...cached.config};
-  let config = {};
-  try { config = JSON.parse(parseMetaValue(raw,'groupConfig')) || {}; } catch (_) {}
-  groupConfigCache.set(node, {raw, config});
-  return {...config};
-}
-function allGroupPaths(){
-  return [...buildGroupIndex().keys()].sort();
-}
-function belongsToGroup(n,path){return cardGroupPaths(n).some(p=>p===path||p.startsWith(path+'/'));}
-function editSpatialGroup(path, selected = []) {
-  if(recoveryBusy)return;
-  const dialog=document.createElement('dialog');
-  dialog.className='recovery-dialog spatial-group-dialog';
-  const heading=document.createElement('h3');heading.textContent=path?'編輯群組':'建立／加入群組';
-  const form=document.createElement('form');form.method='dialog';
-  const name=document.createElement('input');name.placeholder='群組名稱，例如 政治學/國際關係';name.value=path||'';name.required=true;name.setAttribute('aria-label','群組名稱');
-  const list=document.createElement('datalist');list.id='spatial-group-names';for(const p of allGroupPaths()){const o=document.createElement('option');o.value=p;list.append(o);}name.setAttribute('list',list.id);
-  const color=document.createElement('input');color.type='color';color.value=path?groupConfig(path).color:'#6496dc';color.setAttribute('aria-label','群組顏色');
-  const actions=document.createElement('div');actions.className='spatial-group-actions';
-  const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b;};
-  const save=document.createElement('button');save.type='submit';save.textContent='儲存';
-  actions.append(button('取消',()=>dialog.close()),save);
-  if(path){name.readOnly=true;actions.prepend(button('解散',()=>{if(!confirm('移除群組歸屬，不刪除卡片？'))return;for(const n of state.nodes.filter(n=>cardGroupPaths(n).includes(path)))updateDetailField(n.id,'groups',cardGroupPaths(n).filter(p=>p!==path).join('；'));dialog.close();}));}
-  form.append(name,list,color,actions);dialog.append(heading,form);
-  form.addEventListener('submit',event=>{
-    event.preventDefault();const p=name.value.split('/').map(x=>x.trim()).filter(Boolean).join('/');
-    if(!p||/[；;]/.test(p))return;
-    const members=path?[...(buildGroupIndex().get(path)?.members || [])]:selected;
-    if(!members.length)return;
-    for(const n of members){
-      if(!path)updateDetailField(n.id,'groups',[p,...cardGroupPaths(n).filter(x=>x!==p)].join('；'));
-      const configs=readGroupConfigs(n);configs[p]={color:color.value,strength:0,visible:true};
-      n.rawContent=setMetaValue(n.rawContent,'groupConfig',JSON.stringify(configs));scheduleFirebaseCardSave(n);
-    }
-    dialog.close();renderGraph();
+import { renderPreviewView, renderWorkspaceView, workspaceButton } from './ui/workspace-view.js';
+import { bindRenderedCardLinks as bindCardLinks } from './ui/card-links.js';
+import {
+  buildEditableHtmlTable as buildPastedTable,
+  extractTableRowsFromHtml,
+  extractTableRowsFromPlainText,
+} from './ui/table-paste.js';
+import { mountCardEditor as mountEditorController } from './ui/editor-controller.js';
+import { normalizeLinkKey, extractInternalLinks, normalizeTitle } from './core/card-index.js';
+import { createCardDialogs } from './ui/card-dialogs.js';
+import { createMarkdownRenderer } from './ui/markdown-renderer.js';
+import { getFirebaseDatabase as openFirebaseDatabase } from './data/firebase.js';
+import { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } from './config.js';
+import { createShellController } from './ui/shell-controller.js';
+const firebaseLayoutKey =
+  'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
+const draftPrefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
+const archiveDraftPrefix =
+  'cardMapDraftArchive:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
+const trashPath = String(FIREBASE_CARDS_PATH).replace(/\/+$/, '') + '_trash';
+const session = {
+  firebaseLayoutKey,
+  layoutStorageKey: firebaseLayoutKey,
+  draftPrefix,
+  archiveDraftPrefix,
+  syncStorageKey: 'cardMapSync:v1:' + firebaseLayoutKey,
+  authController: null,
+  metadataSync: null,
+  syncApplying: false,
+  syncBusy: false,
+  syncSuspended: false,
+  recoveryBusy: false,
+  firebaseLibraryLoaded: false,
+};
+// Forward callbacks are invoked by events only after every controller is wired.
+const {
+  extractFirstMarkdownH1,
+  extractTitle,
+  extractCardId,
+  getBodyAfterMeta,
+  stripLeadingTitleHeading,
+  parseMetaValue,
+  cardParsers,
+  pickFirstValue,
+  DETAIL_TYPE_OPTIONS,
+  getTypeLabelByKey,
+  getTypeKeyByLabel,
+  buildOptions,
+  setMetaValue,
+  setLeadingTitle,
+  setBodyContent,
+} = createCardFields({ escapeAttr, escapeHtml });
+const {
+  initGraph,
+  handleResize,
+  getVisibleLinks,
+  getAllNeighborCount,
+  readLayout,
+  saveLayout,
+  layoutRadius,
+  arrangeLocalGraph,
+  restoreGraphLayout,
+  computeGroup,
+  updateGroups,
+  updateStats,
+  cardIndex,
+  refreshExactCardIndex,
+  resolveInternalCardTarget,
+  applyFiltersAndRender,
+  matchesQuery,
+  graphSelection,
+  refreshGraphSelection,
+  initGraphTools,
+  renderGraph,
+  focusNode,
+  updateCenterChip,
+  updateModeChip,
+  setGraphMode,
+  showTooltip,
+  hideTooltip,
+  syncLocalDepthInputs,
+  applyForceSettings,
+  resetForceSettings,
+} = createGraphController({
+  rememberGraphView: (...args) => rememberGraphView(...args),
+  createCardAtGraphPoint: (...args) => createCardAtGraphPoint(...args),
+  session,
+  updateDetailField: (...args) => updateDetailField(...args),
+  cardGroupPaths: (...args) => cardGroupPaths(...args),
+  scheduleDetailContentHeightAdjust,
+  canSync: (...args) => canSync(...args),
+  renderSpatialGroups: (...args) => renderSpatialGroups(...args),
+  selectNode,
+  getWorkspaceController,
+  renderCardPreview,
+});
+const { cardGroupPaths, renderSpatialGroups } = createSpatialGroups({
+  parseMetaValue,
+  session,
+  updateDetailField: (...args) => updateDetailField(...args),
+  setMetaValue,
+  scheduleFirebaseCardSave: (...args) => scheduleFirebaseCardSave(...args),
+  renderGraph,
+  layoutRadius,
+  saveLayout,
+});
+const { pendingCardSaves, queueCardSave, refreshSaveStatus, scheduleFirebaseCardSave, initSaveStatus } =
+  createCardSaves({
+    extractTitle,
+    refreshExactCardIndex,
+    getTypeLabelByKey,
+    parseMetaValue,
+    cardGroupPaths,
+    stripLeadingTitleHeading,
+    getBodyAfterMeta,
+    getFirebaseDatabase,
+    session,
+    recordWorkspaceEdit,
+    openRecoveryDialog: (...args) => openRecoveryDialog(...args),
   });
-  dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();name.focus();
-}
-function renderSpatialGroups(nodes) {
-  const buckets = new Map();
-  const index = buildGroupIndex();
-  const configs = new Map();
-  const configFor = key => { if (!configs.has(key)) configs.set(key, groupConfig(key,index)); return configs.get(key); };
-  for (const n of nodes) {
-    const key = cardGroupPaths(n)[0];
-    if (!key || !hasPosition(n) || !configFor(key).visible) continue;
-    if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key).push(n);
-  }
-  const groups = [...buckets].map(([key,members]) => {
-    const x = d3.min(members,n=>n.x-layoutRadius(n))-24;
-    const y = d3.min(members,n=>n.y-layoutRadius(n))-38;
-    return {key,members,x,y,w:d3.max(members,n=>n.x+layoutRadius(n))+24-x,h:d3.max(members,n=>n.y+layoutRadius(n))+24-y};
+const { downloadRecoveryJSON, withRecoveryLock, openRecoveryDialog, initRecoveryDialog } =
+  createRecoveryController({
+    session,
+    refreshSaveStatus,
+    pendingCardSaves,
+    normalizeFirebaseCards: (...args) => normalizeFirebaseCards(...args),
+    cardParsers,
+    computeGroup,
+    rebuildLinkState: (...args) => rebuildLinkState(...args),
+    saveLayout,
+    arrangeLocalGraph,
+    updateGroups,
+    applyFiltersAndRender,
+    updateStats,
+    getWorkspaceController,
+    refreshOpenEditors,
+    queuePreviewRefresh,
+    renderWorkspace,
+    persistWorkspace,
+    queueCardSave,
+    getFirebaseDatabase,
+    extractTitle,
+    trashPath,
   });
-  const sel = state.gGroups.selectAll('g.spatial-group').data(groups,d=>d.key).join(enter=>{
-    const g=enter.append('g').attr('class','spatial-group');
-    g.append('rect').attr('rx',18).attr('fill','rgba(100,150,220,0.08)').attr('stroke','rgba(140,180,240,0.35)').attr('pointer-events','none');
-    g.append('text').attr('fill','#a9c8ef').attr('font-size',13).attr('pointer-events','none');
-    return g;
+const { createCardAtGraphPoint, rebuildLinkState, updateDetailField, deleteCard } = createCardActions({
+  session,
+  getTypeLabelByKey,
+  getBodyAfterMeta,
+  computeGroup,
+  arrangeLocalGraph,
+  updateGroups,
+  applyFiltersAndRender,
+  updateStats,
+  updateCenterChip,
+  selectNode,
+  focusNode,
+  scheduleFirebaseCardSave,
+  refreshExactCardIndex,
+  cardIndex,
+  getVisibleLinks,
+  extractFirstMarkdownH1,
+  setLeadingTitle,
+  parseMetaValue,
+  setMetaValue,
+  cardGroupPaths,
+  setBodyContent,
+  extractTitle,
+  renderGraph,
+  renderDetail,
+  pendingCardSaves,
+  withRecoveryLock,
+  getFirebaseDatabase,
+  trashPath,
+  getWorkspaceController,
+  refreshOpenEditors,
+  saveLayout,
+  hideTooltip,
+  graphSelection,
+  refreshGraphSelection,
+  renderWorkspace,
+  persistWorkspace,
+});
+const {
+  canSync,
+  rememberGraphView,
+  restoreLocalView,
+  renderBookmarks,
+  updateSyncStatus,
+  applyCloudMetadata,
+  initMetadataSync,
+} = createMetadataController({
+  session,
+  applyFiltersAndRender,
+  closeSidebar,
+  readLayout,
+  workspaceKey,
+  getWorkspaceController,
+  saveLayout,
+  restoreWorkspace,
+  pendingCardSaves,
+  getFirebaseDatabase,
+  downloadRecoveryJSON,
+});
+const { clearAll, readFilesFromInput, normalizeFirebaseCards, loadFirebaseCards, exportFirebaseCardsZip } =
+  createLibraryController({
+    session,
+    graphSelection,
+    cardParsers,
+    computeGroup,
+    getVisibleLinks,
+    refreshExactCardIndex,
+    restoreGraphLayout,
+    applyFiltersAndRender,
+    updateStats,
+    renderDetail,
+    pendingCardSaves,
+    cleanupDetail,
+    updateCenterChip,
+    updateModeChip,
+    getWorkspaceController,
+    renderWorkspace,
+    extractCardId,
+    extractTitle,
+    parseMetaValue,
+    setMetaValue,
+    restoreWorkspace,
+    restoreLocalView,
+    renderBookmarks,
+    updateSyncStatus,
+    escapeHtml,
+    pickFirstValue,
+    extractFirstMarkdownH1,
+    getFirebaseDatabase,
+    applyCloudMetadata,
+    openCardListModal,
   });
-  sel.select('text').on('contextmenu.group',(event,d)=>{event.preventDefault();event.stopPropagation();editSpatialGroup(d.key);});
-  sel.select('rect').attr('fill',d=>configFor(d.key).color+'18').attr('stroke',d=>configFor(d.key).color+'88').attr('x',d=>d.x).attr('y',d=>d.y).attr('width',d=>d.w).attr('height',d=>d.h);
-  sel.select('text').attr('x',d=>d.x+12).attr('y',d=>d.y+18).text(d=>d.key).attr('pointer-events','all').style('cursor','move').on('dblclick.group', (event,d)=>{event.stopPropagation();editSpatialGroup(d.key);}).call(d3.drag()
-    .on('drag',(event,d)=>{for(const n of (index.get(d.key)?.primary || [])){n.x+=event.dx;n.y+=event.dy;}state.gNodes.selectAll('g.node').attr('transform',n=>'translate('+n.x+','+n.y+')');renderSpatialGroups(nodes);})
-    .on('end',(event,d)=>{saveLayout(index.get(d.key)?.primary || []);renderGraph();}));
+const { initIntegratedAuth } = createAuthGate({
+  session,
+  pendingCardSaves,
+  initMetadataSync,
+  loadFirebaseCards,
+});
+
+let workspaceControllerInstance;
+function getWorkspaceController() {
+  return (workspaceControllerInstance ??= createWorkspaceController({
+    state,
+    els,
+    createRenderCache,
+    renderMarkdown,
+    canSync,
+    sharedWorkspace,
+    extractFirstMarkdownH1,
+    editableBody,
+    getTypeLabelByKey,
+    parseMetaValue,
+    bindRenderedCardLinks,
+    handleResize,
+    createWindowManager,
+    mountCardEditor,
+    renderPreviewView,
+    renderWorkspaceView,
+    getLayoutStorageKey: () => session.layoutStorageKey,
+    getMetadataSync: () => session.metadataSync,
+  }));
 }
-function initGraph() {
-      initializeGraphView({d3,state,resizeGraph,showMinimap,hideMinimapSoon,rememberGraphView,updateMinimapViewport});
-      setupGraphContextMenuNativeListeners();
-      document.addEventListener('pointerdown', handleGlobalPointerDownForGraphMenu);
-      document.addEventListener('contextmenu', handleGlobalContextMenuForGraphMenu, true);
-      document.addEventListener('keydown', handleGlobalKeydownForGraphMenu);
-      els.newCardFromMapBtn?.addEventListener('click', async () => {
-        const point = state.rightClickMenu.point;
-        hideGraphContextMenu();
-        if (point) await createCardAtGraphPoint(point);
-      });
-      window.addEventListener('resize', handleResize);
-    }
-
-    function setupGraphContextMenuNativeListeners() { return setupGraphContextMenuNativeListenersModule({state,d3,graphSelection,refreshGraphSelection,hideTooltip,hideGraphContextMenu,getGraphPointFromClient,showGraphContextMenu}); }
-
-    function getGraphPointFromClient(event) {
-      const svgNode = state.svg?.node?.();
-      if (!svgNode) return { x: state.width / 2, y: state.height / 2 };
-      const rect = svgNode.getBoundingClientRect();
-      const x = event.clientX - rect.left;
-      const y = event.clientY - rect.top;
-      return screenToGraphPoint(x, y);
-    }
-
-    function screenToGraphPoint(x, y) {
-      const transform = d3.zoomTransform(state.svg.node());
-      const [gx, gy] = transform.invert([x, y]);
-      return { x: gx, y: gy };
-    }
-
-    function showGraphContextMenu(event, graphPoint) {
-      if (!els.graphContextMenu || !els.newCardFromMapBtn) return;
-      const wrap = document.getElementById('graphWrap');
-      const rect = wrap.getBoundingClientRect();
-      const menu = els.graphContextMenu;
-      let groupButton = menu.querySelector('[data-create-group]');
-      if (!groupButton) {
-        groupButton = document.createElement('button');
-        groupButton.type = 'button';
-        groupButton.dataset.createGroup = '1';
-        groupButton.textContent = '建立／加入群組';
-        groupButton.addEventListener('click', () => {
-          hideGraphContextMenu();
-          if (recoveryBusy || !graphSelection.size) return;
-          const name = prompt('群組路徑（例如 政治學/國際關係）');
-          if (!name) return;
-          const path = name.split('/').map(x=>x.trim()).filter(Boolean).join('/');
-          if (!path || /[；;]/.test(path)) return;
-          const selected = [...graphSelection].map(id=>state.nodeMap.get(id)).filter(Boolean);
-          for (const n of selected) updateDetailField(n.id,'groups',[path,...cardGroupPaths(n).filter(p=>p!==path)].join('；'));
-        });
-        menu.append(groupButton);
-      }
-      groupButton.hidden = !graphSelection.size;
-      menu.classList.remove('hidden');
-      menu.setAttribute('aria-hidden', 'false');
-      const menuW = menu.offsetWidth || 132;
-      const menuH = menu.offsetHeight || 46;
-      const left = Math.min(Math.max(event.clientX - rect.left, 8), Math.max(8, rect.width - menuW - 8));
-      const top = Math.min(Math.max(event.clientY - rect.top, 8), Math.max(8, rect.height - menuH - 8));
-      menu.style.left = left + 'px';
-      menu.style.top = top + 'px';
-      state.rightClickMenu.point = graphPoint;
-    }
-
-    function hideGraphContextMenu() {
-      if (!els.graphContextMenu) return;
-      els.graphContextMenu.classList.add('hidden');
-      els.graphContextMenu.setAttribute('aria-hidden', 'true');
-    }
-
-    function handleGlobalPointerDownForGraphMenu(event) {
-      if (!els.graphContextMenu || els.graphContextMenu.classList.contains('hidden')) return;
-      if (els.graphContextMenu.contains(event.target)) return;
-      hideGraphContextMenu();
-    }
-
-    function handleGlobalContextMenuForGraphMenu(event) {
-      if (!els.graphContextMenu || els.graphContextMenu.classList.contains('hidden')) return;
-      if (els.graphContextMenu.contains(event.target)) return;
-      if (document.getElementById('graphWrap')?.contains(event.target)) return;
-      hideGraphContextMenu();
-    }
-
-    function handleGlobalKeydownForGraphMenu(event) {
-      if (event.key === 'Escape') hideGraphContextMenu();
-    }
-
-    function handleResize() {
-      resizeGraph();
-      scheduleDetailContentHeightAdjust();
-    }
-
-    function resizeGraph() {
-      const wrap = document.getElementById('graphWrap');
-      state.width = wrap.clientWidth;
-      state.height = wrap.clientHeight;
-      state.svg.attr('viewBox', `0 0 ${state.width} ${state.height}`);
-    }
-
-
-
-    
-
-
-function extractFirstMarkdownH1(content) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n');
-      if (!normalized.trim()) return '';
-      const withoutLeadingYaml = normalized.replace(/^---[\s\S]*?---\s*/m, '');
-      const fromWhole = withoutLeadingYaml.match(/^#(?!#)\s+(.+?)\s*#?\s*$/m);
-      if (fromWhole) return normalizeTitle(fromWhole[1]);
-      const body = getBodyAfterMeta(normalized).trim();
-      const fromBody = body.match(/^#(?!#)\s+(.+?)\s*#?\s*$/m);
-      if (fromBody) return normalizeTitle(fromBody[1]);
-      return '';
-    }
-
-    function extractTitle(content, fallbackName) {
-      // 地圖節點標題一律以 Markdown 內容中的第一個 H1（# 標題）為準；
-      // 不讀取 YAML / Firebase 的 title、name、cardTitle 欄位。
-      return extractFirstMarkdownH1(content) || normalizeTitle(fallbackName);
-    }
-
-    function extractCardId(content, fallbackId) {
-      const fmId = content.match(/^---[\s\S]*?\bid:\s*(.+?)\s*$/m);
-      if (fmId) {
-        return fmId[1].replace(/^['"]|['"]$/g, '').trim();
-      }
-      return normalizeTitle(fallbackId);
-    }
-
-    function extractTags(content) {
-      const frontmatterTags = content.match(/^---[\s\S]*?\btags:\s*([^\n]+)$/m);
-      const tags = new Set();
-      if (frontmatterTags) {
-        frontmatterTags[1]
-          .replace(/[\[\]]/g, '')
-          .split(',')
-          .map(t => t.trim())
-          .filter(Boolean)
-          .forEach(t => tags.add(t.replace(/^#/, '')));
-      }
-      const inline = content.match(/(^|\s)#([\p{L}0-9_\-\/]+)/gu) || [];
-      inline.forEach(m => tags.add(m.trim().replace(/^#/, '')));
-      return [...tags];
-    }
-
-
-
-    function getBodyAfterMeta(content){return splitFrontmatter(content).body.trim();}
-    function stripLeadingTitleHeading(content,title){return editableBody(String(content||'').trim(),title).trim();}
-
-    function parseMetaValue(content,key){
-      const {meta}=splitFrontmatter(content);
-      if(!meta)return '';
-      const line=meta.split('\n').find(line=>new RegExp('^'+escapeRegExp(key)+'[ \t]*:','i').test(line));
-      return line?line.slice(line.indexOf(':')+1).trim().replace(/^['"]|['"]$/g,''):'';
-    }
-
-    function stripFrontmatter(content) {
-      return content.replace(/^---[\s\S]*?---\n?/, '').trim();
-    }
-
-
-function parseCardType(content) {
-  const normalized = String(content || '').replace(/\r\n?/g, '\n');
-
-  // 你的卡片格式不是 YAML frontmatter，而是：
-  // 標題
-  //
-  // type: 資料卡
-  // ...
-  // ---
-  // 正文
-  // 所以這裡直接讀取第一個 --- 之前的 metadata 區塊
-  const metaBlock = normalized.includes('\n---')
-    ? normalized.split('\n---')[0]
-    : normalized.split(/\n#{1,6}\s+/).slice(0, 1)[0] || normalized;
-
-  const typeLine = metaBlock
-    .split('\n')
-    .map(line => line.trim())
-    .find(line => /^type\s*:/i.test(line));
-
-  if (!typeLine) return 'concept';
-
-  const raw = typeLine.replace(/^type\s*:/i, '').trim().replace(/^['"]|['"]$/g, '');
-
-  if (raw === '概念卡') return 'concept';
-  if (raw === '資料卡') return 'source';
-  if (raw === '問題卡') return 'question';
-  if (raw === '判斷卡') return 'judgment';
-
-  return 'concept';
+function refreshOpenEditors(...args) {
+  return getWorkspaceController().refreshOpenEditors(...args);
+}
+function workspaceKey(...args) {
+  return getWorkspaceController().workspaceKey(...args);
+}
+function persistWorkspace(...args) {
+  return getWorkspaceController().persistWorkspace(...args);
+}
+function restoreWorkspace(...args) {
+  return getWorkspaceController().restoreWorkspace(...args);
+}
+function recordWorkspaceEdit(...args) {
+  return getWorkspaceController().recordWorkspaceEdit(...args);
+}
+function queuePreviewRefresh(...args) {
+  return getWorkspaceController().queuePreviewRefresh(...args);
+}
+function renderCardPreview(...args) {
+  return getWorkspaceController().renderCardPreview(...args);
+}
+function renderWorkspace(...args) {
+  return getWorkspaceController().renderWorkspace(...args);
+}
+function initWorkspace(...args) {
+  return getWorkspaceController().initWorkspace(...args);
+}
+function selectNode(...args) {
+  return getWorkspaceController().selectNode(...args);
+}
+function cleanupDetail(...args) {
+  return getWorkspaceController().cleanupDetail(...args);
+}
+function renderDetail(...args) {
+  return getWorkspaceController().renderDetail(...args);
 }
 
-function getVisibleLinks(links, nodeMap) {
-  // 只有問題卡隱藏連線；其他卡片照常顯示由 [[其他卡片]] 建立的連線
-  return links.filter(link => {
-    const s = nodeMap.get(sourceId(link));
-    const t = nodeMap.get(targetId(link));
-    return s?.type !== 'question' && t?.type !== 'question';
-  });
+function bindRenderedCardLinks(root) {
+  return bindCardLinks(root, { resolveInternalCardTarget, selectNode, els, showTooltip, hideTooltip });
 }
 
-function getAllNeighborCount(node) {
-  return (node.neighbors && node.neighbors.size) ? node.neighbors.size : (node.refCount || 0) + (node.citeCount || 0);
+function scheduleDetailContentHeightAdjust() {
+  getWorkspaceController().windowManager?.clampAll();
 }
 
-function getNodeRadiusByType(node) {
-  const degree = getAllNeighborCount(node);
-
-  if (node.type === 'judgment') {
-    // 用明確級距拉開差異，避免多連線判斷卡仍然看起來差不多大
-    if (degree >= 12) return 42;
-    if (degree >= 9) return 36;
-    if (degree >= 6) return 30;
-    if (degree >= 4) return 24;
-    if (degree >= 2) return 18;
-    return 14;
-  }
-
-  switch (node.type) {
-    case 'concept':
-      return 20 + Math.min(16, degree * 1.4);
-    case 'question':
-      return 15 + Math.min(12, degree * 1.1);
-    case 'source':
-      // 資料卡維持較輕的視覺權重，但放大到足以穩定顯示標題。
-      if (degree >= 12) return 28;
-      if (degree >= 9) return 25;
-      if (degree >= 6) return 22;
-      if (degree >= 4) return 19;
-      if (degree >= 2) return 16;
-      return 14;
-    default:
-      return 12 + Math.min(14, degree * 1.2);
-  }
+function runWysiwygCommand(command, value = null) {
+  document.execCommand(command, false, value);
 }
-
-function getNodeStrokeWidth(node) {
-  if (node.type === 'judgment') return 3.2;
-  if (node.type === 'question') return 2.2;
-  if (node.type === 'source') return 1;
-  return 1.4;
+function buildEditableHtmlTable(rows) {
+  return buildPastedTable(rows, escapeHtml);
 }
-
-function getNodeOpacity(node) {
-  if (node.type === 'source') return 0.58;
-  return 1;
-}
-
-function getNodeSymbolPath(node) {
-  const r = getNodeRadiusByType(node);
-  if (node.type === 'question') {
-    return `M 0 ${-r} L ${r} 0 L 0 ${r} L ${-r} 0 Z`;
-  }
-  if (node.type === 'judgment') {
-    return `M ${-r} ${-r} L ${r} ${-r} L ${r} ${r} L ${-r} ${r} Z`;
-  }
-  return null;
-}
-
-function createConceptRepelForce() { return makeConceptRepelForce(d3, getNodeRadiusByType); }
-
-let firebaseLayoutKey = 'cardMapLayout:v1:firebase:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH;
-let layoutStorageKey = firebaseLayoutKey;
-let firebaseLibraryLoaded=false,recoveryBusy=false;
-let metadataSync=null,syncApplying=false,syncBusy=false,syncSuspended=false,syncWorkspaceTimer=null;
-const syncPath=String(FIREBASE_CARDS_PATH).replace(/\/+$/,'')+'_sync/v1';
-let syncStorageKey='cardMapSync:v1:'+firebaseLayoutKey;
-const localViewKey=()=>layoutStorageKey+':view';
-const bookmarkKey=()=>layoutStorageKey+':bookmarks';
-function canSync(){return firebaseLibraryLoaded&&layoutStorageKey===firebaseLayoutKey&&!syncApplying&&!syncSuspended&&metadataSync?.status().enabled;}
-
-let layoutCacheKey = null, layoutCacheRaw = null, layoutCache = null;
-function readLayout() {
-  if (!layoutStorageKey) return new Map();
-  try {
-    const raw = localStorage.getItem(layoutStorageKey) || '{}';
-    if (layoutCacheKey !== layoutStorageKey || layoutCacheRaw !== raw || !layoutCache) {
-      layoutCache = new Map(Object.entries(JSON.parse(raw)));
-      layoutCacheKey = layoutStorageKey;
-      layoutCacheRaw = raw;
-    }
-    return layoutCache;
-  } catch (error) {
-    return new Map();
-  }
-}
-
-function layoutId(node) {
-  return layoutStorageKey === firebaseLayoutKey
-    ? node.firebaseKey
-    : node.id;
-}
-
-function saveLayout(nodes, removedNode = null) {
-  if (!layoutStorageKey) return;
-  try {
-    const positions = readLayout();
-    if (removedNode) positions.delete(layoutId(removedNode));
-    for (const node of nodes) {
-      if (hasPosition(node)) positions.set(layoutId(node), [node.x, node.y]);
-    }
-    const raw = JSON.stringify(Object.fromEntries(positions));
-    localStorage.setItem(layoutStorageKey, raw);
-    layoutCacheKey = layoutStorageKey;
-    layoutCacheRaw = raw;
-    layoutCache = positions;
-  } catch (error) {
-    console.warn('無法儲存卡片地圖位置', error);
-  }
-  if(canSync()){
-    if(removedNode)metadataSync.stage('positions',String(layoutId(removedNode)),null);
-    for(const node of nodes)if(hasPosition(node))metadataSync.stage('positions',String(layoutId(node)),[node.x,node.y]);
-    metadataSync.commitStages();
-  }
-}
-
-
-
-function layoutRadius(node) {
-  const scale = node.type === 'concept' ? state.force.collisionScale * 1.25 : state.force.collisionScale;
-  return getNodeRadius(node) * scale;
-}
-
-function arrangeWholeGraph() {
-  return runWholeLayout({state,d3,resolveLinksToActiveNodes,layoutRadius,createConceptRepelForce,applyTypeDynamics,saveLayout});
-}
-
-function arrangeLocalGraph(node, options) {
-  return runLocalLayout({state,layoutRadius,saveLayout}, node, options);
-}
-
-function restoreGraphLayout() {
-  const saved = readLayout();
-  for (const node of state.nodes) {
-    const position = saved.get(layoutId(node));
-    if (Array.isArray(position) && position.length === 2 && position.every(Number.isFinite)) {
-      [node.x, node.y] = position;
-    }
-  }
-
-  if (!state.nodes.some(hasPosition)) {
-    arrangeWholeGraph();
-    return;
-  }
-
-  for (const node of state.nodes) {
-    if (hasPosition(node)) continue;
-    const neighbors = [...node.neighbors].map(id => state.nodeMap.get(id)).filter(card => card && hasPosition(card));
-    const center = neighbors.length ? neighbors : state.nodes.filter(hasPosition);
-    const x = center.reduce((sum, card) => sum + card.x, 0) / center.length;
-    const y = center.reduce((sum, card) => sum + card.y, 0) / center.length;
-    const angle = getStableAngleFromId(node.id);
-    node.x = x + Math.cos(angle) * state.force.linkDistance;
-    node.y = y + Math.sin(angle) * state.force.linkDistance;
-    arrangeLocalGraph(node, { isNew: true });
-  }
-}
-
-function cardParsers(){return {extractTitle,extractCardId,extractTags,extractInternalLinks,getBodyAfterMeta,parseCardType,parseMetaValue};}
-
-function parseCards(files, storageKey) {
-  layoutStorageKey = storageKey;
-  graphSelection.clear();graphMoveHistory.length=0;
-  const rawCards = files.map(file => cardFromFile(file, cardParsers()));
-
-  const { nodeMap, links } = buildInitialLinks(rawCards);
-  rawCards.forEach(card => { card.group = computeGroup(card, state.groupMode); });
-
-  replaceCards(state, rawCards, nodeMap);
-  state.links = links;
-  state.visibleLinks = getVisibleLinks(state.links, nodeMap);
-  refreshExactCardIndex();
-  state.selectedNodeId = null;
-  state.centerNodeId = null;
-  state.localGraphRootId = null;
-  state.currentMode = 'global';
-
-  restoreGraphLayout();
-  applyFiltersAndRender();
-  updateStats();
-  if (state.selectedNodeId) renderDetail(state.selectedNodeId);
-}
-
-
-
-    function computeGroup(node, mode) {
-      if (mode === 'folder') return node.folder || 'root';
-      if (mode === 'tag') return node.tags[0] || '未標籤';
-      return '全部';
-    }
-
-    function updateGroups() {
-      state.nodes.forEach(node => {
-        node.group = computeGroup(node, state.groupMode);
-      });
-    }
-
-    function updateStats() {
-      const groups = new Set(state.nodes.map(n => n.group));
-      els.statNodes.textContent = String(state.nodes.length);
-      els.statLinks.textContent = String((state.visibleLinks || state.links).length);
-      els.statGroups.textContent = String(groups.size);
-    }
-
-    function getNodeRadius(node) {
-      return getNodeRadiusByType(node);
-    }
-
-    function getNodeColor(node) {
-      if (state.groupMode === 'none') return 'var(--node)';
-      return state.colorScale(node.group);
-    }
-
-    function buildLocalGraph(rootId, depth = 1) { return selectLocalGraph(state, rootId, depth); }
-
-
-
-
-
-    const cardIndex = createCardIndex();
-    function refreshExactCardIndex() { cardIndex.refresh(state.nodes); }
-    function resolveInternalCardTarget(target) { return cardIndex.resolve(target); }
-
-
-
-    function getLinkEndpoints(d) { return linkEndpoints(d, getNodeRadius); }
-    function getArrowPoints(d) { return arrowPoints(d, getNodeRadius); }
-
-    function applyFiltersAndRender() {
-      updateGroups();
-      let baseNodes = state.nodes;
-      let baseLinks = state.links;
-
-      if (state.currentMode === 'local' && state.localGraphRootId) {
-        const depth = Number(els.localDepth.value);
-        const local = buildLocalGraph(state.localGraphRootId, depth);
-        baseNodes = local.nodes;
-        baseLinks = local.links;
-      }
-
-      const q = state.searchQuery.trim().toLowerCase();
-      let finalNodes = baseNodes;
-      let finalLinks = baseLinks;
-      let finalVisibleLinks = getVisibleLinks(baseLinks, state.nodeMap);
-
-      if (q && state.filterMode === 'filter') {
-        const matchedIds = new Set();
-        baseNodes.forEach(node => {
-          if (matchesQuery(node, q)) {
-            matchedIds.add(node.id);
-            node.neighbors.forEach(n => matchedIds.add(n));
-          }
-        });
-        finalNodes = baseNodes.filter(n => matchedIds.has(n.id));
-        finalLinks = baseLinks.filter(l => matchedIds.has(sourceId(l)) && matchedIds.has(targetId(l)));
-        finalVisibleLinks = getVisibleLinks(finalLinks, state.nodeMap);
-      }
-
-      // 保留原始 node 物件，讓全域圖計算出的 x/y 座標可被鄰近網路沿用。
-      state.activeNodes = finalNodes;
-      state.activeLinks = finalLinks;
-      state.activeVisibleLinkKeys = new Set(finalVisibleLinks.map(l => `${sourceId(l)}=>${targetId(l)}`));
-
-      renderGraph();
-      if (state.minimap.visible) {
-        captureGlobalSnapshot();
-        renderMinimapSnapshot();
-      }
-      updateModeChip();
-      updateCenterChip();
-    }
-
-    const searchCache = new WeakMap();
-    function matchesQuery(node, q) {
-      const tags = (node.tags || []).join(' ');
-      let cached = searchCache.get(node);
-      if (!cached || cached.title !== node.title || cached.content !== node.content || cached.folder !== node.folder || cached.tags !== tags) {
-        cached = {title:node.title, content:node.content, folder:node.folder, tags, text:[node.title,node.content,node.folder,tags].join(' ').toLowerCase()};
-        searchCache.set(node,cached);
-      }
-      return cached.text.includes(q)||cardGroupPaths(node).some(p=>p.toLowerCase().includes(q));
-    }
-
-    function nodeIsHighlighted(node) {
-      if (!state.searchQuery.trim()) return true;
-      return matchesQuery(node, state.searchQuery.trim().toLowerCase());
-    }
-
-    function resolveLinksToActiveNodes(links, activeNodeMap) {
-      return links
-        .map(link => {
-          const s = activeNodeMap.get(sourceId(link));
-          const t = activeNodeMap.get(targetId(link));
-          if (!s || !t) return null;
-          return { ...link, source: s, target: t };
-        })
-        .filter(Boolean);
-    }
-
-    const graphSelection = new Set();
-    const graphMoveHistory = [];
-    function refreshGraphSelection() {
-      state.gNodes.selectAll('g.node').classed('multi-selected',d=>graphSelection.has(d.id));
-    }
-    function undoGraphMove() {
-      const entry=graphMoveHistory.pop(); if(!entry || entry.key!==layoutStorageKey)return;
-      const changed=[];
-      for(const [id,x,y] of entry.positions){const n=state.nodeMap.get(id);if(n){n.x=x;n.y=y;changed.push(n);}}
-      saveLayout(changed);renderGraph();
-      if(state.minimap.visible){captureGlobalSnapshot();renderMinimapSnapshot();}
-    }
-    function initGraphTools() {
-      refreshGraphSelection();
-      document.addEventListener('keydown',e=>{if(e.key==='Escape'){graphSelection.clear();refreshGraphSelection();}});
-    }
-
-    function renderGraph() { return renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,resolveLinksToActiveNodes,buildDisplayLinks,getLinkEndpoints,getArrowPoints,renderSpatialGroups,graphSelection,graphMoveHistory,getLayoutStorageKey:()=>layoutStorageKey,saveLayout,renderGraph,captureGlobalSnapshot,renderMinimapSnapshot,getNodeSymbolPath,getNodeRadius,nodeIsHighlighted,getNodeColor,getNodeOpacity,getNodeStrokeWidth,refreshGraphSelection,selectNode,showTooltip,hideTooltip,truncateLabel,updateMinimapViewport}); }
-
-    const {captureGlobalSnapshot,minimapProject,renderMinimapSnapshot,updateMinimapViewport,showMinimap,hideMinimapSoon} = createMinimap({state,els,d3,getNodeRadius,getNodeColor,getNodeOpacity,sourceId,targetId});
-
-    function truncateLabel(text, radius) {
-      const max = radius > 18 ? 12 : radius > 12 ? 8 : 5;
-      return text.length > max ? text.slice(0, max) + '…' : text;
-    }
-
-    function dragEnded(event, node) {
-      if (!Number.isFinite(event.x) || !Number.isFinite(event.y)) return;
-      node.x = event.x;
-      node.y = event.y;
-      saveLayout([node]);
-      renderGraph();
-      if (state.minimap.visible) {
-        captureGlobalSnapshot();
-        renderMinimapSnapshot();
-      }
-    }
-
-    let workspaceControllerInstance;
-function getWorkspaceController(){return workspaceControllerInstance ??= createWorkspaceController({state,els,createRenderCache,renderMarkdown,canSync,sharedWorkspace,extractFirstMarkdownH1,editableBody,getTypeLabelByKey,parseMetaValue,bindRenderedCardLinks,handleResize,createWindowManager,mountCardEditor,renderPreviewView,renderWorkspaceView,getLayoutStorageKey:()=>layoutStorageKey,getMetadataSync:()=>metadataSync});}
-function getPreviewSignature(...args){return getWorkspaceController().getPreviewSignature(...args);}
-function refreshOpenEditors(...args){return getWorkspaceController().refreshOpenEditors(...args);}
-function workspaceKey(...args){return getWorkspaceController().workspaceKey(...args);}
-function persistWorkspace(...args){return getWorkspaceController().persistWorkspace(...args);}
-function restoreWorkspace(...args){return getWorkspaceController().restoreWorkspace(...args);}
-function recordWorkspaceEdit(...args){return getWorkspaceController().recordWorkspaceEdit(...args);}
-function queuePreviewRefresh(...args){return getWorkspaceController().queuePreviewRefresh(...args);}
-function renderCardPreview(...args){return getWorkspaceController().renderCardPreview(...args);}
-function renderWorkspace(...args){return getWorkspaceController().renderWorkspace(...args);}
-function navigateWorkspace(...args){return getWorkspaceController().navigateWorkspace(...args);}
-function setWorkspaceCollapsed(...args){return getWorkspaceController().setWorkspaceCollapsed(...args);}
-function initWorkspace(...args){return getWorkspaceController().initWorkspace(...args);}
-function selectNode(...args){return getWorkspaceController().selectNode(...args);}
-function cleanupDetail(...args){return getWorkspaceController().cleanupDetail(...args);}
-function renderDetail(...args){return getWorkspaceController().renderDetail(...args);}
-
-function bindRenderedCardLinks(root) { return bindCardLinks(root,{resolveInternalCardTarget,selectNode,els,showTooltip,hideTooltip}); }
-
-function scheduleDetailContentHeightAdjust(){getWorkspaceController().windowManager?.clampAll();}
-
-function runWysiwygCommand(command,value=null){ document.execCommand(command,false,value); }
-function buildEditableHtmlTable(rows){return buildPastedTable(rows,escapeHtml);}
-function insertHtmlAtCurrentSelection(html){
+function insertHtmlAtCurrentSelection(html) {
   if (!html) return;
   document.execCommand('insertHTML', false, html);
 }
-function mountCardEditor(nodeId,root){return mountEditorController(nodeId,root,{state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS,updateDetailField,editorToMarkdown,bindRenderedCardLinks,runWysiwygCommand,extractTableRowsFromHtml,extractTableRowsFromPlainText,insertHtmlAtCurrentSelection,buildEditableHtmlTable,getTypeLabelByKey,deleteCard,selectNode,showTooltip,hideTooltip,normalizeLinkKey,extractInternalLinks,workspaceButton,editorContextJump:getWorkspaceController().editorContextJump,editorViews:getWorkspaceController().editorViews});}
-
-function openCardModal(nodeId) {
-      const node = state.nodeMap.get(nodeId);
-      if (!node) return;
-      selectNode(nodeId, false);
-    }
-
-    function focusNode(nodeId) {
-      const node = state.activeNodes.find(n => n.id === nodeId);
-      if (!node || !Number.isFinite(node.x) || !Number.isFinite(node.y)) return;
-      const t = d3.zoomTransform(state.svg.node());
-      const scale = Math.max(0.7, t.k);
-      const x = state.width / 2 - node.x * scale;
-      const y = state.height / 2 - node.y * scale;
-      state.svg.transition().duration(420).call(state.zoom.transform, d3.zoomIdentity.translate(x, y).scale(scale)).on('end.syncView',()=>rememberGraphView());
-    }
-
-    function updateCenterChip() {
-      if (!els.centerChip) return;
-      els.centerChip.textContent = `區域中心：${state.centerNodeId || '未設定'}`;
-    }
-
-    function updateModeChip() {
-      const isLocal = state.currentMode === 'local';
-      const root = state.localGraphRootId ? state.nodeMap.get(state.localGraphRootId) : null;
-      const label = isLocal
-        ? `目前：鄰近網路（${root?.title || state.localGraphRootId || '-'}）`
-        : '目前：全域圖';
-      if (els.modeChipText) {
-        els.modeChipText.textContent = label;
-      } else if (els.modeChip) {
-        els.modeChip.textContent = label;
-      }
-      if (els.graphModeSwitch) {
-        els.graphModeSwitch.checked = isLocal;
-      }
-    }
-
-    function setGraphMode(mode, rootId = state.selectedNodeId) {
-      if (mode === 'local') {
-        const nextRootId = rootId || state.selectedNodeId || state.localGraphRootId;
-        if (!nextRootId || !state.nodeMap.has(nextRootId)) {
-          if (els.graphModeSwitch) els.graphModeSwitch.checked = false;
-          return;
-        }
-        state.currentMode = 'local';
-        state.localGraphRootId = nextRootId;
-      } else {
-        state.currentMode = 'global';
-        state.localGraphRootId = null;
-      }
-      applyFiltersAndRender();rememberGraphView();
-    }
-
-    function getNodePreviewText(node) {
-      if (!node) return '';
-      const raw = node.rawContent || node.content || '';
-      const body = stripLeadingTitleHeading(getBodyAfterMeta(raw), node.title || '');
-      return String(body || '')
-        .replace(/^---[\s\S]*?---\n?/, '')
-        .replace(/```[\s\S]*?```/g, ' ')
-        .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-        .replace(/\[([^\]\n]+)\]\((.+?)\)/g, '$1')
-        .replace(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g, (_, target, alias) => alias || target)
-        .replace(/[#>*_`|~-]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 220);
-    }
-
-    function showTooltip(event,d){
-      clearTimeout(getWorkspaceController().previewTimer);
-      if(!d||getWorkspaceController().previewId===d.id)return;
-      const id=d.id;getWorkspaceController().previewTimer=setTimeout(()=>{getWorkspaceController().previewTimer=null;renderCardPreview(id);},200);
-    }
-    function moveTooltip(event){return;}
-    function hideTooltip(){clearTimeout(getWorkspaceController().previewTimer);getWorkspaceController().previewTimer=null;els.tooltip?.classList.remove('show');}
-
-    const cardDialogs = createCardDialogs({els,state,matchesQuery,getAllNeighborCount,applyFiltersAndRender,stripLeadingTitleHeading,getBodyAfterMeta,escapeHtml,selectNode});
-    function performTopbarSearch(...args) { return cardDialogs.performTopbarSearch(...args); }
-    function closeSearchModal(...args) { return cardDialogs.closeSearchModal(...args); }
-    function getTypeLabel(...args) { return cardDialogs.getTypeLabel(...args); }
-    function openCardListModal(...args) { return cardDialogs.openCardListModal(...args); }
-    function closeCardListModal(...args) { return cardDialogs.closeCardListModal(...args); }
-    function getCardTotalLinkCount(...args) { return cardDialogs.getCardTotalLinkCount(...args); }
-    function openLinkStatsModal(...args) { return cardDialogs.openLinkStatsModal(...args); }
-    function closeLinkStatsModal(...args) { return cardDialogs.closeLinkStatsModal(...args); }
-
-    function clearAll(internal=false) {
-      if(recoveryBusy||syncBusy||(syncSuspended&&internal!==true))return;
-      if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
-      cleanupDetail();
-      firebaseLibraryLoaded=false;
-      layoutStorageKey = firebaseLayoutKey;
-      state.rawCards = [];
-      state.nodes = [];
-      state.links = [];
-      state.visibleLinks = [];
-      state.activeNodes = [];
-      state.activeLinks = [];
-      state.activeVisibleLinkKeys = new Set();
-      state.nodeMap = new Map();
-      refreshExactCardIndex();
-      state.selectedNodeId = null;
-      state.centerNodeId = null;
-      state.localGraphRootId = null;
-      state.currentMode = 'global';
-      state.minimap.snapshotNodes = [];
-      state.minimap.snapshotLinks = [];
-      state.minimap.world = null;
-      state.minimap.visible = false;
-      if (els.minimap) {
-        els.minimap.classList.remove('show');
-        els.minimap.setAttribute('aria-hidden', 'true');
-      }
-      if (els.minimapSvg) d3.select(els.minimapSvg).selectAll('*').remove();
-      updateStats();
-      updateCenterChip();
-      updateModeChip();
-      cleanupDetail();
-      els.detailPanel.innerHTML = '<div class="empty">尚未選取卡片。匯入資料後，點擊圖上的節點即可在右欄查看內容。</div>';
-      state.gLinks.selectAll('*').remove();
-      state.gNodes.selectAll('*').remove();
-      state.gArrows.selectAll('*').remove();
-      getWorkspaceController().workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};renderWorkspace();
-    }
-
-    let markdown_importInstance;
-    function get_markdown_import(){return markdown_importInstance ??= create_markdown_import({getBusy:()=>recoveryBusy||syncBusy||syncSuspended,getPendingCount:()=>pendingCardSaves.size,setFirebaseLibraryLoaded:value=>{firebaseLibraryLoaded=value;},cleanupDetail,els,extractCardId,extractTitle,parseMetaValue,setMetaValue,parseCards,restoreWorkspace,restoreLocalView,renderBookmarks,updateSyncStatus,escapeHtml});}
-    function readFilesFromInput(...args){return get_markdown_import().readFilesFromInput(...args);}
-    function readFileAsText(...args){return get_markdown_import().readFileAsText(...args);}
-
-    function syncLocalDepthInputs(fromRange = true) {
-      const value = fromRange ? els.localDepth.value : els.localDepthValue.value;
-      els.localDepth.value = value;
-      els.localDepthValue.value = value;
-    }
-
-    function applyForceSettings() {
-      state.force.charge = Number(els.chargeRange.value);
-      state.force.linkDistance = Number(els.linkDistanceRange.value);
-      state.force.centerStrength = Number(els.centerForceRange.value);
-      state.force.collisionScale = Number(els.collisionRange.value);
-      arrangeWholeGraph();
-      applyFiltersAndRender();
-    }
-
-    function resetForceSettings() {
-      state.force = { charge: -180, linkDistance: 90, centerStrength: 0.08, collisionScale: 1.6 };
-      els.chargeRange.value = state.force.charge;
-      els.linkDistanceRange.value = state.force.linkDistance;
-      els.centerForceRange.value = state.force.centerStrength;
-      els.collisionRange.value = state.force.collisionScale;
-      arrangeWholeGraph();
-      applyFiltersAndRender();
-    }
-
-    let markdownRendererInstance;
-    function getMarkdownRendererInstance() { return markdownRendererInstance ??= createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,escapeAttr,escapeRegExp}); }
-    function renderMarkdown(...args) { return getMarkdownRendererInstance().renderMarkdown(...args); }
-
-    function getFirebaseDatabase() { return openFirebaseDatabase(window.firebase, FIREBASE_CONFIG, authController?.user); }
-
-    function pickFirstValue(obj, keys, fallback = '') {
-      for (const key of keys) {
-        if (obj && obj[key] !== undefined && obj[key] !== null && String(obj[key]).trim() !== '') {
-          return obj[key];
-        }
-      }
-      return fallback;
-    }
-
-
-    const DETAIL_TYPE_OPTIONS = [
-      { value: 'concept', label: '概念卡' },
-      { value: 'question', label: '問題卡' },
-      { value: 'source', label: '資料卡' },
-      { value: 'judgment', label: '判斷卡' },
-    ];
-    const DETAIL_DOMAIN_OPTIONS = ['自我', '理論', '宇宙', '未來', '事件'];
-
-
-
-
-
-
-    function makeUniqueTimestampId(date = new Date()) {
-      let cursor = new Date(date);
-      let id = makeTimestampId(cursor);
-      while (state.nodeMap.has(id)) {
-        cursor = new Date(cursor.getTime() + 1000);
-        id = makeTimestampId(cursor);
-      }
-      return id;
-    }
-
-    async function createCardAtGraphPoint(point) {
-      if(recoveryBusy)return;
-      const id = makeUniqueTimestampId();
-      const title = '未命名卡片';
-      const type = 'concept';
-      const rawContent = '---\n'
-        + 'id: ' + id + '\n'
-        + 'type: ' + getTypeLabelByKey(type) + '\n'
-        + 'domain: \n'
-        + 'noteCreatedAt: \n'
-        + 'createdAt: \n'
-        + '---\n'
-        + '# ' + title + '\n\n';
-      const node = createCardModel({
-        id,
-        title,
-        folder: '',
-        path: title + '.md',
-        firebaseKey: escapeFirebaseKey(id),
-        firebaseOriginal: null,
-        tags: [],
-        rawContent,
-        content: getBodyAfterMeta(rawContent),
-        type,
-        links: [],
-        x: Number.isFinite(point?.x) ? point.x : state.width / 2,
-        y: Number.isFinite(point?.y) ? point.y : state.height / 2,
-      });
-      node.group = computeGroup(node, state.groupMode);
-
-      addCard(state, node);
-      state.selectedNodeId = node.id;
-      state.centerNodeId = node.id;
-      state.currentMode = 'global';
-      state.localGraphRootId = null;
-      if (els.graphModeSwitch) els.graphModeSwitch.checked = false;
-
-      rebuildLinkState();
-      arrangeLocalGraph(node, { isNew: true });
-      updateGroups();
-      applyFiltersAndRender();
-      updateStats();
-      updateCenterChip();
-      selectNode(node.id);
-      focusNode(node.id);
-
-      scheduleFirebaseCardSave(node,0);
-    }
-
-    function getTypeLabelByKey(typeKey = '') {
-      return state.typeConfig[typeKey]?.label || DETAIL_TYPE_OPTIONS.find(item => item.value === typeKey)?.label || typeKey || '概念卡';
-    }
-
-    function getTypeKeyByLabel(label = '') {
-      const raw = String(label || '').trim();
-      const found = DETAIL_TYPE_OPTIONS.find(item => item.value === raw || item.label === raw);
-      return found?.value || 'concept';
-    }
-
-    function buildOptions(options, currentValue) {
-      const values = new Set(options.map(option => typeof option === 'string' ? option : option.value));
-      const normalizedOptions = [...options];
-      if (currentValue && !values.has(currentValue)) normalizedOptions.unshift(currentValue);
-      return normalizedOptions.map(option => {
-        const value = typeof option === 'string' ? option : option.value;
-        const label = typeof option === 'string' ? option : option.label;
-        return `<option value="${escapeAttr(value)}" ${value === currentValue ? 'selected' : ''}>${escapeHtml(label)}</option>`;
-      }).join('');
-    }
-
-    function setMetaValue(content,key,value){return replaceMeta(content,key,value);}
-
-    function setLeadingTitle(content, title) {
-      const normalized = String(content || '').replace(/\r\n?/g, '\n');
-      const safeTitle = String(title || '').trim() || '未命名卡片';
-      if (/^#\s+.+$/m.test(normalized)) {
-        return normalized.replace(/^#\s+.+$/m, `# ${safeTitle}`);
-      }
-      if (normalized.includes('\n---\n')) {
-        const [meta, ...bodyParts] = normalized.split('\n---\n');
-        return `${meta}\n---\n# ${safeTitle}\n\n${bodyParts.join('\n---\n').replace(/^\s+/, '')}`;
-      }
-      return `# ${safeTitle}\n\n${normalized}`;
-    }
-
-    function setBodyContent(content,title,body){return replaceBody(content,title,body);}
-
-
-
-    function rebuildLinkState() {
-      refreshExactCardIndex();
-      rebuildGraphLinks(state, cardIndex.aliases);
-      state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
-    }
-
-    function updateOutgoingLinks(card) {
-      updateGraphLinks(state, cardIndex.aliases, card);
-      state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
-    }
-
-
-
-    function buildFirebasePayload(node) {
-      const raw = node.rawContent || '';
-      const h1Title = extractTitle(raw, node.id);
-      if (node.title !== h1Title) { node.title = h1Title; refreshExactCardIndex(); }
-      return {
-        id: node.id,
-        title: h1Title,
-        type: getTypeLabelByKey(node.type),
-        typeKey: node.type || 'concept',
-        domain: parseMetaValue(raw, 'domain') || node.folder || '',
-        groups: cardGroupPaths(node),
-        noteCreatedAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
-        createdAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
-        ...(parseMetaValue(raw, 'status') || node.firebaseOriginal?.status ? {status: parseMetaValue(raw, 'status') || node.firebaseOriginal.status} : {}),
-        rawContent: raw,
-        content: stripLeadingTitleHeading(getBodyAfterMeta(raw), h1Title || ''),
-        updatedAt: new Date().toISOString(),
-      };
-    }
-
-    const {pendingCardSaves,queueCardSave} = createPersistence({
-      getRef: key => getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key),
-      findNode: key => state.nodes.find(n=>n.firebaseKey===key),
-      storage: {getItem: key => localStorage.getItem(key), removeItem: key => localStorage.removeItem(key)},
-      getDraftPrefix: () => draftPrefix,
-      sameRecord, compareWrite, refreshSaveStatus, notify: message => alert(message)
-    });
-    let draftPrefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':';
-    let archiveDraftPrefix='cardMapDraftArchive:v1:'+FIREBASE_CONFIG.databaseURL+'/'+FIREBASE_CARDS_PATH+':';
-    const trashPath=String(FIREBASE_CARDS_PATH).replace(/\/+$/,'')+'_trash';
-    let saveStatusButton,draftBackupWarning=false;
-    function draftKeys() {
-      try { return listDraftKeys(localStorage,draftPrefix,archiveDraftPrefix); }
-      catch (_) { return []; }
-    }
-    function refreshSaveStatus() {
-      if (!saveStatusButton) return;
-      const entries = [...pendingCardSaves.values()];
-      const failed = entries.filter(entry => entry.failed).length;
-      const drafts = draftKeys().length;
-      saveStatusButton.textContent = failed ? '儲存失敗（' + failed + '）· 重試' :
-        entries.length ? '儲存中（' + entries.length + '）' :
-        drafts ? '有本機草稿（' + drafts + '）' : '無待儲存修改';
-      if(draftBackupWarning)saveStatusButton.textContent+=' · 本機備份失敗';
-      saveStatusButton.title = '開啟本機草稿管理及儲存重試';
-    }
-    function scheduleFirebaseCardSave(node, delay = 420) {
-      if (!node || !authController?.user) return;
-      const key = escapeFirebaseKey(node.firebaseKey || node.id);
-      node.firebaseKey = key;
-      recordWorkspaceEdit(node.id);
-      const payload = buildFirebasePayload(node);
-      const serialized = JSON.stringify(payload);
-      const previous = pendingCardSaves.get(key);
-      const entry = { payload, serialized, running: !!previous?.running, failed: false, attempts: 0 };
-      pendingCardSaves.set(key, entry);
-      try {
-        writeDraft(localStorage,draftPrefix,archiveDraftPrefix,key,serialized,previous);
-      }catch(error){draftBackupWarning=true;console.warn('本機草稿備份失敗',error);}
-      if (!entry.running) queueCardSave(key, delay);
-      refreshSaveStatus();
-    }
-    function initSaveStatus() {
-      saveStatusButton = document.createElement('button');
-      saveStatusButton.type = 'button';
-      saveStatusButton.setAttribute('aria-live', 'polite');
-      saveStatusButton.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:1000;padding:6px 10px;font-size:12px;';
-      document.body.appendChild(saveStatusButton);
-      saveStatusButton.addEventListener('click',()=>openRecoveryDialog('drafts'));
-      document.getElementById('openDraftsBtn')?.addEventListener('click',()=>openRecoveryDialog('drafts'));
-      document.getElementById('openTrashBtn')?.addEventListener('click',()=>openRecoveryDialog('trash'));
-      window.addEventListener('online', () => {
-        for (const [key, entry] of pendingCardSaves) {
-          if (!entry.running) { entry.attempts = 0; queueCardSave(key, 0); }
-        }
-      });
-      window.addEventListener('beforeunload', event => {
-        if (!pendingCardSaves.size&&!recoveryBusy) return;
-        event.preventDefault();
-        event.returnValue = '';
-      });
-      refreshSaveStatus();
-    }
-
-
-    function downloadRecoveryJSON(value,name){
-      const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
-      const link=document.createElement('a');link.href=url;link.download=name+'-'+Date.now()+'.json';link.click();
-      setTimeout(()=>URL.revokeObjectURL(url),1000);
-    }
-    function getDraftEntries(){try{return readLocalDrafts(localStorage,draftPrefix,archiveDraftPrefix);}catch(error){throw Error('無法讀取本機草稿：'+error.message);}}
-    function removeDraftEntry(entry){
-      removeMatchingDraft(localStorage,entry.storageKey,entry.serialized);
-      refreshSaveStatus();
-    }
-    function recoveryDialog(){
-      return document.getElementById('cardRecoveryDialog');
-    }
-    function recoveryMessage(text){
-      recoveryDialog().querySelector('[data-recovery-status]').textContent=text;
-    }
-    function recoveryButton(label,action){
-      return workspaceButton(label,()=>Promise.resolve().then(action).catch(error=>recoveryMessage(error.message||String(error))));
-    }
-    function recoveryContent(){
-      const dialog=recoveryDialog();
-      dialog.querySelector('[data-recovery-list]').replaceChildren();
-      dialog.querySelector('[data-recovery-detail]').replaceChildren();
-      return dialog;
-    }
-    async function withRecoveryLock(fn){
-      if(recoveryBusy)throw Error('另一項資料操作仍在進行。');
-      // Commit the currently focused field before checking pending writes.
-      if(document.activeElement?.closest('.card-editor-window'))document.activeElement.blur();
-      if(pendingCardSaves.size)throw Error('仍有待儲存卡片，請先完成儲存或重試。');
-      recoveryBusy=true;
-      const dialog=recoveryDialog();
-      const roots=[els.app,document.querySelector('.topbar'),document.getElementById('cardWindowLayer'),document.getElementById('cardWindowDock')].filter(Boolean);
-      const oldInert=roots.map(el=>el.inert);roots.forEach(el=>el.inert=true);
-      const close=dialog.querySelector('[data-recovery-close]');close.disabled=true;
-      try{return await fn();}
-      finally{roots.forEach((el,i)=>el.inert=oldInert[i]);close.disabled=false;recoveryBusy=false;}
-    }
-    function applyRecoveredCard(key,payload,position=null){
-      if(!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey)return false;
-      const file=normalizeFirebaseCards({[key]:payload})[0];
-      if(!file)return false;
-      const next=cardFromFile(file,cardParsers(),{key,payload}),id=next.id;
-      const existing=state.nodes.find(n=>n.firebaseKey===key);
-      if(state.nodeMap.has(id)&&state.nodeMap.get(id)!==existing)throw Error('雲端已復原，但目前地圖有重複卡片 ID，請重新載入。');
-      if(existing&&existing.id!==id)throw Error('雲端已復原，卡片 ID 已變更，請重新載入。');
-      const node=existing||next;
-      if(existing)Object.assign(existing,next);
-      else{
-        addCard(state, node);
-      }
-      node.group=computeGroup(node,state.groupMode);
-      rebuildLinkState();
-      if(!existing){
-        if(Array.isArray(position)&&position.length===2&&position.every(Number.isFinite)){[node.x,node.y]=position;saveLayout([node]);}
-        else{node.x=state.width/2;node.y=state.height/2;arrangeLocalGraph(node,{isNew:true});saveLayout([node]);}
-      }
-      updateGroups();applyFiltersAndRender();updateStats();
-      getWorkspaceController().previewCache.delete(id);getWorkspaceController().windowManager?.refreshTitle(id);refreshOpenEditors();if(getWorkspaceController().previewId)queuePreviewRefresh();
-      renderWorkspace();persistWorkspace();return true;
-    }
-    function recoveryCardSummary(container,heading,value,key){
-      const title=document.createElement('h4');title.textContent=heading;container.append(title);
-      const pre=document.createElement('pre');
-      pre.textContent=value===null?'（雲端目前沒有這張卡片）':(typeof value?.rawContent==='string'?value.rawContent:JSON.stringify(value,null,2));
-      container.append(pre);
-      if(value?.updatedAt){const time=document.createElement('small');time.textContent='更新時間：'+value.updatedAt;container.append(time);}
-    }
-    function renderDraftList(){
-      const dialog=recoveryContent(),list=dialog.querySelector('[data-recovery-list]'),entries=getDraftEntries();
-      dialog.querySelector('[data-recovery-title]').textContent='本機草稿';
-      const actions=document.createElement('div');actions.className='recovery-actions';
-      actions.append(recoveryButton('重試待儲存',()=>{
-        for(const [key,entry] of pendingCardSaves)if(!entry.running){entry.attempts=0;queueCardSave(key,0);}
-        recoveryMessage('已要求重試待儲存資料。');renderDraftList();
-      }),recoveryButton('匯出全部',()=>downloadRecoveryJSON(entries,'card-drafts')));
-      list.append(actions);
-      if(!entries.length){const e=document.createElement('p');e.textContent='目前沒有本機草稿。';list.append(e);}
-      for(const entry of entries){
-        const label=entry.payload?.title||entry.payload?.id||entry.key;
-        list.append(recoveryButton(label+(entry.archived?'（舊草稿）':'')+(pendingCardSaves.has(entry.key)?' · 待儲存':'')+(!entry.valid?' · 格式異常':''),()=>showDraft(entry)));
-      }
-    }
-    async function showDraft(entry){
-      const dialog=recoveryDialog(),detail=dialog.querySelector('[data-recovery-detail]');
-      detail.replaceChildren();recoveryCardSummary(detail,'本機草稿',entry.payload,entry.key);
-      const actions=document.createElement('div');actions.className='recovery-actions';
-      actions.append(recoveryButton('匯出此草稿',()=>downloadRecoveryJSON(entry,'card-draft')));
-      if(!pendingCardSaves.has(entry.key))actions.append(recoveryButton('捨棄本機草稿',()=>{
-        if(confirm('確定捨棄這份本機草稿？不會修改雲端。')){removeDraftEntry(entry);renderDraftList();recoveryMessage('已捨棄本機草稿。');}
-      }));
-      detail.append(actions);if(!entry.valid)return;
-      let cloud;
-      try{cloud=(await getFirebaseDatabase().ref(FIREBASE_CARDS_PATH+'/'+assertKey(entry.key)).once('value')).val();}
-      catch(error){recoveryMessage('無法讀取雲端版本：'+error.message);return;}
-      if(!detail.contains(actions))return; // The user switched selection while the network was busy.
-      recoveryCardSummary(detail,'目前雲端版本',cloud,entry.key);
-      const note=document.createElement('p');note.textContent='建議先復原為新卡片，不會覆蓋原卡。只有明確確認後才會以草稿取代原卡；若雲端版本在比對後改變，復原將中止。';detail.append(note);
-      const restoreActions=document.createElement('div');restoreActions.className='recovery-actions';
-      restoreActions.append(recoveryButton('復原為新卡片',async()=>{
-        if(!confirm('建立新的復原卡片？原卡及其雲端內容不會改變。'))return;
-        await withRecoveryLock(async()=>{
-          const db=getFirebaseDatabase(),key=db.ref(FIREBASE_CARDS_PATH).push().key;assertKey(key);
-          const original=entry.payload.rawContent,title=extractTitle(original,entry.payload.title||entry.payload.id);
-          const newTitle=title+'（草稿復原 '+key.slice(-6)+'）';
-          const raw=replaceMeta(replaceBody(original,newTitle,editableBody(original,title)),'id',key);
-          const payload={...entry.payload,id:key,title:newTitle,rawContent:raw,content:editableBody(raw,newTitle),updatedAt:new Date().toISOString()};
-          const result=await compareWrite(db.ref(FIREBASE_CARDS_PATH+'/'+key),null,payload);
-          // Copy recovery retains the old draft until the user explicitly discards it.
-          const applied=applyRecoveredCard(key,result);renderDraftList();
-          recoveryMessage(applied?'已復原為新卡片；原草稿保留。':'已在雲端建立復原卡片，請重新載入 Firebase 卡片庫。原草稿保留。');
-        });
-      }));
-      const cloudId=cloud===null?entry.payload.id:String(cloud.id||cloud.cardId||cloud._id||entry.key);
-      if(cloudId===entry.payload.id)restoreActions.append(recoveryButton('復原至原卡',async()=>{
-        if(!confirm('將以這份草稿取代剛才顯示的原卡內容。確定復原？'))return;
-        await withRecoveryLock(async()=>{
-          if(localStorage.getItem(entry.storageKey)!==entry.serialized)throw Error('本機草稿已改變，請重新選取。');
-          const db=getFirebaseDatabase(),ref=db.ref(FIREBASE_CARDS_PATH+'/'+entry.key);
-          // Retain a backup of the compared cloud version before any replacement.
-          if(cloud!==null){
-            const backup=db.ref(trashPath).push();
-            await backup.set({originalKey:entry.key,payload:cloud,deletedAt:new Date().toISOString(),state:'before-draft-restore'});
-          }
-          const payload={...(cloud&&typeof cloud==='object'?cloud:{}),...entry.payload,updatedAt:new Date().toISOString()};
-          const result=await compareWrite(ref,cloud,payload);
-          removeDraftEntry(entry);
-          const applied=applyRecoveredCard(entry.key,result);renderDraftList();
-          recoveryMessage(applied?'草稿已復原至原卡。':'草稿已復原至雲端，請重新載入 Firebase 卡片庫。');
-        });
-      }));
-      detail.append(restoreActions);
-    }
-    async function renderTrashList(){
-      const dialog=recoveryContent(),list=dialog.querySelector('[data-recovery-list]');
-      dialog.querySelector('[data-recovery-title]').textContent='雲端垃圾桶';
-      list.textContent='讀取垃圾桶中…';
-      const db=getFirebaseDatabase(),data=(await db.ref(trashPath).once('value')).val()||{};
-      list.replaceChildren();
-      const entries=Object.entries(data).filter(([id,r])=>validKey(id)&&r&&validKey(r.originalKey)&&r.payload!=null&&!r.restoredAt).sort((a,b)=>String(b[1].deletedAt||'').localeCompare(String(a[1].deletedAt||'')));
-      list.append(recoveryButton('匯出全部備份',()=>downloadRecoveryJSON(data,'card-trash')));
-      if(!entries.length){const e=document.createElement('p');e.textContent='目前沒有待復原的備份。';list.append(e);}
-      for(const [id,record] of entries){
-        const label=record.payload?.title||record.originalKey;
-        list.append(recoveryButton(label+' · '+(record.state==='deleted'?'已刪除':record.state==='before-draft-restore'?'草稿復原前備份':'待確認備份'),()=>showTrash(id,record)));
-      }
-    }
-    function showTrash(id,record){
-      const detail=recoveryDialog().querySelector('[data-recovery-detail]');detail.replaceChildren();
-      recoveryCardSummary(detail,'備份內容',record.payload,record.originalKey);
-      const info=document.createElement('p');info.textContent='備份時間：'+(record.deletedAt||'未知')+'。若原卡已存在，將拒絕復原，不會覆蓋。';detail.append(info);
-      const actions=document.createElement('div');actions.className='recovery-actions';
-      actions.append(recoveryButton('匯出備份',()=>downloadRecoveryJSON(record,'card-trash-item')),recoveryButton('復原原卡',async()=>{
-        if(!confirm('確定將這張卡片復原至原本的鍵值？不會覆蓋既有卡片。'))return;
-        await withRecoveryLock(async()=>{
-          const result=await restoreTrash(getFirebaseDatabase(),FIREBASE_CARDS_PATH,trashPath,id,record);
-          const applied=applyRecoveredCard(result.key,result.payload,result.position);
-          await renderTrashList();
-          recoveryMessage((applied?'已復原卡片與原有連結。':'已復原至雲端，請重新載入 Firebase 卡片庫。')+(result.marked?'':' 備份標記更新失敗，原備份仍保留。'));
-        });
-      }));detail.append(actions);
-    }
-    function openRecoveryDialog(mode){
-      const dialog=recoveryDialog();
-      if(recoveryBusy)return;
-      if(!dialog.open){dialog.showModal();}
-      recoveryMessage('');
-      if(mode==='drafts'){try{renderDraftList();}catch(error){recoveryMessage(error.message);}}
-      else renderTrashList().catch(error=>recoveryMessage('讀取垃圾桶失敗：'+error.message+'。請確認 Firebase 安全規則允許該路徑。'));
-    }
-    function initRecoveryDialog(){
-      const dialog=recoveryDialog();
-      dialog.querySelector('[data-recovery-close]').addEventListener('click',()=>{if(!recoveryBusy)dialog.close();});
-      dialog.addEventListener('cancel',e=>{if(recoveryBusy)e.preventDefault();});
-    }
-
-    function renameNodeId(node, nextId) {
-      const oldId = node.id;
-      const cleanId = String(nextId || '').trim();
-      if (!cleanId || cleanId === oldId) return oldId;
-      if (state.nodeMap.has(cleanId)) {
-        alert('已有同 ID 卡片，請改用其他 ID。');
-        return oldId;
-      }
-      changeCardId(state, node, cleanId);
-      node.firebaseKey = escapeFirebaseKey(node.firebaseKey || oldId);
-      refreshExactCardIndex();
-      state.selectedNodeId = cleanId;
-      state.centerNodeId = state.centerNodeId === oldId ? cleanId : state.centerNodeId;
-      state.localGraphRootId = state.localGraphRootId === oldId ? cleanId : state.localGraphRootId;
-      renameLinkEndpoints(state, oldId, cleanId);
-      return cleanId;
-    }
-
-    function escapeRegExp(value = '') {
-      return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    }
-
-    function replaceCardTitleReferences(content, oldTitle, newTitle) {
-      let text = String(content || '').replace(/\r\n?/g, '\n');
-      const oldName = normalizeTitle(oldTitle);
-      const nextName = normalizeTitle(newTitle);
-      if (!oldName || !nextName || oldName === nextName) return text;
-      const oldEsc = escapeRegExp(oldName);
-      const encodedOld = encodeURIComponent(oldName);
-      const encodedOldEsc = escapeRegExp(encodedOld);
-      const mdOld = oldName + '.md';
-      const mdNew = nextName + '.md';
-      const mdOldEsc = escapeRegExp(mdOld);
-
-      text = text.replace(new RegExp('\\[\\[' + oldEsc + '(#[^\\]|]+)?(\\|[^\\]]+)?\\]\\]', 'g'), (_, anchor = '', alias = '') => '[[' + nextName + (anchor || '') + (alias || '') + ']]');
-
-      text = text.replace(/\[([^\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(\s+"[^"\n]*")?\)/gi, (match, label, href, linkTitle='') => {
-        const angle=href.startsWith('<')&&href.endsWith('>');
-        const cleanHref = String(href || '').replace(/^<|>$/g,'').replace(/\\([()])/g, '$1');
-        const [pathPart, hashPart = ''] = cleanHref.split('#');
-        const parts = pathPart.split('/');
-        const encodedFile=parts.pop()||'';let fileName;
-        try{fileName=decodeURIComponent(encodedFile);}catch(_){fileName=encodedFile;}
-        if (normalizeTitle(fileName) !== oldName && normalizeTitle(fileName.replace(/\.md$/i, '')) !== oldName) return match;
-        parts.push(encodeURIComponent(mdNew));
-        const nextHref = parts.join('/') + (hashPart ? '#' + hashPart : '');
-        return '[' + (normalizeTitle(label)===oldName?nextName:label) + '](' + (angle?'<'+nextHref+'>':nextHref) + linkTitle + ')';
-      });
-
-      text = text.replace(new RegExp('\\[' + mdOldEsc + '\\]', 'gi'), '[' + mdNew + ']');
-      if (encodedOld && encodedOld !== oldName) {
-        text = text.replace(new RegExp(encodedOldEsc + '\\.md', 'g'), encodeURIComponent(nextName) + '.md');
-      }
-      return text;
-    }
-
-    function renameCardTitleAndReferences(node, nextTitle) {
-      if (!node) return false;
-      const oldTitle = extractFirstMarkdownH1(node.rawContent || '') || node.title || node.id;
-      const cleanNextTitle = normalizeTitle(nextTitle) || '未命名卡片';
-      if (normalizeTitle(oldTitle) === cleanNextTitle) return false;
-
-      node.title = cleanNextTitle;
-      node.path = node.path ? node.path.replace(/[^/\\]+\.md$/i, cleanNextTitle + '.md') : cleanNextTitle + '.md';
-      node.rawContent = setLeadingTitle(node.rawContent || '', cleanNextTitle);
-      node.content = getBodyAfterMeta(node.rawContent || '');
-
-      state.nodes.forEach(card => {
-        if (!card || card.id === node.id) return;
-        const before = card.rawContent || '';
-        const after = replaceCardTitleReferences(before, oldTitle, cleanNextTitle);
-        if (after !== before) {
-          card.rawContent = after;
-          card.content = getBodyAfterMeta(after);
-          card.links = extractInternalLinks(after);
-          card.refCount = card.links.length;
-          card.group = computeGroup(card, state.groupMode);
-          scheduleFirebaseCardSave(card, 120);
-        }
-      });
-
-      node.links = extractInternalLinks(node.rawContent || '');
-      node.refCount = node.links.length;
-      rebuildLinkState();
-      return true;
-    }
-    function updateDetailField(nodeId, field, value) {
-      if(recoveryBusy)return;
-      let node = state.nodeMap.get(nodeId);
-      if (!node) return;
-      const rawValue = String(value ?? '').trim();
-      if(field==='title'&&rawValue===node.title)return;
-      if(field==='type'&&rawValue===node.type)return;
-      if(field==='status'&&rawValue===(node.done?'已確認':'待確認'))return;
-      if(['domain','noteCreatedAt'].includes(field)&&rawValue===parseMetaValue(node.rawContent,field))return;
-      let shouldRerenderDetail = false;
-      let shouldReapplyGraph = false;
-      if (field === 'id') {
-        return;
-      } else if (field === 'title') {
-        if (!rawValue) return;
-        const changed = renameCardTitleAndReferences(node, rawValue);
-        shouldRerenderDetail = changed;
-        shouldReapplyGraph = changed;
-      } else if (field === 'type') {
-        node.type = rawValue || 'concept';
-        node.rawContent = setMetaValue(node.rawContent || '', 'type', getTypeLabelByKey(node.type));
-        arrangeLocalGraph(node);
-       } else if (field === 'groups') {
-        const paths = [...new Set(rawValue.split(/[；;]/).map(p => p.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean))];
-        if (JSON.stringify(paths) === JSON.stringify(cardGroupPaths(node)) && parseMetaValue(node.rawContent || '', 'groups')) return;
-        node.rawContent = setMetaValue(node.rawContent || '', 'groups', JSON.stringify(paths));
-        shouldReapplyGraph = true;
-      } else if (field === 'domain') {
-        node.folder = rawValue || node.folder || 'root';
-        node.rawContent = setMetaValue(node.rawContent || '', 'domain', rawValue);
-      } else if (field === 'content') {
-        const previousOutgoingIds = new Set(node.outgoing);
-        const previousLinks = JSON.stringify(node.links || []);
-        const previousTitle = node.title;
-        const previousRaw = node.rawContent;
-        node.rawContent = setBodyContent(node.rawContent || '', node.title, value);
-        node.title = extractTitle(node.rawContent || '', node.id) || node.title || '未命名卡片';
-        node.links = extractInternalLinks(node.rawContent || '');
-        node.refCount = node.links.length;
-        if (node.rawContent === previousRaw) return;
-        if (previousLinks === JSON.stringify(node.links) && previousTitle === node.title) {
-          node.content = getBodyAfterMeta(node.rawContent || '');
-          if (state.searchQuery.trim()) applyFiltersAndRender();
-          scheduleFirebaseCardSave(node);
-          return;
-        }
-        if (previousTitle === node.title) updateOutgoingLinks(node);
-        else rebuildLinkState();
-        const outgoingIds = new Set(node.outgoing);
-        const addedLinks = [...outgoingIds].filter(id => !previousOutgoingIds.has(id));
-        const removedLinks = [...previousOutgoingIds].filter(id => !outgoingIds.has(id));
-        if (addedLinks.length || removedLinks.length) {
-          arrangeLocalGraph(node, { addedLinks, affectedLinks: [...addedLinks, ...removedLinks] });
-        }
-        // 內容新增/移除 [[卡片連結]] 後，必須重新套用目前模式與篩選，
-        // 讓 state.activeLinks / activeVisibleLinkKeys 同步更新，連線才會立即出現在地圖上。
-        shouldReapplyGraph = true;
-      } else if (field === 'noteCreatedAt') {
-        node.rawContent = setMetaValue(node.rawContent || '', 'noteCreatedAt', rawValue);
-        node.rawContent = setMetaValue(node.rawContent || '', 'createdAt', rawValue);
-      } else if (field === 'status') {
-        node.done = rawValue === '已確認';
-        node.rawContent = setMetaValue(node.rawContent || '', 'status', rawValue);
-      }
-      node.content = getBodyAfterMeta(node.rawContent || '');
-      node.group = computeGroup(node, state.groupMode);
-      state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
-      updateGroups();
-      if (shouldReapplyGraph) {
-        applyFiltersAndRender();
-      } else {
-        renderGraph();
-      }
-      updateStats();
-      scheduleFirebaseCardSave(node);
-      if(shouldRerenderDetail)renderDetail(node.id);
-    }
-
-    async function deleteCard(nodeId) {
-      const node = state.nodeMap.get(nodeId);
-      if (!node) return;
-      if(recoveryBusy)return;
-      if(!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey){alert('請先載入 Firebase 卡片庫，再執行雲端刪除。');return;}
-      const confirmed = confirm(`確定將「${node.title || node.id}」移至垃圾桶？備份成功後才會移除原卡。`);
-      if (!confirmed) return;
-
-      const key = escapeFirebaseKey(node.firebaseKey || node.id);
-      if (pendingCardSaves.has(key)) {
-        alert('此卡片仍有未確認的儲存，請先完成儲存再刪除。');
-        return;
-      }
-
-      let moved;
-      try {
-        if(!node.firebaseOriginal)throw Error('尚未取得已確認的雲端版本，請重新載入。');
-        moved=await withRecoveryLock(()=>moveToTrash(getFirebaseDatabase(),FIREBASE_CARDS_PATH,trashPath,key,node.firebaseOriginal,hasPosition(node)?[node.x,node.y]:null));
-      } catch (error) {
-        console.error('刪除 Firebase 卡片失敗：', error);
-        alert(`刪除卡片時發生錯誤：${error?.message || error}`);
-        return;
-      }
-
-      removeCard(state, node.id);
-      getWorkspaceController().previewCache.delete(node.id);refreshOpenEditors();
-      saveLayout([], node);
-      state.links = state.links.filter(link => sourceId(link) !== node.id && targetId(link) !== node.id);
-      state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
-
-      if (state.selectedNodeId === node.id) state.selectedNodeId = null;
-      if (state.centerNodeId === node.id) state.centerNodeId = null;
-      if (state.localGraphRootId === node.id) {
-        state.localGraphRootId = null;
-        state.currentMode = 'global';
-      }
-
-      rebuildLinkState();
-      updateGroups();
-      applyFiltersAndRender();
-      updateStats();
-      updateCenterChip();
-      hideTooltip();
-      getWorkspaceController().windowManager?.close(node.id);
-      for(const key of ['recent','edited','favorites','history'])getWorkspaceController().workspace[key]=getWorkspaceController().workspace[key].filter(id=>id!==node.id);
-      getWorkspaceController().workspace.cursor=getWorkspaceController().workspace.history.length-1;
-      if(getWorkspaceController().workspace.active===node.id)getWorkspaceController().workspace.active=null;
-      if(getWorkspaceController().previewId===node.id){getWorkspaceController().previewId=null;getWorkspaceController().workspace.preview=null;els.detailPanel.innerHTML='<div class="empty">卡片已移至垃圾桶。</div>';}
-      graphSelection.delete(node.id);refreshGraphSelection();renderWorkspace();persistWorkspace();
-      alert(moved.marked?'卡片已移至垃圾桶，可於設定面板復原。':'卡片已移除，備份仍保留；垃圾桶狀態標記更新失敗。');
-    }
-
-    let firebase_codecInstance;
-    function get_firebase_codec(){return firebase_codecInstance ??= create_firebase_codec({pickFirstValue,normalizeTitle,extractFirstMarkdownH1,extractTitle});}
-    function normalizeCardTypeForMarkdown(...args){return get_firebase_codec().normalizeCardTypeForMarkdown(...args);}
-    function normalizeFirebaseDataToList(...args){return get_firebase_codec().normalizeFirebaseDataToList(...args);}
-    function buildMarkdownFromFirebaseCard(...args){return get_firebase_codec().buildMarkdownFromFirebaseCard(...args);}
-    function normalizeFirebaseCards(...args){return get_firebase_codec().normalizeFirebaseCards(...args);}
-
-    async function loadFirebaseCards() {
-      if(recoveryBusy||syncBusy||syncSuspended)return;
-      if(document.activeElement?.closest('.card-editor-window'))document.activeElement.blur();
-      if(pendingCardSaves.size){alert('仍有未確認的儲存，請先完成儲存。');return;}
-      const btn = els.loadDemoBtn;
-      const oldText = btn.textContent;
-      const roots=[els.app,document.querySelector('.topbar'),document.getElementById('cardWindowLayer'),document.getElementById('cardWindowDock')].filter(Boolean);
-      const inert=roots.map(x=>x.inert);
-      try {
-        syncSuspended=true;firebaseLibraryLoaded=false;roots.forEach(x=>x.inert=true);updateSyncStatus();
-        btn.disabled = true;
-        btn.textContent = '讀取 Firebase 中…';
-        cleanupDetail();
-        els.detailPanel.innerHTML = '<div class="empty">正在讀取 Firebase Realtime Database 卡片庫……</div>';
-
-        const db = getFirebaseDatabase();
-        const snapshot = await db.ref(FIREBASE_CARDS_PATH).once('value');
-        const data = snapshot.val();
-        const files = normalizeFirebaseCards(data);
-
-        if (!files.length) {
-          clearAll(true);
-          firebaseLibraryLoaded=true;
-          cleanupDetail();
-          els.detailPanel.innerHTML = `<div class="empty">Firebase 路徑 /${escapeHtml(FIREBASE_CARDS_PATH)} 沒有讀到卡片資料。</div>`;
-          return;
-        }
-
-        parseCards(files, firebaseLayoutKey);
-        firebaseLibraryLoaded=true;
-        cleanupDetail();
-        els.detailPanel.innerHTML = `<div class="empty">已從 Firebase Realtime Database 載入 ${files.length} 張卡片。點擊圖上的節點即可在右欄查看內容。</div>`;
-        restoreWorkspace();restoreLocalView();renderBookmarks();
-        if(metadataSync?.status().enabled){
-          try{const pulled=await metadataSync.pull();applyCloudMetadata(pulled.data);}
-          catch(error){console.warn('雲端工作區讀取失敗，使用本機資料',error);}
-        }
-        if (!getWorkspaceController().workspace.active) openCardListModal();
-      } catch (error) {
-        console.error('讀取 Firebase 卡片庫失敗：', error);
-        const message = error?.message || String(error);
-        cleanupDetail();
-        els.detailPanel.innerHTML = `<div class="empty">讀取 Firebase 卡片庫時發生錯誤：${escapeHtml(message)}</div>`;
-        alert(`讀取 Firebase 卡片庫時發生錯誤：${message}`);
-      } finally {
-        roots.forEach((x,i)=>x.inert=inert[i]);syncSuspended=false;metadataSync?.schedule();updateSyncStatus();renderBookmarks();
-        btn.disabled = false;
-        btn.textContent = oldText;
-      }
-    }
-
-
-function getJSON(key,fallback){try{return JSON.parse(localStorage.getItem(key)||'null')??fallback;}catch(_){return fallback;}}
-function putJSON(key,value){try{localStorage.setItem(key,JSON.stringify(value));return true;}catch(_){return false;}}
-function currentGraphView(){
-  if(!state.svg?.node()||!state.width||!state.height)return null;
-  return captureView(d3.zoomTransform(state.svg.node()),state.width,state.height,state.currentMode,state.localGraphRootId,els.localDepth.value);
-}
-function rememberGraphView(){
-  if(syncApplying||syncSuspended||!state.nodes.length)return;
-  const view=currentGraphView();if(!view)return;
-  putJSON(localViewKey(),view);
-  if(canSync()){metadataSync.stage('view','shared',view);metadataSync.commitStages();}
-}
-function applyGraphView(view){
-  if(!validView(view))return false;
-  const prev=syncApplying;syncApplying=true;
-  try{
-    const depth=Math.max(1,Math.min(4,Number(view.depth)||1));els.localDepth.value=depth;els.localDepthValue.value=depth;
-    state.currentMode=view.mode==='local'&&state.nodeMap.has(view.root)?'local':'global';
-    state.localGraphRootId=state.currentMode==='local'?view.root:null;
-    applyFiltersAndRender();
-    const t=viewTransform(view,state.width,state.height);
-    state.svg.interrupt().call(state.zoom.transform,d3.zoomIdentity.translate(t.x,t.y).scale(t.k));
-    putJSON(localViewKey(),currentGraphView());return true;
-  }finally{syncApplying=prev;}
-}
-function restoreLocalView(){if(!applyGraphView(getJSON(localViewKey(),null)))state.svg.interrupt().call(state.zoom.transform,d3.zoomIdentity);}
-function localBookmarks(){
-  const raw=getJSON(bookmarkKey(),{}),out={};
-  for(const [id,b] of Object.entries(raw||{}))if(validKey(id)&&b&&typeof b.name==='string'&&validView(b.view))out[id]=b;
-  return out;
-}
-function renderBookmarks(){
-  const box=document.getElementById('viewBookmarks');if(!box)return;
-  box.replaceChildren();const entries=Object.entries(localBookmarks()).sort((a,b)=>String(b[1].createdAt||'').localeCompare(String(a[1].createdAt||'')));
-  if(!entries.length){const e=document.createElement('span');e.className='hint';e.textContent='尚未儲存視角。';box.append(e);}
-  for(const [id,b] of entries){
-    const row=document.createElement('div');row.className='bookmark-row';
-    row.append(workspaceButton(b.name,()=>{if(applyGraphView(b.view)){rememberGraphView();closeSidebar();}},'跳至 '+b.name),
-      workspaceButton('×',()=>{if(!confirm('刪除視角書籤「'+b.name+'」？'))return;
-        const all=localBookmarks();delete all[id];if(!putJSON(bookmarkKey(),all)){alert('無法儲存本機書籤。');return;}
-        if(canSync()){metadataSync.stage('bookmarks',id,null);metadataSync.commitStages();}renderBookmarks();},'刪除書籤'));
-    box.append(row);
-  }
-}
-function addViewBookmark(){
-  if(syncSuspended||syncBusy)return;
-  if(!state.nodes.length)return alert('請先載入卡片庫。');
-  const view=currentGraphView();if(!view)return;
-  const name=prompt('請輸入視角書籤名稱：',state.nodeMap.get(state.localGraphRootId)?.title||'知識地圖視角')?.trim();
-  if(!name)return;
-  const id='b_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10),all=localBookmarks();
-  const b={name:name.slice(0,120),view,createdAt:new Date().toISOString()};all[id]=b;
-  if(!putJSON(bookmarkKey(),all)){alert('無法儲存本機書籤。');return;}
-  if(canSync()){metadataSync.stage('bookmarks',id,b);metadataSync.commitStages();}renderBookmarks();
-}
-function updateSyncStatus(s=metadataSync?.status()){
-  const status=document.getElementById('cloudSyncStatus'),toggle=document.getElementById('enableCloudSyncBtn');
-  if(!status||!s)return;
-  toggle.textContent=s.enabled?'停用雲端同步':'啟用雲端同步';
-  const msg=!s.enabled?'未啟用；使用本機記憶。':s.conflict?'同步衝突：已保留本機待同步資料，請備份後下載雲端。':s.running?'同步寫入中…':s.error?'同步失敗：'+s.error:s.count?'有 '+s.count+' 筆待同步資料':s.ready?'已連接雲端配置':'尚未連接雲端配置';
-  status.textContent=msg+(s.storageFailed?'（本機佇列保存失敗）':'');
-  const summary=document.getElementById('settingsSyncSummary');if(summary)summary.textContent=status.textContent;
-  const ready=firebaseLibraryLoaded&&layoutStorageKey===firebaseLayoutKey&&!syncBusy&&!syncSuspended;
-  toggle.disabled=!ready||s.running;
-  document.getElementById('pullCloudSyncBtn').disabled=!ready||!s.enabled||s.running;
-  document.getElementById('flushCloudSyncBtn').disabled=!ready||!s.enabled||s.running;
-}
-function backupLocalMetadata(){
-  const backup={positions:Object.fromEntries(readLayout()),view:getJSON(localViewKey(),null),workspace:getJSON(workspaceKey(),getWorkspaceController().workspace),bookmarks:localBookmarks(),sync:metadataSync.exportState(),createdAt:new Date().toISOString()};
-  const backupKey=syncStorageKey+':backup';
-  if(!putJSON(backupKey,backup))throw Error('無法建立本機配置備份，為避免遺失資料已中止。');
-  return backup;
-}
-function applyCloudMetadata(data){
-  const previous=syncApplying;syncApplying=true;
-  try{
-    // Only valid, existing Firebase keys are applied. Missing cloud coordinates stay local.
-    for(const node of state.nodes){
-      const p=data.positions?.[node.firebaseKey];if(validPosition(p))[node.x,node.y]=p;
-    }
-    saveLayout(state.nodes);applyFiltersAndRender();
-    if(data.workspace?.shared){
-      const local={...getWorkspaceController().workspace,windows:getWorkspaceController().windowManager.snapshot()};
-      restoreWorkspace(mergeWorkspace(local,data.workspace.shared,id=>typeof id==='string'&&state.nodeMap.has(id)));
-    }
-    if(data.view?.shared)applyGraphView(data.view.shared);
-    const books={};for(const [id,b] of Object.entries(data.bookmarks||{}))if(validKey(id)&&b&&typeof b.name==='string'&&validView(b.view))books[id]=b;
-    putJSON(bookmarkKey(),books);renderBookmarks();
-  }finally{syncApplying=previous;}
-}
-function seedCloudMetadata(){
-  for(const n of state.nodes)if(hasPosition(n))metadataSync.stage('positions',String(n.firebaseKey),[n.x,n.y]);
-  const view=currentGraphView();if(view)metadataSync.stage('view','shared',view);
-  metadataSync.stage('workspace','shared',sharedWorkspace({...getWorkspaceController().workspace,windows:getWorkspaceController().windowManager.snapshot()}));
-  for(const [id,b] of Object.entries(localBookmarks()))metadataSync.stage('bookmarks',id,b);
-  metadataSync.commitStages();
-}
-async function runSyncAction(action){
-  if(syncBusy||syncSuspended||recoveryBusy||!firebaseLibraryLoaded||layoutStorageKey!==firebaseLayoutKey)return;
-  if(document.activeElement?.closest('.card-editor-window'))document.activeElement.blur();
-  if(pendingCardSaves.size){alert('請先完成卡片儲存，再同步工作區。');return;}
-  syncBusy=true;
-  const roots=[els.app,document.querySelector('.topbar'),document.getElementById('cardWindowLayer'),document.getElementById('cardWindowDock')].filter(Boolean);
-  const inert=roots.map(x=>x.inert);roots.forEach(x=>x.inert=true);
-  updateSyncStatus();
-  try{await action();}
-  catch(error){alert('同步操作未完成：'+(error.message||error));}
-  finally{roots.forEach((x,i)=>x.inert=inert[i]);syncBusy=false;updateSyncStatus();}
-}
-async function toggleMetadataSync(){
-  if(metadataSync.status().enabled){if(metadataSync.status().running)return;metadataSync.setEnabled(false);return;}
-  await runSyncAction(async()=>{
-    const pulled=await metadataSync.pull();
-    if(pulled.exists){
-      if(!confirm('已找到雲端配置。將使用雲端座標、視角、工作區與書籤，並先備份本機配置。是否啟用？'))return;
-      backupLocalMetadata();
-      applyCloudMetadata(pulled.data);metadataSync.setEnabled(true);metadataSync.schedule();
-    }else{
-      if(!confirm('雲端尚無配置。是否使用目前的本機座標、視角、工作區及書籤建立同步資料？'))return;
-      backupLocalMetadata();
-      metadataSync.setEnabled(true);seedCloudMetadata();
-    }
+function mountCardEditor(nodeId, root) {
+  return mountEditorController(nodeId, root, {
+    state,
+    getTypeKeyByLabel,
+    parseMetaValue,
+    cardGroupPaths,
+    extractFirstMarkdownH1,
+    renderMarkdown,
+    editableBody,
+    escapeHtml,
+    escapeAttr,
+    buildOptions,
+    DETAIL_TYPE_OPTIONS,
+    updateDetailField,
+    editorToMarkdown,
+    bindRenderedCardLinks,
+    runWysiwygCommand,
+    extractTableRowsFromHtml,
+    extractTableRowsFromPlainText,
+    insertHtmlAtCurrentSelection,
+    buildEditableHtmlTable,
+    getTypeLabelByKey,
+    deleteCard,
+    selectNode,
+    showTooltip,
+    hideTooltip,
+    normalizeLinkKey,
+    extractInternalLinks,
+    workspaceButton,
+    editorContextJump: getWorkspaceController().editorContextJump,
+    editorViews: getWorkspaceController().editorViews,
   });
 }
-async function pullMetadata(){
-  await runSyncAction(async()=>{
-    const s=metadataSync.status();
-    if(!confirm(s.count?'將備份本機配置及待同步資料後，以雲端版本取代本機配置。確定繼續？':'下載雲端配置並套用至目前工作區？'))return;
-    backupLocalMetadata();const pulled=await metadataSync.pull({discardPending:true});applyCloudMetadata(pulled.data);
-  });
+
+const {
+  performTopbarSearch,
+  closeSearchModal,
+  closeCardListModal,
+  openLinkStatsModal,
+  closeLinkStatsModal,
+  openCardListModal: showCardList,
+} = createCardDialogs({
+  els,
+  state,
+  matchesQuery,
+  getAllNeighborCount,
+  applyFiltersAndRender,
+  stripLeadingTitleHeading,
+  getBodyAfterMeta,
+  escapeHtml,
+  selectNode,
+});
+
+function openCardListModal(...args) {
+  return showCardList(...args);
 }
-async function flushMetadata(){
-  await runSyncAction(async()=>{
-    if(metadataSync.status().conflict)throw Error('同步衝突尚未處理。請先匯出備份，再下載雲端。');
-    if(!metadataSync.status().ready){const p=await metadataSync.pull();applyCloudMetadata(p.data);}
-    await metadataSync.flush();
-    const s=metadataSync.status();if(s.conflict||s.error)throw Error(s.conflict?'雲端配置已改變，未覆蓋。':s.error);
-  });
-}
-function initMetadataSync(){
-  metadataSync=createMetadataSync({storage:localStorage,key:syncStorageKey,getRef:()=>getFirebaseDatabase().ref(syncPath),onStatus:updateSyncStatus});
-  document.getElementById('enableCloudSyncBtn').addEventListener('click',toggleMetadataSync);
-  document.getElementById('pullCloudSyncBtn').addEventListener('click',pullMetadata);
-  document.getElementById('flushCloudSyncBtn').addEventListener('click',flushMetadata);
-  document.getElementById('exportSyncBackupBtn').addEventListener('click',()=>{
-    try{const backup=getJSON(syncStorageKey+':backup',null);const current={positions:Object.fromEntries(readLayout()),view:getJSON(localViewKey(),null),workspace:{...getWorkspaceController().workspace,windows:getWorkspaceController().windowManager.snapshot()},bookmarks:localBookmarks(),sync:metadataSync.exportState()};downloadRecoveryJSON({previousBackup:backup,current},'card-workspace-backup');}catch(e){alert(e.message);}
-  });
-  document.getElementById('addViewBookmarkBtn').addEventListener('click',addViewBookmark);
-  window.addEventListener('online',()=>{if(canSync()&&metadataSync.status().ready)metadataSync.schedule();});
-  updateSyncStatus();renderBookmarks();
+const { renderMarkdown } = createMarkdownRenderer({
+  normalizeTitle,
+  safeDecode,
+  escapeHtml,
+  escapeAttr,
+  escapeRegExp,
+});
+function getFirebaseDatabase() {
+  return openFirebaseDatabase(window.firebase, FIREBASE_CONFIG, session.authController?.user);
 }
 
-    let zip_exportInstance;
-    function get_zip_export(){return zip_exportInstance ??= create_zip_export({els,getFirebaseDatabase,FIREBASE_CARDS_PATH,normalizeFirebaseCards});}
-    function formatExportDate(...args){return get_zip_export().formatExportDate(...args);}
-    function exportFirebaseCardsZip(...args){return get_zip_export().exportFirebaseCardsZip(...args);}
+function escapeHtml(str = '') {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
-    function escapeHtml(str = '') {
-      return str
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }
+function escapeAttr(str = '') {
+  return escapeHtml(str);
+}
 
-    function escapeAttr(str = '') {
-      return escapeHtml(str);
-    }
-
-
-    let shellController;
-    function getShellController(){return shellController ??= createShellController({els,state,handleResize,scheduleDetailContentHeightAdjust,readFilesFromInput,performTopbarSearch,closeSearchModal,openCardListModal,closeCardListModal,openLinkStatsModal,closeLinkStatsModal,setGraphMode,loadFirebaseCards,exportFirebaseCardsZip,clearAll,applyFiltersAndRender,updateStats,renderDetail,syncLocalDepthInputs,rememberGraphView,applyForceSettings,resetForceSettings,getFirebaseLibraryLoaded:()=>firebaseLibraryLoaded});}
-    function clampDetailWidth(...args){return getShellController().clampDetailWidth(...args);}
-    function setDetailWidth(...args){return getShellController().setDetailWidth(...args);}
-    function restoreDetailWidth(...args){return getShellController().restoreDetailWidth(...args);}
-    function initColumnResizer(...args){return getShellController().initColumnResizer(...args);}
-    function openSidebar(...args){return getShellController().openSidebar(...args);}
-    function closeSidebar(...args){return getShellController().closeSidebar(...args);}
-    function toggleSidebar(...args){return getShellController().toggleSidebar(...args);}
-    function bindEvents(...args){return getShellController().bindEvents(...args);}
-
-    const OWNER_EMAIL = 'pickachu.tw@gmail.com';
-    let authController=null;
-    const legacyKeys={layout:firebaseLayoutKey,draft:draftPrefix,archive:archiveDraftPrefix,sync:syncStorageKey};
-    function initIntegratedAuth(){
-      const gate=document.getElementById('authGate'), status=document.getElementById('authStatus'), signIn=document.getElementById('googleSignInBtn'), bar=document.getElementById('authUserBar');
-      const roots=[...document.body.children].filter(el=>el!==gate && el.tagName!=='SCRIPT');
-      let authorizedOnce=false;
-      function locked(){
-        if(authorizedOnce){location.reload();}
-        gate.hidden=false;document.body.classList.add('auth-locked');bar.hidden=true;
-        roots.forEach(el=>el.inert=true);signIn.disabled=false;status.textContent='請使用 owner 帳號登入';
-      }
-      locked();
-      try {
-        if(!firebase.apps.length)firebase.initializeApp(FIREBASE_CONFIG);
-        const auth=firebase.auth();
-        authController=createAuthController({auth,ownerEmail:OWNER_EMAIL,onLocked:locked,
-          beforeSignOut:async()=>{
-            if(syncBusy||syncSuspended||recoveryBusy||pendingCardSaves.size){alert('請先完成儲存及同步再登出');return false;}
-            return true;
-          },
-          onAuthorized:async(user,isCurrent)=>{
-            const uid=user.uid, suffix=':uid:'+uid;
-            firebaseLayoutKey=legacyKeys.layout+suffix;layoutStorageKey=firebaseLayoutKey;
-            draftPrefix=legacyKeys.draft+'uid:'+uid+':';archiveDraftPrefix=legacyKeys.archive+'uid:'+uid+':';
-            syncStorageKey=legacyKeys.sync+suffix;
-            for(const [oldKey,newKey] of [[legacyKeys.layout,firebaseLayoutKey],[legacyKeys.layout+':view',firebaseLayoutKey+':view'],[legacyKeys.layout+':bookmarks',firebaseLayoutKey+':bookmarks'],['cardMapWorkspace:v1:'+legacyKeys.layout,'cardMapWorkspace:v1:'+firebaseLayoutKey],['cardMapWorkspace:v2:'+legacyKeys.layout,'cardMapWorkspace:v2:'+firebaseLayoutKey],[legacyKeys.sync,syncStorageKey],[legacyKeys.sync+':backup',syncStorageKey+':backup']]){
-              const value=localStorage.getItem(oldKey);if(value!==null&&localStorage.getItem(newKey)===null)localStorage.setItem(newKey,value);
-            }
-            const conflicts=[...migrateLegacyDrafts(localStorage,legacyKeys.draft,uid),...migrateLegacyDrafts(localStorage,legacyKeys.archive,uid)];
-            if(conflicts.length)alert('有舊版草稿衝突，原始草稿已保留。');
-            if(!isCurrent())return;
-            authorizedOnce=true;
-            initMetadataSync();
-            roots.forEach(el=>el.inert=false);gate.hidden=true;document.body.classList.remove('auth-locked');bar.hidden=false;
-            document.getElementById('authUserEmail').textContent=user.email;
-            document.getElementById('authUserUid').textContent=user.uid;
-            await loadFirebaseCards();
-            if(!isCurrent())location.reload();
-          }});
-        signIn.onclick=async()=>{signIn.disabled=true;try{await authController.signIn(new firebase.auth.GoogleAuthProvider());}catch(e){status.textContent=e.message;signIn.disabled=false;}};
-        document.getElementById('signOutBtn').onclick=async()=>{try{if(await authController.signOut())location.reload();}catch(e){status.textContent=e.message;}};
-        document.getElementById('authGateSignOutBtn').hidden=false;
-        document.getElementById('authGateSignOutBtn').onclick=async()=>{if(pendingCardSaves.size||syncBusy||syncSuspended||recoveryBusy){alert('請先完成儲存及同步再登出');return;}await auth.signOut();location.reload();};
-        document.getElementById('copyUidBtn').onclick=()=>navigator.clipboard.writeText(authController.user.uid);
-        authController.start();
-      }catch(e){status.textContent=e.message;signIn.disabled=true;}
-    }
-    initGraph();
-    bindEvents();
-    initSaveStatus();
-    initRecoveryDialog();
-    initWorkspace();
-    initGraphTools();
-    initColumnResizer();
-    restoreDetailWidth();
-    updateCenterChip();
-    updateModeChip();
-    initIntegratedAuth();
+const {
+  restoreDetailWidth,
+  initColumnResizer,
+  closeSidebar: hideSidebar,
+  bindEvents,
+} = createShellController({
+  els,
+  state,
+  handleResize,
+  scheduleDetailContentHeightAdjust,
+  readFilesFromInput,
+  performTopbarSearch,
+  closeSearchModal,
+  openCardListModal,
+  closeCardListModal,
+  openLinkStatsModal,
+  closeLinkStatsModal,
+  setGraphMode,
+  loadFirebaseCards,
+  exportFirebaseCardsZip,
+  clearAll,
+  applyFiltersAndRender,
+  updateStats,
+  renderDetail,
+  syncLocalDepthInputs,
+  rememberGraphView,
+  applyForceSettings,
+  resetForceSettings,
+  getFirebaseLibraryLoaded: () => session.firebaseLibraryLoaded,
+});
+function closeSidebar() {
+  hideSidebar();
+}
+initGraph();
+bindEvents();
+initSaveStatus();
+initRecoveryDialog();
+initWorkspace();
+initGraphTools();
+initColumnResizer();
+restoreDetailWidth();
+updateCenterChip();
+updateModeChip();
+initIntegratedAuth();

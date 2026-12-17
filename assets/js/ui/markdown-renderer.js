@@ -97,6 +97,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
       span.dataset.target = target;
       if(source)span.dataset.mdSource=source;
       span.textContent = `[${String(label || target).trim()}]`;
+      span.dataset.renderedText = span.textContent;
       return span;
     }
 
