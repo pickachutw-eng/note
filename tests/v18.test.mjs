@@ -22,3 +22,10 @@ test('storage coalesces concurrent uploads and denies signed out users',async()=
  await Promise.all([repo.put(f),repo.put(f)]);assert.equal(writes,1);assert.equal(index.hash,await sha256(f));
  user=null;await assert.rejects(repo.put(f),/登入/);
 });
+import {compile} from '../compiler/import.js';
+test('UUID pairs Markdown and JSON without conflating titles or restoring trash',async()=>{
+ const id=crypto.randomUUID(),files=new Map([['All-Data.json',new Blob([JSON.stringify({cards:[{id,title:'Same'},{id:'other',title:'Same'},{id:'gone',deletedAt:1},{id:'other'}]})])],['Same '+id+'.md',new Blob(['# Same\n\nBody'])]]);
+ const result=await compile(files);
+ assert.equal(result.cards.length,2);assert.equal(result.cards[0].body,'Body');assert.equal(result.conflicts.length,1);
+ assert.deepEqual(result.trash,['gone']);assert.ok(result.cards[0].issues.includes('標題重複'));
+});

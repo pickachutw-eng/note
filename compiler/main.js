@@ -1,4 +1,5 @@
-import {card} from '../assets/js/exchange/schema.js';
+import {collect,compile} from './import.js';
+let inputs=new Map();
 import {createMarkdownRenderer} from '../assets/js/ui/markdown-renderer.js';
 import {normalizeTitle} from '../assets/js/core/card-index.js';
 import {safeDecode} from '../assets/js/markdown-editor.js?v=1.3.7';
@@ -43,9 +44,13 @@ for(const key of ['title','body'])$('#'+key).oninput=e=>{active[key]=e.target.va
 async function load(e){
  try{
  const files=Array.from(e.target.files);
- const cards=await Promise.all(files.filter(f=>/\.md$/i.test(f.name)).map(async f=>card(await f.text(),f.name.slice(0,-3))));
- if(!cards.length)throw Error('找不到 Markdown');
- workspace.cards=cards;refresh();select(cards[0]);status(cards.length+' 張卡片');
+ const next=new Map(inputs);
+ for(const [path,file] of await collect(files,window.JSZip))next.set(path,file);
+ const result=await compile(next);
+ if(!result.cards.length){inputs=next;status('已讀取檔案，請加入卡片資料');return}
+ if(active&&!confirm('從原始檔重新建立工作副本？目前整編修改將被取代。'))return;
+ inputs=next;workspace=result;refresh();select(workspace.cards[0]);
+ status(workspace.cards.length+' 張卡片 · 排除垃圾桶 '+workspace.trash.length+' · 衝突 '+workspace.conflicts.length);
  }catch(error){status(error.message)}finally{e.target.value=''}
 }
 $('#files').onchange=$('#folder').onchange=load;
