@@ -169,3 +169,67 @@ button:disabled {
   width: 60%;
   margin-left: 1em;
 }
+[hidden] {
+  display: none !important;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+main {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+#pools,
+#actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+#pools button,
+#actions button,
+#tools button,
+#batch,
+#queueVisible {
+  font-size: 14px;
+  padding: 6px 9px;
+}
+#pools button.active,
+#send {
+  background: #126756;
+  color: white;
+}
+#sendPanel {
+  display: grid;
+  gap: 6px;
+}
+#sendPanel small {
+  color: #425950;
+}
+.danger {
+  color: #b2392e;
+}
+#queueVisible,
+#batch {
+  width: 100%;
+  margin-bottom: 6px;
+}
+#body {
+  min-height: 180px;
+  height: 44vh;
+}
+@media (max-width: 820px) {
+  body {
+    height: auto;
+    min-height: 100dvh;
+  }
+  main {
+    flex: auto;
+  }
+  #empty {
+    margin: 5vh auto;
+  }
+}

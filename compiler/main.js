@@ -7,8 +7,71 @@ import { normalizeTitle } from '../assets/js/core/card-index.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
 import { progress, types, batch } from './progress.js';
 import { suggest } from './suggestions.js';
-import { exportZip, unpack } from '../assets/js/exchange/archive.js';
+import { applyReceipt, inPool, move, poolOf, pools, undoReceipt } from './pools.js';
+import { exportZip, unpack, pack } from '../assets/js/exchange/archive.js';
 let inputs = new Map();
+let pool = 'edit',
+  busy = false;
+const editable = () => pool === 'edit' || pool === 'hold';
+const queued = () => inPool(workspace.cards, 'queue');
+function setPool(next, c) {
+  pool = next;
+  $('#search').value = '';
+  $('#issues').value = '';
+  $('#group').value = '';
+  refresh();
+  select(c || visible()[0]);
+}
+function transfer(cards, next) {
+  if (busy || !cards.length) return;
+  if (next === 'trash' && !confirm('將「' + cards[0].title + '」移至本機已刪除區？不會刪除雲端資料。')) return;
+  const current = active;
+  move(cards, next);
+  refresh();
+  select(visible().includes(current) ? current : visible()[0]);
+  status('已將 ' + cards.length + ' 張卡片移至' + pools[next] + '。');
+}
+function controls() {
+  const tabs = $('#pools');
+  tabs.replaceChildren();
+  for (const [key, name] of Object.entries(pools)) {
+    const b = button(name + ' ' + inPool(workspace.cards, key).length, () => setPool(key));
+    b.classList.toggle('active', key === pool);
+    b.setAttribute('aria-pressed', String(key === pool));
+    tabs.append(b);
+  }
+  $('#batch').hidden = $('#queueVisible').hidden = !editable();
+  $('#sendPanel').hidden = pool !== 'queue';
+  $('#send').disabled = !queued().length || !window.frameElement?.submitCards;
+  $('#scope').textContent = window.frameElement?.submitCards
+    ? '全部 ' + queued().length + ' 張，不受篩選影響。確認後才寫入。'
+    : '請保存進度，由卡片地圖的「匯入編輯區」開啟並繼續整編。';
+}
+function actions(c) {
+  const row = $('#actions');
+  row.replaceChildren();
+  for (const [next, text] of Object.entries({
+    edit: '退回編輯池',
+    hold: '放入暫存區',
+    queue: '放入待匯入區',
+    trash: '刪除',
+  })) {
+    if (next === pool || (!editable() && next !== 'edit')) continue;
+    const b = button(text, () => transfer([c], next));
+    b.classList.toggle('danger', next === 'trash');
+    row.append(b);
+  }
+}
+function mode(preview) {
+  $('#body').hidden = preview;
+  $('#preview').hidden = !preview;
+  $('#mode').textContent = preview ? '編輯' : '預覽';
+}
+function openCard(c) {
+  if (poolOf(c) !== pool) setPool(poolOf(c), c);
+  else select(c);
+}
+
 const $ = (selector) => document.querySelector(selector);
 const escapeHtml = (text) =>
   String(text)
@@ -39,7 +102,7 @@ function visible() {
   const query = $('#search').value.trim().toLowerCase(),
     group = $('#group').value;
   const filter = $('#issues').value;
-  return workspace.cards.filter(
+  return inPool(workspace.cards, pool).filter(
     (c) =>
       (!filter || issues(c).some((i) => filter === '有異常' || i.includes(filter))) &&
       (!group || c.groups.includes(group)) &&
@@ -50,40 +113,49 @@ function list() {
   const nav = $('nav');
   nav.replaceChildren();
   for (const c of visible()) {
-    const b = button(c.title, () => select(c));
+    const b = button((c.importConflict ? '衝突 · ' : '') + (c.title || '未命名卡片'), () => select(c));
     b.title = c.id;
     b.classList.toggle('active', active === c);
     nav.append(b);
   }
 }
 function refresh() {
+  controls();
   const group = $('#group'),
     old = group.value;
   group.replaceChildren(new Option('所有群組', ''));
-  for (const g of new Set(workspace.cards.flatMap((c) => c.groups))) group.add(new Option(g, g));
+  for (const g of new Set(inPool(workspace.cards, pool).flatMap((c) => c.groups))) group.add(new Option(g, g));
   group.value = old;
+  if (group.selectedIndex < 0) group.selectedIndex = 0;
   list();
 }
 function render() {
   $('#preview').innerHTML = renderer.renderMarkdown(active.body);
   const selected = active;
-  bindMedia($('#preview'), workspace, selected, (next) => {
-    if (active !== selected) throw Error('選取的卡片已變更');
-    changeBody(next);
-  });
+  bindMedia(
+    $('#preview'),
+    workspace,
+    selected,
+    !editable()
+      ? null
+      : (next) => {
+          if (!editable() || busy || active !== selected) throw Error('選取的卡片已變更');
+          changeBody(next);
+        },
+  );
   const links = $('#links');
   links.replaceChildren();
   for (const src of workspace.cards)
     if (src !== active && src.links.includes(active.id))
-      links.append(button('← ' + src.title, () => select(src)));
+      links.append(button('← ' + src.title, () => openCard(src)));
   for (const id of new Set([...active.links, ...references(workspace.cards, active).matches])) {
     const target = workspace.cards.find((n) => n.id === id);
-    if (target) links.append(button('→ ' + target.title, () => select(target)));
+    if (target) links.append(button('→ ' + target.title, () => openCard(target)));
   }
   for (const el of $('#preview').querySelectorAll('.internal-card-link'))
     el.onclick = () => {
       const targets = workspace.cards.filter((c) => [c.title, c.id].includes(el.dataset.target));
-      if (targets.length === 1) select(targets[0]);
+      if (targets.length === 1) openCard(targets[0]);
       else status('無法唯一比對此引用');
     };
 }
@@ -94,26 +166,46 @@ function select(c) {
   $('#editor').hidden = !c;
   $('#props').replaceChildren();
   $('#links').replaceChildren();
+  $('#empty h1').textContent = workspace.cards.length
+    ? pools[pool] + '目前沒有符合條件的卡片'
+    : '從原始資料開始整編';
+  $('#empty p').textContent = workspace.cards.length
+    ? '切換分區、調整篩選，或從編輯池移入卡片。'
+    : '載入 Markdown、資料夾或 ZIP，整編完成後放入待匯入區。';
   if (!c) return;
+  actions(c);
+  mode(!editable());
+  $('#tools').hidden = !editable();
+  $('#title').readOnly = !editable();
   $('#title').value = c.title;
   $('#body').value = c.body;
   attributes(c);
   render();
 }
-$('#search').oninput = list;
-$('#group').onchange = list;
+function filter() {
+  const results = visible();
+  if (active && results.includes(active)) list();
+  else select(results[0]);
+}
+$('#search').oninput = filter;
+$('#group').onchange = filter;
 $('#mode').onclick = () => {
-  const body = $('#body');
-  body.hidden = !body.hidden;
-  $('#preview').hidden = !body.hidden;
-  $('#mode').textContent = body.hidden ? '編輯 Markdown' : '預覽';
+  mode(!$('#body').hidden);
   render();
+};
+$('#queueVisible').onclick = () => {
+  const cards = visible();
+  if (cards.length && confirm('將目前篩選的 ' + cards.length + ' 張放入待匯入區？此步驟不會寫入 Firebase。'))
+    transfer(cards, 'queue');
 };
 $('#title').oninput = (e) => {
   active.title = e.target.value;
   list();
 };
 async function load(e) {
+  if (busy) return;
+  busy = true;
+  document.body.inert = true;
   try {
     const files = Array.from(e.target.files);
     if (!files.length) return;
@@ -131,7 +223,7 @@ async function load(e) {
       status('已讀取檔案，請加入卡片資料');
       return;
     }
-    if (active && !confirm('從原始檔重新建立工作副本？目前整編修改將被取代。')) return;
+    if (workspace.cards.length && !confirm('從原始檔重新建立工作副本？目前整編修改將被取代。')) return;
     replaceWork(result, next);
     status(
       workspace.cards.length +
@@ -145,12 +237,14 @@ async function load(e) {
   } catch (error) {
     status(error.message);
   } finally {
+    busy = false;
+    document.body.inert = false;
     e.target.value = '';
     $('#files').disabled = $('#folder').disabled = false;
   }
 }
 $('#files').onchange = $('#folder').onchange = load;
-$('#map').onclick = () => showMap(visible(), select);
+$('#map').onclick = () => showMap(visible(), openCard);
 const history = new WeakMap();
 function stack(c) {
   if (!history.has(c)) history.set(c, { undo: [], redo: [] });
@@ -188,13 +282,14 @@ for (const event of ['paste', 'drop'])
     const files = [...(e.clipboardData || e.dataTransfer).files].filter((f) => f.type.startsWith('image/'));
     if (!files.length) return;
     e.preventDefault();
+    if (!editable() || busy) return;
     const c = active,
       body = c.body,
       input = $('#body'),
       at = input.hidden ? body.length : input.selectionStart;
     try {
       const pieces = await Promise.all(files.map((f) => addImage(workspace, f)));
-      if (active !== c || body !== c.body) throw Error('正文已變更，請重新插入');
+      if (busy || !editable() || active !== c || body !== c.body) throw Error('正文已變更，請重新插入');
       changeBody(body.slice(0, at) + pieces.join('\n') + body.slice(at));
     } catch (e) {
       status(e.message);
@@ -202,7 +297,7 @@ for (const event of ['paste', 'drop'])
   });
 $('#editor').ondragover = (e) => e.preventDefault();
 function issues(c) {
-  return [...c.issues, ...mediaIssues(workspace, c)];
+  return [...(c.importConflict ? ['ID 衝突，未覆蓋雲端卡片'] : []), ...c.issues, ...mediaIssues(workspace, c)];
 }
 function attributes(c) {
   const props = $('#props'),
@@ -220,12 +315,13 @@ function attributes(c) {
       .filter(Boolean);
     refresh();
   };
+  type.disabled = groups.disabled = !editable();
   const warning = document.createElement('p');
   warning.className = 'issue';
   warning.textContent = issues(c).join(' · ');
   props.replaceChildren(c.id, document.createElement('br'), c.createdAt, type, groups, warning);
 }
-$('#issues').onchange = list;
+$('#issues').onchange = filter;
 $('#batch').onclick = () => {
   const cards = visible();
   if (!cards.length) return;
@@ -247,29 +343,29 @@ $('#save').onclick = async () => {
   if (!workspace.cards.length) return;
   try {
     if ((await progress()) && !confirm('覆蓋上次保存在此瀏覽器的工作副本？')) return;
-    await progress({ workspace, inputs, id: active?.id });
+    await progress({ workspace, inputs, id: active?.id, pool });
     status('已保存至本機 ' + new Date().toLocaleTimeString());
   } catch (e) {
     status('保存失敗 ' + e.message);
   }
 };
-function replaceWork(next, source, id) {
+function replaceWork(next, source, id, savedPool) {
   clearMedia();
   inputs = source;
   workspace = next;
   $('#search').value = '';
   $('#issues').value = '';
   $('#group').value = '';
-  refresh();
-  select(workspace.cards.find((c) => c.id === id) || workspace.cards[0]);
+  const selected = workspace.cards.find((c) => c.id === id);
+  setPool(selected ? poolOf(selected) : savedPool || 'edit', selected);
   status('目前工作區 ' + workspace.cards.length + ' 張');
 }
 $('#resume').onclick = async () => {
   try {
     const saved = await progress();
     if (!saved) return status('本機尚無進度');
-    if (!active || confirm('以本機進度取代目前工作副本？'))
-      replaceWork(saved.workspace, saved.inputs, saved.id);
+    if (!workspace.cards.length || confirm('以本機進度取代目前工作副本？'))
+      replaceWork(saved.workspace, saved.inputs, saved.id, saved.pool);
   } catch (e) {
     status(e.message);
   }
@@ -335,21 +431,66 @@ $('#tools').append(
   }),
 );
 $('#export').onclick = async () => {
-  if (!active) return;
+  if (!workspace.cards.some((c) => poolOf(c) !== 'trash')) return;
   if (workspace.conflicts.length || workspace.unresolved.length) {
     if (!confirm('仍有重複版本或未配對連線。只匯出目前工作卡片，請保留原始檔。繼續？')) return;
   }
   const problems = workspace.cards.filter((c) => issues(c).length);
   if (problems.length && !confirm(problems.length + ' 張卡片仍有異常。請保留來源並核對，繼續匯出？')) return;
   const w = structuredClone(workspace);
+  w.cards = w.cards.filter((c) => poolOf(c) !== 'trash');
   try {
-    await exportZip(w.cards, (path, c) => {
-      const { key, issue } = locate(w.assets, c.path, path);
-      if (issue) throw Error(issue + ' ' + path);
-      return typed(w.assets.get(key), key);
-    });
+    await exportZip(w.cards, reader(w));
     status('已產生標準 ZIP');
   } catch (error) {
     status(error.message);
   }
 };
+function reader(w) {
+  return (path, c) => {
+    const { key, issue } = locate(w.assets, c.path, path);
+    if (issue) throw Error(c.title + '：' + issue + ' ' + path);
+    return typed(w.assets.get(key), key);
+  };
+}
+if (window.frameElement?.submitCards) {
+  window.frameElement.onBatchUndone = (batchId) => {
+    undoReceipt(workspace.cards, batchId);
+    setPool('queue');
+    status('已撤銷匯入，該批本機卡片已退回待匯入區。');
+  };
+}
+$('#send').onclick = async () => {
+  const cards = queued();
+  if (!cards.length || busy || pool !== 'queue') return;
+  const frame = window.frameElement;
+  if (!frame?.submitCards) return;
+  busy = true;
+  document.body.inert = true;
+  try {
+    status('正在檢查 ' + cards.length + ' 張卡片及圖片…');
+    const problems = cards.filter((c) => issues(c).length);
+    if (problems.length && !confirm(problems.length + ' 張卡片有異常，仍要繼續預檢？'))
+      return status('已取消，卡片仍留在待匯入區。');
+    const files = await pack(structuredClone(cards), reader(workspace));
+    const result = await frame.submitCards(files);
+    if (!result) return status('未完成匯入，卡片仍留在待匯入區。');
+    applyReceipt(workspace.cards, result);
+    setPool('queue');
+    status(
+      '新增 ' +
+        result.added.length +
+        ' 張，已存在 ' +
+        result.duplicates.length +
+        ' 張，衝突 ' +
+        result.skipped.length +
+        ' 張。衝突卡片留在待匯入區。',
+    );
+  } catch (error) {
+    status('未完成匯入：' + error.message);
+  } finally {
+    busy = false;
+    document.body.inert = false;
+  }
+};
+refresh();

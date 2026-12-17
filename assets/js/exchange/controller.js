@@ -1,7 +1,6 @@
 import { sameRecord } from '../card-recovery.js?v=1.3.7';
-import { card, imageRefs, sha256 } from './schema.js';
-import { unzip } from './files.js';
-import { exportZip, pack, unpack } from './archive.js';
+import { card, imageRefs } from './schema.js';
+import { exportZip, unpack } from './archive.js';
 import { commitPlan, plan, rollback, storedPositions } from './plan.js';
 import { suspendDataControls } from '../ui/data-operation.js';
 import { FIREBASE_CARDS_PATH } from '../config.js';
@@ -33,18 +32,6 @@ function backup(key, record) {
     };
   });
 }
-async function input(file) {
-  if (/\.zip$/i.test(file.name)) return unpack(await unzip(file, window.JSZip));
-  if (!/\.md$/i.test(file.name)) throw Error('請選擇 MD 或標準 ZIP');
-  const raw = await file.text();
-  if (!raw.trim()) throw Error('空白卡片');
-  const c = card(raw, 'md-' + (await sha256(raw)).slice(0, 24), file.name.slice(0, -3));
-  return unpack(
-    await pack([c], () => {
-      throw Error('含本機附件的 Markdown 請先用整編室打包');
-    }),
-  );
-}
 export function bindExchange({
   session,
   attachments,
@@ -52,6 +39,21 @@ export function bindExchange({
   pendingCardSaves,
   loadFirebaseCards,
 }) {
+  const studio = document.getElementById('importStudio');
+  const frame = document.getElementById('studioFrame');
+  const bar = studio.querySelector('.studio-bar');
+  document.getElementById('openCompiler').onclick = () => {
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html';
+    document.getElementById('closeSettingsBtn').click();
+    studio.showModal();
+  };
+  studio.oncancel = (e) => {
+    if (bar.inert) e.preventDefault();
+  };
+  document.getElementById('closeStudio').onclick = () => studio.close();
+  els.folderInput.addEventListener('change', () => {
+    if (els.folderInput.files.length) studio.close();
+  });
   async function run(fn) {
     if (session.syncBusy || session.syncSuspended || session.recoveryBusy) return;
     if (document.activeElement?.closest('.card-editor-window')) document.activeElement.blur();
@@ -62,6 +64,7 @@ export function bindExchange({
     )
       return alert('請先載入 Firebase 並完成卡片儲存');
     const resume = suspendDataControls(els.app);
+    bar.inert = frame.inert = true;
     session.syncSuspended = true;
     let reload = false;
     try {
@@ -76,19 +79,18 @@ export function bindExchange({
     } catch (e) {
       alert('資料交換未完成：' + e.message);
     } finally {
+      bar.inert = frame.inert = false;
       session.syncSuspended = false;
       resume();
     }
     if (reload) await loadFirebaseCards();
   }
-  const picker = document.getElementById('exchangeFile');
-  document.getElementById('importNote').onclick = () => picker.click();
-  picker.onchange = () => {
-    const file = picker.files[0];
-    picker.value = '';
-    if (!file) return;
-    run(async (ref, key, guard) => {
-      const w = await input(file);
+  // Only the embedded same-origin editor receives this capability. Never send credentials.
+  frame.submitCards = async (files) => {
+    if (!studio.open || bar.inert) throw Error('請從正式系統開啟匯入編輯區');
+    let receipt;
+    await run(async (ref, key, guard) => {
+      const w = await unpack(structuredClone(files));
       const before = (await ref.once('value')).val(),
         change = plan(before, w.cards);
       const summary =
@@ -102,7 +104,15 @@ export function bindExchange({
         change.skipped.length +
         ' 張 ' +
         change.skipped.slice(0, 8).join('、');
+      const batchId = crypto.randomUUID();
+      const result = {
+        batchId,
+        added: change.added.map((c) => c.id),
+        duplicates: change.duplicates,
+        skipped: change.skipped,
+      };
       if (!change.added.length) {
+        receipt = result;
         alert(summary);
         return;
       }
@@ -116,7 +126,10 @@ export function bindExchange({
         (record) =>
           backup(key, {
             ...record,
-            fallback: fallback ? { before: fallback.before, after: fallback.after } : null,
+            batchId,
+            fallback: fallback
+              ? { before: fallback.before, after: fallback.after, batchId: fallback.batchId }
+              : null,
           }),
         async () => {
           const required = new Set(
@@ -130,9 +143,10 @@ export function bindExchange({
           guard();
         },
       );
-      alert('已匯入 ' + change.added.length + ' 張卡片');
+      receipt = result;
       return true;
     });
+    return receipt;
   };
   document.getElementById('restoreNote').onclick = () =>
     run(async (ref, key, guard) => {
@@ -156,6 +170,7 @@ export function bindExchange({
         return;
       guard();
       await rollback(ref, target);
+      if (target.batchId) frame.onBatchUndone?.(target.batchId);
       return true;
     });
   document.getElementById('exportNote').onclick = () =>

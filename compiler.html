@@ -6,13 +6,13 @@
     http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'none'; img-src data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
   />
-  <title>卡片整編室 · Note</title>
-  <link rel="stylesheet" href="compiler/style.css" />
+  <title>卡片編輯室 · Note</title>
+  <link rel="stylesheet" href="compiler/style.css?v=1.8.15" />
   <link rel="stylesheet" href="assets/css/attachments.css" />
   <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <header>
-    <strong>◫　卡片整編室</strong><small>本機工作區</small>
+    <strong>◫　卡片編輯室</strong><small>本機整編 · v1.8.15</small>
     <label>載入檔案<input id="files" hidden type="file" multiple /></label>
     <label>載入資料夾<input id="folder" hidden type="file" webkitdirectory multiple /></label>
     <button id="map">地圖</button>
@@ -21,7 +21,12 @@
   </header>
   <main>
     <aside>
-      <h2>卡片庫</h2>
+      <div id="pools" aria-label="卡片分區"></div>
+      <div id="sendPanel" hidden>
+        <button id="send">整批匯入 Firebase</button>
+        <small id="scope"></small>
+      </div>
+      <h2>篩選卡片</h2>
       <input type="search" id="search" placeholder="搜尋標題、正文或 ID" /><select
         id="group"
         aria-label="群組"
@@ -32,7 +37,7 @@
         <option>缺少圖片</option>
         <option>配對衝突</option>
         <option>重複</option></select
-      ><button id="batch">批次編輯篩選結果</button>
+      ><button id="batch">批次編輯篩選結果</button> <button id="queueVisible">篩選結果放入待匯入區</button>
       <nav></nav>
     </aside>
     <article>
@@ -42,9 +47,10 @@
       </section>
       <section id="editor" hidden>
         <input id="title" aria-label="卡片標題" />
-        <div id="tools"><button id="mode">編輯 Markdown</button></div>
-        <textarea id="body" hidden aria-label="正文"></textarea>
-        <div id="preview"></div>
+        <div id="actions"></div>
+        <div id="tools"><button id="mode">預覽</button></div>
+        <textarea id="body" aria-label="正文"></textarea>
+        <div id="preview" hidden></div>
       </section>
     </article>
     <aside>
@@ -55,5 +61,5 @@
     </aside>
   </main>
   <footer role="status">尚未載入資料</footer>
-  <script type="module" src="compiler/main.js"></script>
+  <script type="module" src="compiler/main.js?v=1.8.15"></script>
 </html>

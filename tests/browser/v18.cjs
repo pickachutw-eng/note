@@ -44,6 +44,9 @@ module.exports = async function (page, errors) {
   };
   await page.goto('http://localhost/compiler.html');
   await page.locator('#files').setInputFiles(input);
+  await page.locator('#body').waitFor();
+  assert.equal(await page.locator('#preview').isVisible(), false);
+  await page.locator('#mode').click();
   await page.locator('#preview .note-image').first().waitFor();
   assert.equal(await page.locator('nav button').count(), 2);
   assert.equal(await page.locator('#links button').count(), 1);
@@ -75,12 +78,54 @@ module.exports = async function (page, errors) {
   const standard = { ...input, buffer };
   await page.locator('#reset').click();
   await page.locator('#files').setInputFiles(standard);
+  await page.locator('#body').waitFor();
+  assert.equal(await page.locator('#preview').isVisible(), false);
+  await page.locator('#mode').click();
   await page.locator('#preview .note-image').first().waitFor();
   assert.equal(await page.evaluate(() => typeof window.firebase), 'undefined');
   await page.goto('http://localhost/index.html');
   await page.locator('#cardListResults tbody tr').first().waitFor();
-  const picker = page.locator('#exchangeFile');
-  await picker.setInputFiles(standard);
+  const openStudio = () => page.evaluate(() => document.getElementById('openCompiler').click());
+  await page.locator('#closeCardListModalBtn').click();
+  await page.locator('#openSettingsBtn').click();
+  await page.locator('[data-settings-tab="data"]').click();
+  await page.getByRole('button', { name: '匯入編輯區' }).click();
+  const studio = page.frameLocator('#studioFrame');
+  const tab = (name) => studio.locator('#pools button').filter({ hasText: name });
+  const action = (name) => studio.locator('#actions').getByText(name, { exact: true }).click();
+  await studio.locator('#resume').click();
+  await studio.locator('#body').waitFor();
+  await action('放入暫存區');
+  await tab('暫存區 1').click();
+  await action('刪除');
+  await tab('已刪除 1').click();
+  await action('退回編輯池');
+  await tab('編輯池 2').click();
+  await action('放入待匯入區');
+  await tab('待匯入區 1').click();
+  await action('退回編輯池');
+  await tab('編輯池 2').click();
+  await studio.locator('#queueVisible').click();
+  await tab('待匯入區 2').click();
+  await studio.locator('#search').fill('整編圖例');
+  assert.equal(await studio.locator('nav button').count(), 1);
+  await page.evaluate(() => {
+    const original = window.confirm;
+    window.confirm = (msg) => {
+      if (msg.includes('寫入 Firebase。繼續')) {
+        window.confirm = original;
+        return false;
+      }
+      return original(msg);
+    };
+  });
+  await studio.locator('#send').click();
+  await studio.locator('footer').filter({ hasText: '未完成匯入' }).waitFor();
+  assert.equal(await page.evaluate(() => window.uploads), 0);
+  await tab('待匯入區 2').waitFor();
+  await studio.locator('#send').click();
+  await tab('已匯入 2').waitFor();
+  await page.locator('#closeStudio').click();
   await page.waitForFunction((id) => window.library.cards[id], id);
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 4);
   assert.equal(await page.evaluate(() => window.uploads), 1);
@@ -114,14 +159,22 @@ module.exports = async function (page, errors) {
   const roundtrip = await JSZip.loadAsync(fs.readFileSync(await (await exported).path()));
   assert.equal(Object.keys(roundtrip.files).filter((k) => /^assets\/.+/.test(k)).length, 1);
   assert.equal(JSON.parse(await roundtrip.file('metadata/cards.json').async('text')).length, 4);
-  await page.evaluate(() => document.getElementById('restoreNote').click());
+  await openStudio();
+  await page.locator('#restoreNote').click();
   await page.waitForFunction((id) => !window.library.cards[id], id);
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 2);
-  await picker.setInputFiles({
+  await tab('待匯入區 2').waitFor();
+  await studio.locator('#reset').click();
+  await studio.locator('#files').setInputFiles({
     name: 'new.md',
     mimeType: 'text/markdown',
     buffer: Buffer.from('---\nid: single\n---\n# Single\n\nbody'),
   });
+  await action('放入待匯入區');
+  await tab('待匯入區 1').click();
+  await studio.locator('#send').click();
+  await tab('已匯入 1').waitFor();
+  await page.locator('#closeStudio').click();
   await page.waitForFunction(() => window.library.cards.single);
   assert.equal(await page.evaluate(() => window.library.cards.single.title), 'Single');
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 3);

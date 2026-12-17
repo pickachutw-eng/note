@@ -66,10 +66,11 @@ export function bindMedia(root, w, c, change) {
     const problem = locate(w.assets, c.path, el.dataset.path).issue;
     if (problem) {
       el.classList.add('missing');
-      el.title = problem + '，右鍵重新配對';
+      el.title = problem + (change ? '，右鍵重新配對' : '，退回編輯池以重新配對');
     }
   }
   bindImages(root, resolve, (el) => {
+    if (!change) return menu(el, resolve);
     const body = c.body,
       matches = imageRefs(body),
       m = matches[elements.indexOf(el)];
