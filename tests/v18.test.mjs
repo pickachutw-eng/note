@@ -47,3 +47,8 @@ test('prefer exact relative image path and never guess ambiguous names',()=>{
  assert.equal(locate(files,'card.md','a%20b.png').issue,'配對衝突');
  assert.equal(locate(files,'card.md','missing.jpg').issue,'缺少圖片');
 });
+import {batch} from '../compiler/progress.js';
+test('batch validates before changing any card and retains original',()=>{
+ const a=card('original','a');assert.throws(()=>batch([a],'group','other'));assert.deepEqual(a.groups,[]);
+ batch([a],'topic','問題卡');assert.equal(a.type,'問題卡');assert.equal(a.raw,'original');
+});
