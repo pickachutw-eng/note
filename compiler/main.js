@@ -1,3 +1,4 @@
+import {restoreRelations,references} from './relations.js';
 import {collect,compile} from './import.js';
 let inputs=new Map();
 import {createMarkdownRenderer} from '../assets/js/ui/markdown-renderer.js';
@@ -27,6 +28,15 @@ function refresh(){
 }
 function render(){
  $('#preview').innerHTML=renderer.renderMarkdown(active.body);
+ const links=$('#links');links.replaceChildren();
+ for(const id of new Set([...active.links,...references(workspace.cards,active).matches])){
+  const target=workspace.cards.find(n=>n.id===id);
+  if(target)links.append(button('→ '+target.title,()=>select(target)));
+ }
+ for(const el of $('#preview').querySelectorAll('.internal-card-link'))el.onclick=()=>{
+  const targets=workspace.cards.filter(c=>[c.title,c.id].includes(el.dataset.target));
+  if(targets.length===1)select(targets[0]);else status('無法唯一比對此引用');
+ };
 }
 function select(c){
  active=c;list();$('#empty').hidden=!!c;$('#editor').hidden=!c;$('#props').replaceChildren();$('#links').replaceChildren();
@@ -46,11 +56,11 @@ async function load(e){
  const files=Array.from(e.target.files);
  const next=new Map(inputs);
  for(const [path,file] of await collect(files,window.JSZip))next.set(path,file);
- const result=await compile(next);
+ const result=restoreRelations(await compile(next));
  if(!result.cards.length){inputs=next;status('已讀取檔案，請加入卡片資料');return}
  if(active&&!confirm('從原始檔重新建立工作副本？目前整編修改將被取代。'))return;
  inputs=next;workspace=result;refresh();select(workspace.cards[0]);
- status(workspace.cards.length+' 張卡片 · 排除垃圾桶 '+workspace.trash.length+' · 衝突 '+workspace.conflicts.length);
+ status(workspace.cards.length+' 張卡片 · 排除垃圾桶 '+workspace.trash.length+' · 衝突 '+workspace.conflicts.length+' · 未解析 '+workspace.unresolved.length);
  }catch(error){status(error.message)}finally{e.target.value=''}
 }
 $('#files').onchange=$('#folder').onchange=load;

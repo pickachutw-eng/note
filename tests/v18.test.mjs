@@ -29,3 +29,8 @@ test('UUID pairs Markdown and JSON without conflating titles or restoring trash'
  assert.equal(result.cards.length,2);assert.equal(result.cards[0].body,'Body');assert.equal(result.conflicts.length,1);
  assert.deepEqual(result.trash,['gone']);assert.ok(result.cards[0].issues.includes('標題重複'));
 });
+import {restoreRelations} from '../compiler/relations.js';
+test('board membership and reversed object edges use stable IDs',()=>{
+ const w=restoreRelations({cards:[card('','a'),card('','b')],sources:[{whiteboards:[{id:'w',name:'X',sections:[{id:'s',title:'S'}],cards:[{id:'one',cardId:'a',sectionId:'s'},'b'],arrows:[{from:'one',to:'b',direction:'reverse'}]},{id:'y',cards:['a']}]}]});
+ assert.deepEqual(w.cards[0].groups,['X/S','y']);assert.deepEqual(w.cards[1].links,['a']);
+});
