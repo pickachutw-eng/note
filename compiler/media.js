@@ -3,6 +3,45 @@ import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
 import { menu, bindImages } from '../assets/js/ui/attachments.js';
 import { uuid } from './import.js';
 import { validateImage } from '../assets/js/data/attachments.js';
+// Preserve source offsets for repair and removal, even for nonstandard exports.
+const extra =
+  /!\[\[([^\]\n|]+?\.(?:jpe?g|png|webp|gif))(?:\|[^\]\n]*)?\]\]|!\[([^\]\n]*)\]\(\s*((?:[^<>()\n]|\([^()\n]*\))*?\.(?:jpe?g|png|webp|gif))\s*\)/gi;
+function refs(body) {
+  const standard = imageRefs(body);
+  const others = imageRefs(body, extra).filter(
+    (m) => !standard.some((n) => m.index < n.index + n[0].length && n.index < m.index + m[0].length),
+  );
+  for (const m of others) {
+    const path = m[1] || m[3];
+    m[1] = m[2] || '';
+    m[2] = path;
+    m.extra = true;
+  }
+  return [...standard, ...others].sort((a, b) => a.index - b.index);
+}
+export function previewBody(body) {
+  let output = '',
+    start = 0;
+  for (const m of refs(body)) {
+    if (!m.extra) continue;
+    output += body.slice(start, m.index) + imageMarkdown(m[1], m[2]);
+    start = m.index + m[0].length;
+  }
+  return output + body.slice(start);
+}
+export function mediaSummary(w, c) {
+  const links = refs(c.body);
+  const matched = links.filter((m) => !locate(w.assets, c.path, m[2] || m[3]).issue).length;
+  return (
+    '圖片引用 ' +
+    links.length +
+    ' · 已配對 ' +
+    matched +
+    ' · 未配對 ' +
+    (links.length - matched) +
+    (matched ? '。按「預覽」後點擊檔名展開。' : '')
+  );
+}
 const cache = new Map();
 export function clearMedia() {
   for (const url of cache.values()) URL.revokeObjectURL(url);
@@ -28,14 +67,24 @@ export function locate(assets, source, path) {
   const candidates = matches.length
     ? matches
     : names.filter((k) => normalize(k).split('/').pop() === clean.split('/').pop());
-  const id = clean.match(uuid)?.[0];
-  if (!candidates.length && id) candidates.push(...names.filter((name) => name.includes(id)));
+  if (!candidates.length) {
+    const lower = clean.toLowerCase();
+    const suffix = names.filter((k) => ('/' + normalize(k).toLowerCase()).endsWith('/' + lower));
+    candidates.push(
+      ...(suffix.length
+        ? suffix
+        : names.filter((k) => normalize(k).split('/').pop().toLowerCase() === lower.split('/').pop())),
+    );
+  }
+  const id = clean.split('/').pop().match(uuid)?.[0].toLowerCase();
+  if (!candidates.length && id)
+    candidates.push(...names.filter((name) => name.split('/').pop().toLowerCase().includes(id)));
   return candidates.length === 1
     ? { key: candidates[0] }
     : { issue: candidates.length ? '配對衝突' : '缺少圖片' };
 }
 export function mediaIssues(w, c) {
-  return imageRefs(c.body).flatMap((m) => {
+  return refs(c.body).flatMap((m) => {
     const path = m[2] || m[3],
       result = locate(w.assets, c.path, path);
     return result.issue ? [result.issue + ' ' + path] : [];
@@ -43,7 +92,8 @@ export function mediaIssues(w, c) {
 }
 export function typed(blob, name) {
   const ext = name.split('.').pop().toLowerCase();
-  return blob.type ? blob : blob.slice(0, blob.size, 'image/' + (ext === 'jpg' ? 'jpeg' : ext));
+  if (blob.type && blob.type !== 'application/octet-stream') return blob;
+  return blob.slice(0, blob.size, 'image/' + (ext === 'jpg' ? 'jpeg' : ext));
 }
 export async function addImage(w, file) {
   validateImage(file);
@@ -72,7 +122,7 @@ export function bindMedia(root, w, c, change) {
   bindImages(root, resolve, (el) => {
     if (!change) return menu(el, resolve);
     const body = c.body,
-      matches = imageRefs(body),
+      matches = refs(body),
       m = matches[elements.indexOf(el)];
     const replace = (next) => {
       if (!m || body !== c.body || matches.length !== elements.length)

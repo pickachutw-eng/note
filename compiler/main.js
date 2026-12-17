@@ -1,4 +1,13 @@
-import { mediaIssues, bindMedia, addImage, clearMedia, locate, typed } from './media.js';
+import {
+  mediaSummary,
+  previewBody,
+  mediaIssues,
+  bindMedia,
+  addImage,
+  clearMedia,
+  locate,
+  typed,
+} from './media.js';
 import { showMap } from './map.js';
 import { restoreRelations, references } from './relations.js';
 import { collect, compile } from './import.js';
@@ -129,7 +138,7 @@ function refresh() {
   list();
 }
 function render() {
-  $('#preview').innerHTML = renderer.renderMarkdown(active.body);
+  $('#preview').innerHTML = renderer.renderMarkdown(previewBody(active.body));
   const selected = active;
   bindMedia(
     $('#preview'),
@@ -328,7 +337,9 @@ function attributes(c) {
   const warning = document.createElement('p');
   warning.className = 'issue';
   warning.textContent = issues(c).join(' · ');
-  props.replaceChildren(c.id, document.createElement('br'), c.createdAt, type, groups, warning);
+  const summary = document.createElement('p');
+  summary.textContent = mediaSummary(workspace, c);
+  props.replaceChildren(summary, c.id, document.createElement('br'), c.createdAt, type, groups, warning);
 }
 $('#issues').onchange = filter;
 $('#save').onclick = async () => {
@@ -434,12 +445,15 @@ $('#export').onclick = async () => {
   const w = structuredClone(workspace);
   w.cards = w.cards.filter((c) => poolOf(c) !== 'trash');
   try {
-    await exportZip(w.cards, reader(w));
+    await exportZip(prepared(w.cards), reader(w));
     status('已產生標準 ZIP');
   } catch (error) {
     status(error.message);
   }
 };
+function prepared(cards) {
+  return cards.map((c) => ({ ...c, body: previewBody(c.body) }));
+}
 function reader(w) {
   return (path, c) => {
     const { key, issue } = locate(w.assets, c.path, path);
@@ -473,7 +487,7 @@ $('#send').onclick = async () => {
       )
     )
       return status('已取消，未匯入');
-    const files = await pack(structuredClone(cards), reader(workspace));
+    const files = await pack(prepared(structuredClone(cards)), reader(workspace));
     const result = await frame.submitCards(files);
     if (!result) return status('未完成匯入，卡片仍留在待匯入區。');
     applyReceipt(workspace.cards, result);

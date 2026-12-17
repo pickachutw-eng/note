@@ -48,13 +48,17 @@ module.exports = async function (page, errors) {
   try {
     fs.mkdirSync(path.join(folder, 'images'));
     fs.writeFileSync(path.join(folder, 'All-Data.json'), '{"unsupported":{}}');
-    fs.writeFileSync(path.join(folder, 'card.md'), '# Test\n\n![pic](images/a.png)');
-    fs.writeFileSync(path.join(folder, 'images/a.png'), png);
+    fs.writeFileSync(path.join(folder, 'card.md'), '# Test\n\n![pic](images/圖 例.png)\n\n![[圖 例.PNG|240]]');
+    fs.writeFileSync(path.join(folder, 'images/圖 例.PNG'), png);
     await page.locator('#folder').setInputFiles(folder);
     await page.locator('#partial').waitFor();
     await page.locator('#mode').click();
-    await page.locator('.note-image').click();
-    await page.waitForFunction(() => document.querySelector('.image-open')?.naturalWidth > 0);
+    assert.match(await page.locator('#props').innerText(), /已配對 2/);
+    await page.locator('.note-image').first().click();
+    await page.locator('.note-image').last().click();
+    await page.waitForFunction(
+      () => [...document.querySelectorAll('.image-open')].filter((img) => img.naturalWidth > 0).length === 2,
+    );
     await page.locator('#reset').click();
     await page.locator('#partial').waitFor({ state: 'hidden' });
   } finally {

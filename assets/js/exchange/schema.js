@@ -3,14 +3,14 @@ export const format = 'note/1.8';
 export const images =
   /!\[((?:\\.|[^\]\\\n])*)\]\(\s*(?:<([^>\n]+)>|((?:[^()\s]|\([^()]*\))+))(?:\s+"[^"]*")?\s*\)/g;
 // Skip Markdown code examples and escaped image syntax without changing source offsets.
-export function imageRefs(body) {
+export function imageRefs(body, pattern = images) {
   const tokens = /(^`{3,}[^\n]*\n[\s\S]*?^`{3,}\s*$|^~{3,}[^\n]*\n[\s\S]*?^~{3,}\s*$|`[^`\n]*`)/gm;
   const masked = body.replace(tokens, (m) => ' '.repeat(m.length));
-  return [...masked.matchAll(images)]
+  return [...masked.matchAll(pattern)]
     .filter((m) => !m.index || body[m.index - 1] !== '\\')
     .map((m) => {
       const original = body.slice(m.index, m.index + m[0].length);
-      const actual = [...original.matchAll(images)][0];
+      const actual = [...original.matchAll(pattern)][0];
       if (actual) actual.index = m.index;
       return actual || m;
     });

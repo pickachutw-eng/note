@@ -260,3 +260,18 @@ test('unknown All-Data requires explicit partial mode and usable Markdown', asyn
   assert.equal(locate(w.assets, w.cards[0].path, '../images/a.png').key, 'top/images/a.png');
   assert.doesNotMatch(w.unknown[0], /private/);
 });
+import { previewBody, mediaSummary } from '../compiler/media.js';
+test('image aliases and spaced paths resolve without rewriting original or code samples', async () => {
+  const body = '![圖](images/圖 例 (1).png) ![[圖 例 (1).PNG|123]] `![[code.png]]`';
+  const assets = new Map([['root/images/圖 例 (1).PNG', new Blob(['test'], { type: 'image/png' })]]);
+  const c = card('# Test\n\n' + body, 'test');
+  assert.match(mediaSummary({ assets }, c), /已配對 2/);
+  const converted = previewBody(c.body);
+  assert.equal(imageRefs(converted).length, 2);
+  assert.ok(converted.includes('`![[code.png]]`'));
+  const files = await pack([{ ...c, body: converted }], (path) => assets.get(locate(assets, '', path).key));
+  assert.equal((await unpack(files)).assets.size, 1);
+  assert.equal(c.body, body);
+  assets.set('second/圖 例 (1).png', new Blob());
+  assert.equal(locate(assets, '', '圖 例 (1).Png').issue, '配對衝突');
+});
