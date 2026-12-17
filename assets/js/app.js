@@ -1,3 +1,5 @@
+import {createAttachments} from './data/attachments.js';
+import {bindImages,menu} from './ui/attachments.js';
 import { createCardFields, escapeRegExp } from './core/card-fields.js';
 import { createGraphController } from './graph/controller.js';
 import { createSpatialGroups } from './graph/groups.js';
@@ -316,7 +318,9 @@ function renderDetail(...args) {
   return getWorkspaceController().renderDetail(...args);
 }
 
+const attachments=createAttachments({account:()=>session.authController?.user,db:getFirebaseDatabase,storage:()=>window.firebase.storage(),bucket:FIREBASE_CONFIG.storageBucket});
 function bindRenderedCardLinks(root) {
+  if(!root.closest('[contenteditable]')&&!root.querySelector('[contenteditable]'))bindImages(root,attachments.resolve,el=>menu(el,attachments.resolve));
   return bindCardLinks(root, { resolveInternalCardTarget, selectNode, els, showTooltip, hideTooltip });
 }
 
@@ -336,6 +340,7 @@ function insertHtmlAtCurrentSelection(html) {
 }
 function mountCardEditor(nodeId, root) {
   return mountEditorController(nodeId, root, {
+    attachments,
     state,
     getTypeKeyByLabel,
     parseMetaValue,
