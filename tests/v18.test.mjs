@@ -34,3 +34,9 @@ test('board membership and reversed object edges use stable IDs',()=>{
  const w=restoreRelations({cards:[card('','a'),card('','b')],sources:[{whiteboards:[{id:'w',name:'X',sections:[{id:'s',title:'S'}],cards:[{id:'one',cardId:'a',sectionId:'s'},'b'],arrows:[{from:'one',to:'b',direction:'reverse'}]},{id:'y',cards:['a']}]}]});
  assert.deepEqual(w.cards[0].groups,['X/S','y']);assert.deepEqual(w.cards[1].links,['a']);
 });
+import {layout} from '../assets/js/exchange/layout.js';
+test('preserve relative coordinates across multiple boards',()=>{
+ const cards=[{id:'a',positions:[{board:'A',x:-10,y:3},{board:'B',x:10,y:15}]},{id:'b',positions:[{board:'A',x:90,y:8}]}];
+ const all=layout(cards);assert.equal(all.get('b')[0]-all.get('a')[0],100);
+ assert.deepEqual(layout(cards,'B').get('a'),[10,15]);
+});

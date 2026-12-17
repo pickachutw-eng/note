@@ -1,3 +1,4 @@
+import {showMap} from './map.js';
 import {restoreRelations,references} from './relations.js';
 import {collect,compile} from './import.js';
 let inputs=new Map();
@@ -64,3 +65,4 @@ async function load(e){
  }catch(error){status(error.message)}finally{e.target.value=''}
 }
 $('#files').onchange=$('#folder').onchange=load;
+$('#map').onclick=()=>showMap(visible(),select);
