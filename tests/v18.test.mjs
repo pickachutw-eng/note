@@ -40,3 +40,10 @@ test('preserve relative coordinates across multiple boards',()=>{
  const all=layout(cards);assert.equal(all.get('b')[0]-all.get('a')[0],100);
  assert.deepEqual(layout(cards,'B').get('a'),[10,15]);
 });
+import {locate} from '../compiler/media.js';
+test('prefer exact relative image path and never guess ambiguous names',()=>{
+ const files=new Map([['x/a b.png',1],['y/a b.png',2]]);
+ assert.equal(locate(files,'x/card.md','a%20b.png').key,'x/a b.png');
+ assert.equal(locate(files,'card.md','a%20b.png').issue,'配對衝突');
+ assert.equal(locate(files,'card.md','missing.jpg').issue,'缺少圖片');
+});

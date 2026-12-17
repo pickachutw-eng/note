@@ -1,3 +1,4 @@
+import {mediaIssues,bindMedia,addImage,clearMedia} from './media.js';
 import {showMap} from './map.js';
 import {restoreRelations,references} from './relations.js';
 import {collect,compile} from './import.js';
@@ -29,6 +30,7 @@ function refresh(){
 }
 function render(){
  $('#preview').innerHTML=renderer.renderMarkdown(active.body);
+ bindMedia($('#preview'),workspace,active,changeBody);
  const links=$('#links');links.replaceChildren();
  for(const id of new Set([...active.links,...references(workspace.cards,active).matches])){
   const target=workspace.cards.find(n=>n.id===id);
@@ -43,7 +45,7 @@ function select(c){
  active=c;list();$('#empty').hidden=!!c;$('#editor').hidden=!c;$('#props').replaceChildren();$('#links').replaceChildren();
  if(!c)return;
  $('#title').value=c.title;$('#body').value=c.body;
- $('#props').textContent=[c.id,c.createdAt,...c.groups,...c.issues].join(' · ');
+ $('#props').textContent=[c.id,c.createdAt,...c.groups,...c.issues,...mediaIssues(workspace,c)].join(' · ');
  render();
 }
 $('#search').oninput=list;$('#group').onchange=list;
@@ -60,9 +62,34 @@ async function load(e){
  const result=restoreRelations(await compile(next));
  if(!result.cards.length){inputs=next;status('已讀取檔案，請加入卡片資料');return}
  if(active&&!confirm('從原始檔重新建立工作副本？目前整編修改將被取代。'))return;
- inputs=next;workspace=result;refresh();select(workspace.cards[0]);
+ inputs=next;clearMedia();workspace=result;refresh();select(workspace.cards[0]);
  status(workspace.cards.length+' 張卡片 · 排除垃圾桶 '+workspace.trash.length+' · 衝突 '+workspace.conflicts.length+' · 未解析 '+workspace.unresolved.length);
  }catch(error){status(error.message)}finally{e.target.value=''}
 }
 $('#files').onchange=$('#folder').onchange=load;
 $('#map').onclick=()=>showMap(visible(),select);
+const history=new WeakMap();
+function stack(c){if(!history.has(c))history.set(c,{undo:[],redo:[]});return history.get(c)}
+function changeBody(next,travel=false){
+ const s=stack(active);
+ if(!travel){s.undo.push(active.body);if(s.undo.length>50)s.undo.shift();s.redo=[]}
+ active.body=next;$('#body').value=next;render();list();
+}
+for(const [label,key,opposite] of [['復原','undo','redo'],['重做','redo','undo']]){
+ $('#tools').append(button(label,()=>{
+ const s=stack(active);if(!s[key].length)return;
+ s[opposite].push(active.body);changeBody(s[key].pop(),true);
+ }));
+}
+$('#body').oninput=e=>changeBody(e.target.value);
+for(const event of ['paste','drop'])$('#editor').addEventListener(event,async e=>{
+ const files=[...(e.clipboardData||e.dataTransfer).files].filter(f=>f.type.startsWith('image/'));
+ if(!files.length)return;
+ e.preventDefault();const c=active,body=c.body,input=$('#body'),at=input.hidden?body.length:input.selectionStart;
+ try{
+ const pieces=await Promise.all(files.map(f=>addImage(workspace,f)));
+ if(active!==c||body!==c.body)throw Error('正文已變更，請重新插入');
+ changeBody(body.slice(0,at)+pieces.join('\n')+body.slice(at));
+ }catch(e){status(e.message)}
+});
+$('#editor').ondragover=e=>e.preventDefault();
