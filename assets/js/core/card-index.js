@@ -1,3 +1,4 @@
+import {images,list} from '../exchange/schema.js';
 import { safeDecode } from '../markdown-editor.js?v=1.3.7';
 
 export function normalizeTitle(str = '') {
@@ -13,8 +14,8 @@ export function extractInternalLinks(content) {
       // 1. [卡片名稱](./卡片名稱.md)
       // 2. [卡片名稱.md]
       // 3. 舊格式 [[卡片名稱]]
-      const text = String(content || '');
-      const links = [];
+      const text = String(content || '').replace(images, '');
+      const links = list(text,'noteLinks');
 
       const markdownLinkMatches = [...text.matchAll(/\[([^\[\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(?:\s+"[^"\n]*")?\)/gi)];
       markdownLinkMatches.forEach(m => {
