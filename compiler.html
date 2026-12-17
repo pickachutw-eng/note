@@ -1,21 +1,59 @@
-<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'none'; img-src data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
-<title>卡片整編室 · Note</title>
-<link rel="stylesheet" href="compiler/style.css">
-<link rel="stylesheet" href="assets/css/attachments.css">
-<script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<header><strong>◫　卡片整編室</strong><small>本機工作區</small>
-<label>載入檔案<input id="files" hidden type="file" multiple></label>
-<label>載入資料夾<input id="folder" hidden type="file" webkitdirectory multiple></label>
-<button id="map">地圖</button>
-<button id="save">保存進度</button><button id="resume">繼續整編</button><button id="reset">新工作區</button>
-<button id="export">匯出 ZIP</button>
-</header>
-<main><aside><h2>卡片庫</h2><input type="search" id="search" placeholder="搜尋標題、正文或 ID"><select id="group" aria-label="群組"></select><select id="issues" aria-label="異常篩選"><option value="">全部狀態</option><option>有異常</option><option>缺少圖片</option><option>配對衝突</option><option>重複</option></select><button id="batch">批次編輯篩選結果</button><nav></nav></aside>
-<article><section id="empty"><h1>從原始資料開始整編</h1><p>選取 Markdown 卡片，或載入整個匯出資料夾。<br>編輯只會套用到本機工作副本。</p></section>
-<section id="editor" hidden><input id="title" aria-label="卡片標題"><div id="tools"><button id="mode">編輯 Markdown</button></div><textarea id="body" hidden aria-label="正文"></textarea><div id="preview"></div></section></article>
-<aside><h2>卡片屬性</h2><div id="props"></div><h2>連線</h2><div id="links"></div></aside></main>
-<footer role="status">尚未載入資料</footer>
-<script type="module" src="compiler/main.js"></script></html>
+<!doctype html>
+<html lang="zh-Hant">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'none'; img-src data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+  />
+  <title>卡片整編室 · Note</title>
+  <link rel="stylesheet" href="compiler/style.css" />
+  <link rel="stylesheet" href="assets/css/attachments.css" />
+  <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <header>
+    <strong>◫　卡片整編室</strong><small>本機工作區</small>
+    <label>載入檔案<input id="files" hidden type="file" multiple /></label>
+    <label>載入資料夾<input id="folder" hidden type="file" webkitdirectory multiple /></label>
+    <button id="map">地圖</button>
+    <button id="save">保存進度</button><button id="resume">繼續整編</button><button id="reset">新工作區</button>
+    <button id="export">匯出 ZIP</button>
+  </header>
+  <main>
+    <aside>
+      <h2>卡片庫</h2>
+      <input type="search" id="search" placeholder="搜尋標題、正文或 ID" /><select
+        id="group"
+        aria-label="群組"
+      ></select
+      ><select id="issues" aria-label="異常篩選">
+        <option value="">全部狀態</option>
+        <option>有異常</option>
+        <option>缺少圖片</option>
+        <option>配對衝突</option>
+        <option>重複</option></select
+      ><button id="batch">批次編輯篩選結果</button>
+      <nav></nav>
+    </aside>
+    <article>
+      <section id="empty">
+        <h1>從原始資料開始整編</h1>
+        <p>選取 Markdown 卡片，或載入整個匯出資料夾。<br />編輯只會套用到本機工作副本。</p>
+      </section>
+      <section id="editor" hidden>
+        <input id="title" aria-label="卡片標題" />
+        <div id="tools"><button id="mode">編輯 Markdown</button></div>
+        <textarea id="body" hidden aria-label="正文"></textarea>
+        <div id="preview"></div>
+      </section>
+    </article>
+    <aside>
+      <h2>卡片屬性</h2>
+      <div id="props"></div>
+      <h2>連線</h2>
+      <div id="links"></div>
+    </aside>
+  </main>
+  <footer role="status">尚未載入資料</footer>
+  <script type="module" src="compiler/main.js"></script>
+</html>

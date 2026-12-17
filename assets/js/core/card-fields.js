@@ -1,3 +1,4 @@
+import {field} from '../exchange/schema.js';
 import { normalizeTitle, extractInternalLinks } from './card-index.js';
 import { splitFrontmatter, editableBody, replaceMeta, replaceBody } from '../markdown-editor.js?v=1.3.7';
 import { state } from '../state.js';
@@ -24,6 +25,8 @@ export function createCardFields({ escapeAttr, escapeHtml }) {
   }
 
   function extractCardId(content, fallbackId) {
+    const id=field(content,'id');
+    if(id)return id;
     const fmId = content.match(/^---[\s\S]*?\bid:\s*(.+?)\s*$/m);
     if (fmId) {
       return fmId[1].replace(/^['"]|['"]$/g, '').trim();

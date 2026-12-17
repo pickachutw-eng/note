@@ -1,0 +1,173 @@
+const assert = require('node:assert/strict'),
+  fs = require('node:fs'),
+  JSZip = require('jszip');
+module.exports = async function (page, errors) {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await page.route('https://firebasestorage.googleapis.com/**', (route) =>
+    route.fulfill({ body: png, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } }),
+  );
+  const id = '550e8400-e29b-41d4-a716-446655440000';
+  const zip = new JSZip();
+  zip.file(
+    'All-Data.json',
+    JSON.stringify({
+      cards: [
+        { id, title: '圖例', createdAt: '2001-01-01' },
+        { id: 'peer', title: '連線' },
+        { id: 'gone', deleted: true },
+      ],
+      whiteboards: [
+        {
+          id: 'board',
+          title: '筆記',
+          cards: [
+            { cardId: id, x: 18, y: 26 },
+            { cardId: 'peer', x: 118, y: 25 },
+          ],
+          connections: [{ from: id, to: 'peer' }],
+        },
+      ],
+    }),
+  );
+  zip.file(
+    'cards/圖片 ' + id + '.md',
+    '# 圖例\n\n前 ![one.png](../assets/pixel.png) 中 ![two.png](../assets/missing.png) 後',
+  );
+  zip.file('assets/pixel.png', png);
+  const input = {
+    name: 'hepta.zip',
+    mimeType: 'application/zip',
+    buffer: await zip.generateAsync({ type: 'nodebuffer' }),
+  };
+  await page.goto('http://localhost/compiler.html');
+  await page.locator('#files').setInputFiles(input);
+  await page.locator('#preview .note-image').first().waitFor();
+  assert.equal(await page.locator('nav button').count(), 2);
+  assert.equal(await page.locator('#links button').count(), 1);
+  await page.locator('#issues').selectOption('缺少圖片');
+  assert.equal(await page.locator('nav button').count(), 1);
+  await page.locator('#preview .note-image.missing').click({ button: 'right' });
+  const choose = page.waitForEvent('filechooser');
+  await page.getByText('重新配對', { exact: true }).click();
+  await (await choose).setFiles({ name: 'fixed.png', mimeType: 'image/png', buffer: png });
+  await page.locator('#preview .note-image.missing').waitFor({ state: 'detached' });
+  await page.locator('#issues').selectOption('');
+  await page.locator('#search').fill('圖例');
+  assert.equal(await page.locator('nav button').count(), 1);
+  await page.locator('#search').fill('');
+  await page.locator('#map').click();
+  assert.equal(await page.locator('.map circle').count(), 2);
+  await page.keyboard.press('Escape');
+  await page.locator('#title').fill('整編圖例');
+  await page.locator('#save').click();
+  await page.waitForFunction(() => document.querySelector('footer').textContent.includes('已保存'));
+  await page.reload();
+  await page.locator('#resume').click();
+  await page.waitForFunction(() => document.querySelector('#title').value === '整編圖例');
+  const download = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const buffer = fs.readFileSync(await (await download).path()),
+    out = await JSZip.loadAsync(buffer);
+  assert.equal(Object.keys(out.files).filter((k) => /^assets\/.+/.test(k)).length, 1);
+  const standard = { ...input, buffer };
+  await page.locator('#reset').click();
+  await page.locator('#files').setInputFiles(standard);
+  await page.locator('#preview .note-image').first().waitFor();
+  assert.equal(await page.evaluate(() => typeof window.firebase), 'undefined');
+  await page.goto('http://localhost/index.html');
+  await page.locator('#cardListResults tbody tr').first().waitFor();
+  const picker = page.locator('#exchangeFile');
+  await picker.setInputFiles(standard);
+  await page.waitForFunction((id) => window.library.cards[id], id);
+  await page.waitForFunction(() => document.querySelectorAll('g.node').length === 4);
+  assert.equal(await page.evaluate(() => window.uploads), 1);
+  assert.deepEqual(await page.evaluate((id) => window.library.cards[id].noteLayout, id), [18, 26]);
+  await page.locator('#cardListResults tbody tr').filter({ hasText: '整編圖例' }).click();
+  const editor = page.locator('[data-editor-id="detailContentPreview"]').first(),
+    images = editor.locator('.note-image');
+  assert.equal(await images.count(), 2);
+  const graph = await page.evaluate(async () => {
+    const { state } = await import('/assets/js/state.js');
+    return state.links.map((l) => [l.source.id || l.source, l.target.id || l.target]);
+  });
+  assert.ok(graph.some(([from, to]) => from === id && to === 'peer'));
+  assert.ok(!graph.some(([from, to]) => from === id && to !== 'peer'));
+  await images.first().hover();
+  await page.locator('.image-hover').waitFor();
+  await page.mouse.move(1, 1);
+  await page.locator('.image-hover').waitFor({ state: 'detached' });
+  await images.first().click();
+  await images.last().click();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.image-open')].every((img) => img.naturalWidth > 0),
+  );
+  assert.equal(await editor.locator('.image-open').count(), 2);
+  await images.first().click();
+  assert.equal(await editor.locator('.image-open').count(), 1);
+  await editor.blur();
+  assert.equal(await page.evaluate(() => window.writes.length), 0);
+  const exported = page.waitForEvent('download');
+  await page.evaluate(() => document.getElementById('exportNote').click());
+  const roundtrip = await JSZip.loadAsync(fs.readFileSync(await (await exported).path()));
+  assert.equal(Object.keys(roundtrip.files).filter((k) => /^assets\/.+/.test(k)).length, 1);
+  assert.equal(JSON.parse(await roundtrip.file('metadata/cards.json').async('text')).length, 4);
+  await page.evaluate(() => document.getElementById('restoreNote').click());
+  await page.waitForFunction((id) => !window.library.cards[id], id);
+  await page.waitForFunction(() => document.querySelectorAll('g.node').length === 2);
+  await picker.setInputFiles({
+    name: 'new.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('---\nid: single\n---\n# Single\n\nbody'),
+  });
+  await page.waitForFunction(() => window.library.cards.single);
+  assert.equal(await page.evaluate(() => window.library.cards.single.title), 'Single');
+  await page.waitForFunction(() => document.querySelectorAll('g.node').length === 3);
+  await page.locator('#cardListResults tbody tr').filter({ hasText: 'Single' }).click();
+  const transfer = async (kind) =>
+    editor.evaluate(
+      (el, { kind, base64 }) => {
+        el.focus();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const data = new DataTransfer();
+        data.items.add(
+          new File([Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0))], 'paste.png', {
+            type: 'image/png',
+          }),
+        );
+        const evt =
+          kind === 'paste'
+            ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+            : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true });
+        el.dispatchEvent(evt);
+      },
+      { kind, base64: png.toString('base64') },
+    );
+  await transfer('paste');
+  await images.first().waitFor();
+  await transfer('drop');
+  await images.nth(1).waitFor();
+  assert.equal(await page.evaluate(() => window.uploads), 1);
+  await images.last().click({ button: 'right' });
+  await page.getByText('重新命名', { exact: true }).click();
+  await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll('.note-image')).some((el) => el.textContent === 'renamed.png'),
+  );
+  await images.first().click({ button: 'right' });
+  await page.getByText('移除引用', { exact: true }).click();
+  assert.equal(await images.count(), 1);
+  await page.locator('[data-editor-id="bodyUndo"]').click();
+  assert.equal(await images.count(), 2);
+  await page.locator('[data-editor-id="bodyRedo"]').click();
+  assert.equal(await images.count(), 1);
+  await page.waitForFunction(() => window.library.cards.single.rawContent.includes('renamed.png'));
+  assert.equal(await page.evaluate(() => window.library.cards.single.rawContent.includes('image-open')), false);
+  assert.deepEqual(errors, []);
+};

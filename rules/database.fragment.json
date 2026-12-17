@@ -1,5 +1,11 @@
-{"attachments":{"$uid":{"$hash":{
- ".read":"auth != null && auth.uid == $uid && $uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true",
- ".write":"auth != null && auth.uid == $uid && $uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true && !data.exists() && newData.exists()",
- ".validate":"$hash.matches(/^[a-f0-9]{64}$/) && newData.child('hash').val() == $hash && newData.child('size').isNumber() && newData.child('size').val() <= 20971520 && newData.child('size').val() > 0 && newData.child('type').val().matches(/^image\\/(png|jpeg|gif|webp)$/)"
-}}}}
+{
+  "attachments": {
+    "$uid": {
+      "$hash": {
+        ".read": "auth != null && auth.uid == $uid && $uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true",
+        ".write": "auth != null && auth.uid == $uid && $uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true && !data.exists() && newData.exists()",
+        ".validate": "$hash.matches(/^[a-f0-9]{64}$/) && newData.child('hash').val() == $hash && newData.child('size').isNumber() && newData.child('size').val() <= 20971520 && newData.child('size').val() > 0 && newData.child('type').val().matches(/^image\\/(png|jpeg|gif|webp)$/)"
+      }
+    }
+  }
+}

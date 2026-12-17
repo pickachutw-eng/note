@@ -1,65 +1,100 @@
-import {images,imageMarkdown,sha256} from '../assets/js/exchange/schema.js';
-import {safeDecode} from '../assets/js/markdown-editor.js?v=1.3.7';
-import {menu,bindImages} from '../assets/js/ui/attachments.js';
-import {validateImage} from '../assets/js/data/attachments.js';
-const cache=new Map();
-export function clearMedia(){for(const url of cache.values())URL.revokeObjectURL(url);cache.clear()}
-function normalize(path){
- const parts=[];
- for(const part of safeDecode(path).replaceAll('\\','/').split('/')){
-  if(part==='..')parts.pop();else if(part&&part!=='.')parts.push(part.normalize('NFC'));
- }
- return parts.join('/');
+import { imageRefs, imageMarkdown, sha256 } from '../assets/js/exchange/schema.js';
+import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
+import { menu, bindImages } from '../assets/js/ui/attachments.js';
+import { uuid } from './import.js';
+import { validateImage } from '../assets/js/data/attachments.js';
+const cache = new Map();
+export function clearMedia() {
+  for (const url of cache.values()) URL.revokeObjectURL(url);
+  cache.clear();
 }
-export function locate(assets,source,path){
- if(/^data:image\/(png|jpeg|webp|gif);base64,/i.test(path))return {url:path};
- const joined=normalize((source||'').split('/').slice(0,-1).concat(path).join('/'));
- if(assets.has(joined))return {key:joined};
- const clean=normalize(path);
- if(assets.has(clean))return {key:clean};
- const names=[...assets.keys()];
- const matches=names.filter(k=>normalize(k).endsWith('/'+clean));
- const candidates=matches.length?matches:names.filter(k=>normalize(k).split('/').pop()===clean.split('/').pop());
- return candidates.length===1?{key:candidates[0]}:{issue:candidates.length?'配對衝突':'缺少圖片'};
+function normalize(path) {
+  const parts = [];
+  for (const part of safeDecode(path).replaceAll('\\', '/').split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part.normalize('NFC'));
+  }
+  return parts.join('/');
 }
-export function mediaIssues(w,c){
- return [...c.body.matchAll(images)].flatMap(m=>{
-  const path=m[2]||m[3],result=locate(w.assets,c.path,path);
-  return result.issue?[result.issue+' '+path]:[];
- });
+export function locate(assets, source, path) {
+  if (/^data:image\/(png|jpeg|webp|gif);base64,/i.test(path)) return { url: path };
+  path = path.split(/[?#]/)[0];
+  const joined = normalize((source || '').split('/').slice(0, -1).concat(path).join('/'));
+  if (assets.has(joined)) return { key: joined };
+  const clean = normalize(path);
+  if (assets.has(clean)) return { key: clean };
+  const names = [...assets.keys()];
+  const matches = names.filter((k) => normalize(k).endsWith('/' + clean));
+  const candidates = matches.length
+    ? matches
+    : names.filter((k) => normalize(k).split('/').pop() === clean.split('/').pop());
+  const id = clean.match(uuid)?.[0];
+  if (!candidates.length && id) candidates.push(...names.filter((name) => name.includes(id)));
+  return candidates.length === 1
+    ? { key: candidates[0] }
+    : { issue: candidates.length ? '配對衝突' : '缺少圖片' };
 }
-export function typed(blob,name){
- const ext=name.split('.').pop().toLowerCase();
- return blob.type?blob:blob.slice(0,blob.size,'image/'+(ext==='jpg'?'jpeg':ext));
-}
-export async function addImage(w,file){
- validateImage(file);
- const key='assets/'+await sha256(file);
- w.assets.set(key,file);return imageMarkdown(file.name,'../'+key);
-}
-export function bindMedia(root,w,c,change){
- const resolve=async path=>{
-  const result=locate(w.assets,c.path,path);
-  if(result.url)return result.url;
-  if(result.issue)throw Error(result.issue);
-  const file=w.assets.get(result.key);
-  if(!cache.has(file))cache.set(file,URL.createObjectURL(typed(file,result.key)));
-  return cache.get(file);
- };
- const elements=[...root.querySelectorAll('.note-image')];
- for(const el of elements){
-  const problem=locate(w.assets,c.path,el.dataset.path).issue;
-  if(problem){el.classList.add('missing');el.title=problem+'，右鍵重新配對'}
- }
- bindImages(root,resolve,el=>{
-  const body=c.body,matches=[...body.matchAll(images)],m=matches[elements.indexOf(el)];
-  const replace=next=>{
-   if(!m||body!==c.body||matches.length!==elements.length)throw Error('請在 Markdown 原始碼中確認圖片位置');
-   change(body.slice(0,m.index)+next+body.slice(m.index+m[0].length));
-  };
-  menu(el,resolve,(name,path)=>replace(name?imageMarkdown(name,path):''),()=>{
-   const input=document.createElement('input');input.type='file';input.accept='image/*';
-   input.onchange=async()=>{try{if(input.files[0])replace(await addImage(w,input.files[0]))}catch(e){alert(e.message)}};input.click();
+export function mediaIssues(w, c) {
+  return imageRefs(c.body).flatMap((m) => {
+    const path = m[2] || m[3],
+      result = locate(w.assets, c.path, path);
+    return result.issue ? [result.issue + ' ' + path] : [];
   });
- });
+}
+export function typed(blob, name) {
+  const ext = name.split('.').pop().toLowerCase();
+  return blob.type ? blob : blob.slice(0, blob.size, 'image/' + (ext === 'jpg' ? 'jpeg' : ext));
+}
+export async function addImage(w, file) {
+  validateImage(file);
+  const key = 'assets/' + (await sha256(file));
+  w.assets.set(key, file);
+  return imageMarkdown(file.name, '../' + key);
+}
+export function bindMedia(root, w, c, change) {
+  const resolve = async (path) => {
+    const result = locate(w.assets, c.path, path);
+    if (result.url) return result.url;
+    if (result.issue) throw Error(result.issue);
+    const file = w.assets.get(result.key);
+    validateImage(typed(file, result.key));
+    if (!cache.has(file)) cache.set(file, URL.createObjectURL(typed(file, result.key)));
+    return cache.get(file);
+  };
+  const elements = [...root.querySelectorAll('.note-image')];
+  for (const el of elements) {
+    const problem = locate(w.assets, c.path, el.dataset.path).issue;
+    if (problem) {
+      el.classList.add('missing');
+      el.title = problem + '，右鍵重新配對';
+    }
+  }
+  bindImages(root, resolve, (el) => {
+    const body = c.body,
+      matches = imageRefs(body),
+      m = matches[elements.indexOf(el)];
+    const replace = (next) => {
+      if (!m || body !== c.body || matches.length !== elements.length)
+        throw Error('請在 Markdown 原始碼中確認圖片位置');
+      change(body.slice(0, m.index) + next + body.slice(m.index + m[0].length));
+    };
+    menu(
+      el,
+      resolve,
+      (name, path) => replace(name ? imageMarkdown(name, path) : ''),
+      () => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/*';
+        input.onchange = async () => {
+          try {
+            if (input.files[0]) replace(await addImage(w, input.files[0]));
+          } catch (e) {
+            alert(e.message);
+          }
+        };
+        input.click();
+      },
+    );
+  });
 }

@@ -39,6 +39,8 @@ export function createController({pickFirstValue,normalizeTitle,extractFirstMark
       const makeMeta = () => '---\n' + 'id: ' + id + '\n' + 'type: ' + type + '\n' + 'domain: ' + domain + '\n' + 'status: ' + status + '\n' + 'noteCreatedAt: ' + createdAt + '\n' + 'createdAt: ' + createdAt + '\n' + '---\n';
       const hasH1 = text => !!extractFirstMarkdownH1(text);
       const hasFrontmatter = text => /^---[\s\S]*?---\n?/m.test(String(text || ''));
+      // Exchange cards already have an authoritative H1. Later H1s belong to the body.
+      if(hasFrontmatter(raw)&&/^notePositions:/m.test(raw)&&hasH1(raw))return raw;
       const rawH1 = extractFirstMarkdownH1(raw);
       const bodyH1 = extractFirstMarkdownH1(body);
 

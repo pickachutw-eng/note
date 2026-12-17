@@ -1,6 +1,6 @@
-import {bindExchange} from './exchange/controller.js';
-import {createAttachments} from './data/attachments.js';
-import {bindImages,menu} from './ui/attachments.js';
+import { bindExchange } from './exchange/controller.js';
+import { createAttachments } from './data/attachments.js';
+import { bindImages, menu } from './ui/attachments.js';
 import { createCardFields, escapeRegExp } from './core/card-fields.js';
 import { createGraphController } from './graph/controller.js';
 import { createSpatialGroups } from './graph/groups.js';
@@ -319,9 +319,21 @@ function renderDetail(...args) {
   return getWorkspaceController().renderDetail(...args);
 }
 
-const attachments=createAttachments({account:()=>session.authController?.user,db:getFirebaseDatabase,storage:()=>window.firebase.storage(),bucket:FIREBASE_CONFIG.storageBucket});
+const attachments = createAttachments({
+  canEdit: () =>
+    session.firebaseLibraryLoaded &&
+    !session.syncSuspended &&
+    !session.syncBusy &&
+    !session.recoveryBusy &&
+    session.layoutStorageKey === session.firebaseLayoutKey,
+  account: () => session.authController?.user,
+  db: getFirebaseDatabase,
+  storage: () => window.firebase.storage(),
+  bucket: FIREBASE_CONFIG.storageBucket,
+});
 function bindRenderedCardLinks(root) {
-  if(!root.closest('[contenteditable]')&&!root.querySelector('[contenteditable]'))bindImages(root,attachments.resolve,el=>menu(el,attachments.resolve));
+  if (!root.closest('[contenteditable]') && !root.querySelector('[contenteditable]'))
+    bindImages(root, attachments.resolve, (el) => menu(el, attachments.resolve));
   return bindCardLinks(root, { resolveInternalCardTarget, selectNode, els, showTooltip, hideTooltip });
 }
 
@@ -455,7 +467,7 @@ function closeSidebar() {
 }
 initGraph();
 bindEvents();
-bindExchange({session,attachments,getFirebaseDatabase,pendingCardSaves,loadFirebaseCards});
+bindExchange({ session, attachments, getFirebaseDatabase, pendingCardSaves, loadFirebaseCards });
 initSaveStatus();
 initRecoveryDialog();
 initWorkspace();

@@ -20,9 +20,9 @@ async function run() {
       if (message.type() === 'error') errors.push(message.text());
     });
     page.on('dialog', async (dialog) => {
-      if (dialog.type() === 'alert' && !/^(已匯出 2 張|卡片已移至垃圾桶)/.test(dialog.message()))
+      if (dialog.type() === 'alert' && !/^(已匯出 2 張|卡片已移至垃圾桶|已匯入|預檢)/.test(dialog.message()))
         errors.push(dialog.message());
-      await dialog.accept();
+      await dialog.accept(dialog.type() === 'prompt' ? 'renamed.png' : undefined);
     });
     const libraries = {
       'd3@': path.resolve(path.dirname(require.resolve('d3')), '../dist/d3.min.js'),
@@ -33,7 +33,10 @@ async function run() {
       const url = new URL(route.request().url());
       if (
         url.hostname === 'localhost' &&
-        (url.pathname === '/index.html' || url.pathname.startsWith('/assets/'))
+        (url.pathname === '/index.html' ||
+          url.pathname === '/compiler.html' ||
+          url.pathname.startsWith('/compiler/') ||
+          url.pathname.startsWith('/assets/'))
       )
         return route.fulfill({ path: path.resolve('.' + url.pathname) });
       for (const [key, file] of Object.entries(libraries))
@@ -41,6 +44,7 @@ async function run() {
       return route.fulfill({ status: 200, body: '', contentType: 'application/javascript' });
     });
     await page.addInitScript(() => {
+      if (location.pathname !== '/index.html') return;
       const records = {
         cards: {
           alpha: { id: 'alpha', content: '[[Beta]]' },
@@ -51,10 +55,12 @@ async function run() {
           },
         },
         cards_trash: {},
+        attachments: {},
       };
       window.writes = [];
       function ref(path) {
-        const [collection, key] = path.split('/');
+        const [collection, ...parts] = path.split('/');
+        const key = parts.join('/');
         const values = records[collection];
         if (!values) throw Error('Unexpected path ' + path);
         return {
@@ -66,26 +72,60 @@ async function run() {
           },
           update: async (value) => Object.assign(values[key], value),
           transaction: async (fn) => {
+            if (!key) {
+              const result = fn(structuredClone(values));
+              if (result !== undefined) records[collection] = structuredClone(result);
+              return { committed: result !== undefined, snapshot: { val: () => result } };
+            }
             const next = fn(values[key] ?? null);
             if (next !== undefined) {
               if (next === null) {
                 if (!records.cards_trash.backup) throw Error('Missing backup');
                 delete values[key];
               } else values[key] = structuredClone(next);
-              window.writes.push(next);
+              if (collection === 'cards') window.writes.push(next);
             }
             return { committed: next !== undefined, snapshot: { val: () => next } };
           },
         };
       }
+      const objects = new Map();
+      window.uploads = 0;
+      window.library = records;
       window.firebase = {
+        storage: () => ({
+          ref: (path) => ({
+            getMetadata: async () => {
+              if (objects.has(path)) return objects.get(path);
+              throw { code: 'storage/object-not-found' };
+            },
+            put: async (blob, options) => {
+              const metadata = { ...options, size: blob.size };
+              objects.set(path, metadata);
+              window.uploads++;
+              return { metadata };
+            },
+          }),
+        }),
         apps: [{}],
         auth: () => ({
-          onAuthStateChanged: (fn) => fn({ uid: 'test', emailVerified: true, email: 'pickachu.tw@gmail.com' }),
+          onAuthStateChanged: (fn) =>
+            fn({
+              uid: 'test',
+              emailVerified: true,
+              getIdToken: async () => 'offline',
+              email: 'pickachu.tw@gmail.com',
+            }),
         }),
         database: () => ({ ref }),
       };
     });
+    if (process.argv.includes('--v18')) {
+      await require('./v18.cjs')(page, errors);
+      assert.deepEqual(errors, []);
+      console.log('v1.8 integration passed');
+      return;
+    }
     await page.goto('http://localhost/index.html');
     await page.locator('#cardListResults tbody tr').last().click();
     const beta = page.locator('[data-editor-id="detailContentPreview"]').first();
@@ -109,8 +149,8 @@ async function run() {
     await page.keyboard.type('changed');
     await page.keyboard.type(' https://example.org/test_a ');
     assert.equal(await editor.locator('a').getAttribute('href'), 'https://example.org/test_a');
-    await page.keyboard.insertText("參考：https://example.org/second。");
-    assert.equal(await editor.locator("a").last().getAttribute("href"), "https://example.org/second");
+    await page.keyboard.insertText('參考：https://example.org/second。');
+    assert.equal(await editor.locator('a').last().getAttribute('href'), 'https://example.org/second');
     await editor.blur();
     await page.waitForFunction(() => window.writes.length === 1);
     assert.match(

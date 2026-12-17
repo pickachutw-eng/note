@@ -1,3 +1,4 @@
+import {imageRefs} from '../exchange/schema.js';
 import { escapeRegExp } from './card-fields.js';
 import { makeTimestampId, escapeFirebaseKey } from '../data/firebase.js';
 import { state } from '../state.js';
@@ -127,7 +128,15 @@ export function createCardActions({
     state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
   }
 
-  function replaceCardTitleReferences(content, oldTitle, newTitle) {
+  function replaceCardTitleReferences(content,oldTitle,newTitle){
+    let start=0,out='';
+    for(const ref of imageRefs(content)){
+      out+=renameReferences(content.slice(start,ref.index),oldTitle,newTitle)+ref[0];
+      start=ref.index+ref[0].length;
+    }
+    return out+renameReferences(content.slice(start),oldTitle,newTitle);
+  }
+  function renameReferences(content, oldTitle, newTitle) {
     let text = String(content || '').replace(/\r\n?/g, '\n');
     const oldName = normalizeTitle(oldTitle);
     const nextName = normalizeTitle(newTitle);

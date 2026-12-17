@@ -21,12 +21,14 @@ export function extractInternalLinks(content) {
       markdownLinkMatches.forEach(m => {
         const href = String(m[2] || '').replace(/^<|>$/g,'').replace(/\\([()])/g, '$1').split('#')[0].trim();
         if (/^(?:https?:)?\/\//i.test(href)) return;
+        const uuid=href.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+        if(uuid){links.push(uuid[0]);return}
         const fileName = href.split('/').pop() || '';
         const value = normalizeTitle(safeDecode(fileName));
         if (value) links.push(value);
       });
 
-      const directMdMatches = [...text.matchAll(/\[([^\[\]\n]+?\.md)\]/gi)];
+      const directMdMatches = [...text.matchAll(/\[([^\[\]\n]+?\.md)\](?!\()/gi)];
       directMdMatches.forEach(m => {
         const fileName = String(m[1] || '').split('/').pop() || '';
         const value = normalizeTitle(safeDecode(fileName));
