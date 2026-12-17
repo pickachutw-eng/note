@@ -43,6 +43,23 @@ module.exports = async function (page, errors) {
     buffer: await zip.generateAsync({ type: 'nodebuffer' }),
   };
   await page.goto('http://localhost/compiler.html');
+  const path = require('node:path');
+  const folder = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'note-folder-'));
+  try {
+    fs.mkdirSync(path.join(folder, 'images'));
+    fs.writeFileSync(path.join(folder, 'All-Data.json'), '{"unsupported":{}}');
+    fs.writeFileSync(path.join(folder, 'card.md'), '# Test\n\n![pic](images/a.png)');
+    fs.writeFileSync(path.join(folder, 'images/a.png'), png);
+    await page.locator('#folder').setInputFiles(folder);
+    await page.locator('#partial').waitFor();
+    await page.locator('#mode').click();
+    await page.locator('.note-image').click();
+    await page.waitForFunction(() => document.querySelector('.image-open')?.naturalWidth > 0);
+    await page.locator('#reset').click();
+    await page.locator('#partial').waitFor({ state: 'hidden' });
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
   await page.locator('#files').setInputFiles(input);
   await page.locator('#body').waitFor();
   assert.equal(await page.locator('#preview').isVisible(), false);

@@ -42,7 +42,19 @@ export async function collect(files, Zip) {
   }
   return result;
 }
-export async function compile(files) {
+function describe(value) {
+  if (Array.isArray(value)) return '陣列(' + value.length + ')';
+  if (!value || typeof value !== 'object') return typeof value;
+  const keys = Object.keys(value);
+  return (
+    keys
+      .slice(0, 12)
+      .map((k) => (/^[a-zA-Z_][a-zA-Z_-]{0,39}$/.test(k) ? k : '…'))
+      .join(', ') || '空物件'
+  );
+}
+export async function compile(files, { allowPartial = false } = {}) {
+  const unknown = [];
   const cards = new Map(),
     trash = new Set(),
     conflicts = [],
@@ -52,12 +64,15 @@ export async function compile(files) {
   for (const [path, file] of files) {
     if (/(?:^|\/)all-data\.json$/i.test(path)) {
       const json = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
-      const data = json.data || json;
+      const data = json?.data ?? json;
       const entries = Array.isArray(data) ? data : rows(data, 'cards', 'card', 'Cards', 'cardMap');
-      if (!entries.length && !rows(data, 'whiteboards').length)
-        throw Error('無法辨識 All-Data.json 的卡片架構，未取代工作區');
+      for (const source of new Set([json, data]))
+        for (const t of rows(source, 'trash', 'trashedCards', 'deletedCards')) trash.add(idOf(t));
+      if (!entries.length && !rows(data, 'whiteboards').length) {
+        unknown.push('All-Data.json 欄位（' + describe(data) + '）');
+        continue;
+      }
       sources.push(data);
-      for (const t of rows(data, 'trash', 'trashedCards', 'deletedCards')) trash.add(idOf(t));
       for (const item of entries) {
         const id = idOf(item.id ?? item.uuid ?? item.cardId);
         if (!id) throw Error('JSON 卡片缺少識別碼');
@@ -85,6 +100,14 @@ export async function compile(files) {
     } else if (/\.md$/i.test(path)) docs.push([path, file]);
     else assets.set(path, file);
   }
+  const diagnostic = '無法辨識 ' + unknown.join('、');
+  if (unknown.length && (!allowPartial || !docs.length))
+    throw Error(
+      diagnostic +
+        '。' +
+        (!docs.length ? '找不到 Markdown，請選含 .md 與圖片的匯出資料夾。' : '') +
+        '未取代工作區',
+    );
   const paired = new Set();
   for (const [path, file] of docs) {
     const raw = await file.text(),
@@ -126,8 +149,9 @@ export async function compile(files) {
     paired.add(id);
   }
   for (const id of trash) cards.delete(id);
+  if (unknown.length && !cards.size) throw Error(diagnostic + '。沒有可用卡片，未取代工作區');
   const titles = new Map();
   for (const c of cards.values()) titles.set(c.title, (titles.get(c.title) || 0) + 1);
   for (const c of cards.values()) if (titles.get(c.title) > 1) c.issues.push('標題重複');
-  return { cards: [...cards.values()], assets, sources, trash: [...trash], conflicts };
+  return { cards: [...cards.values()], assets, sources, unknown, trash: [...trash], conflicts };
 }

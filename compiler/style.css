@@ -233,3 +233,8 @@ main {
     margin: 5vh auto;
   }
 }
+#partial {
+  padding: 8px 16px;
+  color: #633800;
+  background: #fff0cb;
+}

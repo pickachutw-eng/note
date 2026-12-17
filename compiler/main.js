@@ -217,7 +217,22 @@ async function load(e) {
     }
     if (next.has('manifest.json') && next.size !== inputs.size && inputs.size)
       throw Error('請先開啟新工作區，再載入標準 ZIP');
-    const result = next.has('manifest.json') ? await unpack(next) : restoreRelations(await compile(next));
+    const result = next.has('manifest.json')
+      ? await unpack(next)
+      : restoreRelations(await compile(next, { allowPartial: true }));
+    if (
+      result.unknown?.length &&
+      !confirm(
+        '無法辨識 ' +
+          result.unknown.join('、') +
+          '。仍可載入 ' +
+          result.cards.length +
+          ' 張卡片及配對圖片。白板、群組、連線、時間、座標與垃圾桶狀態可能不完整。繼續本機整編？',
+      )
+    ) {
+      status('已取消，未取代工作區');
+      return;
+    }
     if (!result.cards.length) {
       inputs = next;
       status('已讀取檔案，請加入卡片資料');
@@ -353,6 +368,8 @@ function replaceWork(next, source, id, savedPool) {
   clearMedia();
   inputs = source;
   workspace = next;
+  $('#partial').hidden = !workspace.unknown?.length;
+  $('#partial').title = workspace.unknown?.join('、') || '';
   $('#search').value = '';
   $('#issues').value = '';
   $('#group').value = '';
@@ -472,6 +489,13 @@ $('#send').onclick = async () => {
     const problems = cards.filter((c) => issues(c).length);
     if (problems.length && !confirm(problems.length + ' 張卡片有異常，仍要繼續預檢？'))
       return status('已取消，卡片仍留在待匯入區。');
+    if (
+      workspace.unknown?.length &&
+      !confirm(
+        '部分 All-Data.json 未解析。請核對垃圾桶、群組、連線和圖片，確認待匯入區沒有已刪除卡片。繼續預檢？',
+      )
+    )
+      return status('已取消，未匯入');
     const files = await pack(structuredClone(cards), reader(workspace));
     const result = await frame.submitCards(files);
     if (!result) return status('未完成匯入，卡片仍留在待匯入區。');

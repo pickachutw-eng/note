@@ -256,3 +256,16 @@ test('preserve raw timestamps, custom fields and multiple board coordinates on r
   assert.match(change.after.stable.rawContent, /custom: preserve/);
   assert.deepEqual(plan(change.after, cards).duplicates, ['stable']);
 });
+test('unknown All-Data requires explicit partial mode and usable Markdown', async () => {
+  const files = new Map([['top/All-Data.json', new Blob(['{"data":{"unknown":"private"},"trash":["gone"]}'])]]);
+  await assert.rejects(compile(files, { allowPartial: true }), /找不到 Markdown/);
+  files.set('top/cards/gone.md', new Blob(['---\nid: gone\n---\n# gone']));
+  await assert.rejects(compile(files, { allowPartial: true }), /沒有可用卡片/);
+  files.set('top/cards/book.md', new Blob(['# Book\n![pic](../images/a.png)']));
+  files.set('top/images/a.png', new Blob());
+  await assert.rejects(compile(files), /未取代工作區/);
+  const w = await compile(files, { allowPartial: true });
+  assert.equal(w.cards.length, 1);
+  assert.equal(locate(w.assets, w.cards[0].path, '../images/a.png').key, 'top/images/a.png');
+  assert.doesNotMatch(w.unknown[0], /private/);
+});
