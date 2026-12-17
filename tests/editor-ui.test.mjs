@@ -1,0 +1,6 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {bindRenderedCardLinks} from '../assets/js/ui/card-links.js';
+import {renderEditorMarkup} from '../assets/js/ui/editor-markup.js';
+test('card links bind once and open resolved target',()=>{const handlers={};const el={dataset:{},getAttribute:()=> 'A',addEventListener:(k,v)=>handlers[k]=v};let selected;const deps={resolveInternalCardTarget:()=>({id:'a'}),selectNode:id=>selected=id};const root={querySelectorAll:()=>[el]};bindRenderedCardLinks(root,deps);const first=handlers.click;bindRenderedCardLinks(root,deps);assert.equal(handlers.click,first);first({preventDefault(){},stopPropagation(){}});assert.equal(selected,'a');});
+test('editor markup retains title, body and metadata controls',()=>{const root={};const node={id:'a',title:'Title',type:'concept'};const result=renderEditorMarkup(node,root,{state:{nodeMap:new Map()},parseMetaValue:()=>'',cardGroupPaths:()=>[],extractFirstMarkdownH1:()=>'',renderMarkdown:()=>'<p>Body</p>',editableBody:()=>'',escapeHtml:String,escapeAttr:String,buildOptions:()=>'',DETAIL_TYPE_OPTIONS:[]});assert.equal(result.displayH1Title,'Title');assert.match(root.innerHTML,/detailH1TitleInput/);assert.match(root.innerHTML,/<p>Body<\/p>/);assert.match(root.innerHTML,/deleteCardBtn/);});
