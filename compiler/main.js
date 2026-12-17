@@ -132,3 +132,30 @@ $('#resume').onclick=async()=>{
  }catch(e){status(e.message)}
 };
 $('#reset').onclick=()=>{if(confirm('清空目前工作副本？未保存的修改將會遺失。'))replaceWork({cards:[],assets:new Map()},new Map())};
+import {suggest} from './suggestions.js';
+$('#tools').append(button('分析建議',async()=>{
+ const c=active,version=JSON.stringify([c.title,c.body,c.groups,c.links,c.type]);
+ try{
+ status('正在本機分析…');
+ const result=await suggest(workspace.cards,c,window.LanguageModel);
+ const current=()=>active===c&&version===JSON.stringify([c.title,c.body,c.groups,c.links,c.type]);
+ if(!current())return status('卡片已變更，請重新分析');
+ const dialog=document.createElement('dialog'),choices=[];
+ const title=id=>workspace.cards.find(x=>x.id===id)?.title+' · '+id;
+ dialog.append(result.mode);
+ function option(label,apply){
+  const row=document.createElement('p'),box=document.createElement('input');box.type='checkbox';box.style.width='auto';
+  row.append(box,' '+label);dialog.append(row);choices.push(()=>{if(box.checked)apply()});
+ }
+ if(result.type&&result.type!==c.type)option('類型 '+result.type,()=>c.type=result.type);
+ for(const group of result.groups)if(!c.groups.includes(group))option('加入 '+group,()=>c.groups.push(group));
+ for(const id of result.links)if(!c.links.includes(id))option('連至 '+title(id),()=>c.links.push(id));
+ for(const id of result.duplicates){const p=document.createElement('p');p.textContent='可能重複，請核對 '+title(id);dialog.append(p)}
+ if(!choices.length&&!result.duplicates.length)dialog.append(' · 沒有足夠依據提出修改');
+ dialog.append(button('取消',()=>dialog.close()),button('套用勾選項目',()=>{
+ if(current()){choices.forEach(fn=>fn());refresh();select(c)}
+ dialog.close();
+ }));
+ dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();status(result.mode);
+ }catch(e){status('模型無法完成分析，未修改資料。'+e.message)}
+}));

@@ -52,3 +52,9 @@ test('batch validates before changing any card and retains original',()=>{
  const a=card('original','a');assert.throws(()=>batch([a],'group','other'));assert.deepEqual(a.groups,[]);
  batch([a],'topic','問題卡');assert.equal(a.type,'問題卡');assert.equal(a.raw,'original');
 });
+import {suggest} from '../compiler/suggestions.js';
+test('recommendations do not mutate inputs or trust invented IDs',async()=>{
+ const a=card('abc','a'),b=card('abc','b'),old=JSON.stringify(a);
+ const result=await suggest([a,b],a,{availability:async()=>'available',create:async()=>({prompt:async()=>'{"links":["not-found"],"type":"資料卡"}',destroy(){}})});
+ assert.deepEqual(result.duplicates,['b']);assert.deepEqual(result.links,[]);assert.equal(JSON.stringify(a),old);
+});
