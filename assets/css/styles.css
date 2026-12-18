@@ -1633,6 +1633,4 @@ body.sidebar-open .sidebar.drawer{transform:translate(-50%,-50%);visibility:visi
 }
 #importStudio[open] { display: flex; flex-direction: column }
 #importStudio::backdrop { background: #0b171ccc }
-.studio-bar { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 16px; border-bottom:1px solid #ffffff29 }
-.studio-bar button { font-size:13px; padding:5px 10px; color:white; background:#ffffff10; border:1px solid #ffffff40 }
 #studioFrame { border:0; width:100%; flex:1; min-height:0; background:white }

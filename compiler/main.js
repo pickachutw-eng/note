@@ -43,11 +43,14 @@ function transfer(cards, next) {
 function controls() {
   const tabs = $('#pools');
   tabs.replaceChildren();
+  $('#history').replaceChildren();
   for (const [key, name] of Object.entries(pools)) {
-    const b = button(name + ' ' + inPool(workspace.cards, key).length, () => setPool(key));
+    const count = inPool(workspace.cards, key).length;
+    if (key === 'done' && !count && pool !== key) continue;
+    const b = button(name + ' ' + count, () => setPool(key));
     b.classList.toggle('active', key === pool);
     b.setAttribute('aria-pressed', String(key === pool));
-    tabs.append(b);
+    (key === 'done' ? $('#history') : tabs).append(b);
   }
   $('#sendPanel').hidden = pool !== 'queue';
   $('#send').disabled = !queued().length || !window.frameElement?.submitCards;
@@ -452,6 +455,10 @@ function reader(w) {
     if (issue) throw Error(c.title + '：' + issue + ' ' + path);
     return typed(w.assets.get(key), key);
   };
+}
+if (window.frameElement?.closeStudio) {
+  $('#closeStudio').hidden = false;
+  $('#closeStudio').onclick = () => window.frameElement.closeStudio();
 }
 if (window.frameElement?.submitCards) {
   window.frameElement.onBatchUndone = (batchId) => {

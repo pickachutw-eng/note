@@ -41,16 +41,17 @@ export function bindExchange({
 }) {
   const studio = document.getElementById('importStudio');
   const frame = document.getElementById('studioFrame');
-  const bar = studio.querySelector('.studio-bar');
   document.getElementById('openCompiler').onclick = () => {
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html';
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=1.8.21';
     document.getElementById('closeSettingsBtn').click();
     studio.showModal();
   };
   studio.oncancel = (e) => {
-    if (bar.inert) e.preventDefault();
+    if (frame.inert) e.preventDefault();
   };
-  document.getElementById('closeStudio').onclick = () => studio.close();
+  frame.closeStudio = () => {
+    if (!frame.inert) studio.close();
+  };
   async function run(fn, fail = (message) => alert('資料交換未完成：' + message), importProgress) {
     if (session.syncBusy || session.syncSuspended || session.recoveryBusy)
       return fail('正在同步或復原資料，請稍後再試');
@@ -60,7 +61,7 @@ export function bindExchange({
     // Imports read a fresh authenticated snapshot, never the local map.
     if (!cloudView && !importProgress) return fail('請在設定的資料管理重新載入 Firebase 卡片庫');
     const resume = suspendDataControls(els.app);
-    bar.inert = frame.inert = true;
+    frame.inert = true;
     session.syncSuspended = true;
     let reload = false;
     try {
@@ -86,7 +87,7 @@ export function bindExchange({
     } catch (e) {
       return fail(e.message || String(e), e.code);
     } finally {
-      bar.inert = frame.inert = false;
+      frame.inert = false;
       session.syncSuspended = false;
       resume();
     }
@@ -94,7 +95,7 @@ export function bindExchange({
   }
   // Only the embedded same-origin editor receives this capability. Never send credentials.
   frame.submitCards = async (files, report = () => {}) => {
-    if (!studio.open || bar.inert) throw Error('請從正式系統開啟匯入編輯區');
+    if (!studio.open || frame.inert) throw Error('請從正式系統開啟匯入編輯區');
     let receipt,
       stage = '確認匯入條件';
     function progress(step) {

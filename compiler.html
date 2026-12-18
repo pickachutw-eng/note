@@ -7,20 +7,27 @@
     content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'none'; img-src data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
   />
   <title>卡片編輯室 · Note</title>
-  <link rel="stylesheet" href="compiler/style.css?v=1.8.20" />
+  <link rel="stylesheet" href="compiler/style.css?v=1.8.21" />
   <link rel="stylesheet" href="assets/css/attachments.css" />
   <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <header>
-    <strong>◫　卡片編輯室</strong><small>本機整編 · v1.8.20</small>
-    <label>載入檔案<input id="files" hidden type="file" multiple /></label>
-    <label>載入資料夾<input id="folder" hidden type="file" webkitdirectory multiple /></label>
-    <button id="save">保存進度</button><button id="resume">繼續整編</button><button id="reset">新工作區</button>
+    <strong>◫　卡片編輯室</strong><small>本機整編 · v1.8.21</small>
+    <div class="file-actions">
+      <label>載入檔案<input id="files" hidden type="file" multiple /></label>
+      <label>載入資料夾<input id="folder" hidden type="file" webkitdirectory multiple /></label>
+      <button id="save">保存進度</button><button id="resume">繼續整編</button
+      ><button id="reset">新工作區</button>
+    </div>
+    <button id="closeStudio" hidden>返回卡片地圖</button>
   </header>
-  <div id="partial" role="alert" hidden>部分 All-Data.json 未解析。請核對垃圾桶、群組、連線、座標與圖片後再匯入。</div>
+  <div id="pools" role="group" aria-label="卡片分區"></div>
+  <div id="partial" role="alert" hidden>
+    部分 All-Data.json 未解析。請核對垃圾桶、群組、連線、座標與圖片後再匯入。
+  </div>
   <main>
     <aside>
-      <div id="pools" aria-label="卡片分區"></div>
+      <div id="history"></div>
       <div id="sendPanel" hidden>
         <button id="send">整批匯入 Firebase</button>
         <small id="scope"></small>
@@ -35,7 +42,8 @@
         <option>有異常</option>
         <option>缺少圖片</option>
         <option>配對衝突</option>
-        <option>重複</option></select>
+        <option>重複</option>
+      </select>
       <nav></nav>
     </aside>
     <article>
@@ -59,5 +67,5 @@
     </aside>
   </main>
   <footer role="status">尚未載入資料</footer>
-  <script type="module" src="compiler/main.js?v=1.8.20"></script>
+  <script type="module" src="compiler/main.js?v=1.8.21"></script>
 </html>

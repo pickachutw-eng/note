@@ -115,9 +115,31 @@ module.exports = async function (page, errors, fixture) {
   await page.locator('#openSettingsBtn').click();
   await page.locator('[data-settings-tab="data"]').click();
   await page.getByRole('button', { name: '匯入編輯區' }).click();
-  assert.equal(await page.locator('.studio-bar > *').count(), 1);
   const studio = page.frameLocator('#studioFrame');
-  const tab = (name) => studio.locator('#pools button').filter({ hasText: name });
+  const tab = (name) => studio.locator('#pools button, #history button').filter({ hasText: name });
+  await studio.locator('header #closeStudio').waitFor();
+  assert.deepEqual(await studio.locator('#pools button').allTextContents(), [
+    '編輯池 0',
+    '暫存區 0',
+    '待匯入區 0',
+    '已刪除 0',
+  ]);
+  const viewport = page.viewportSize();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    await studio.locator('header').evaluate(async (header) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+      if (
+        document.documentElement.scrollWidth > innerWidth ||
+        rect('#pools').top < header.getBoundingClientRect().bottom ||
+        rect('main').top < rect('#pools').bottom
+      )
+        throw Error('layout overflow');
+      if (innerWidth > 1000 && rect('#closeStudio').top >= rect('#save').bottom) throw Error('return wrapped');
+    });
+  }
+  await page.setViewportSize(viewport);
   const action = (name) => studio.locator('#actions').getByText(name, { exact: true }).click();
   await studio.locator('#resume').click();
   await studio.locator('#body').waitFor();
@@ -165,7 +187,7 @@ module.exports = async function (page, errors, fixture) {
   await tab('待匯入區 2').waitFor();
   await studio.locator('#send').click();
   await tab('已匯入 2').waitFor();
-  await page.locator('#closeStudio').click();
+  await studio.locator('#closeStudio').click();
   await page.waitForFunction((id) => window.library.cards[id], id);
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 4);
   assert.equal(await page.evaluate(() => window.uploads), 1);
@@ -204,7 +226,7 @@ module.exports = async function (page, errors, fixture) {
   await page.waitForFunction((id) => !window.library.cards[id], id);
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 2);
   await tab('待匯入區 2').waitFor();
-  await page.locator('#closeStudio').click();
+  await studio.locator('#closeStudio').click();
   await page.locator('#folderInput').setInputFiles(fixture);
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 1);
   await openStudio();
@@ -218,7 +240,7 @@ module.exports = async function (page, errors, fixture) {
   await tab('待匯入區 1').click();
   await studio.locator('#send').click();
   await tab('已匯入 1').waitFor();
-  await page.locator('#closeStudio').click();
+  await studio.locator('#closeStudio').click();
   await page.waitForFunction(() => window.library.cards.single);
   assert.equal(await page.evaluate(() => window.library.cards.single.title), 'Single');
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 3);
