@@ -127,7 +127,7 @@ export function snapshot(root) {
     .forEach((el) => el.replaceWith(document.createTextNode(el.dataset.source)));
   return copy.innerHTML;
 }
-export function menu(el, resolve, change, repair) {
+export function menu(el, resolve, change, repair, diagnose) {
   const dialog = document.createElement('dialog');
   const path = el.dataset.path,
     name = el.firstChild.textContent;
@@ -162,6 +162,24 @@ export function menu(el, resolve, change, repair) {
       if (confirm('只移除此處的圖片引用？')) change(null);
     });
   }
+  if (diagnose)
+    button('檢查圖片', async () => {
+      const panel = document.createElement('dialog');
+      const report = document.createElement('pre');
+      const close = document.createElement('button');
+      close.textContent = '關閉';
+      close.onclick = () => panel.close();
+      panel.onclose = () => panel.remove();
+      report.textContent = '正在檢查圖片…';
+      panel.append(report, close);
+      document.body.append(panel);
+      panel.showModal();
+      try {
+        report.textContent = await diagnose(path);
+      } catch {
+        report.textContent = '無法檢查，請確認登入狀態。';
+      }
+    });
   if (repair) button('重新配對', repair);
   button('取消', () => {});
   dialog.onclose = () => dialog.remove();
@@ -171,13 +189,19 @@ export function menu(el, resolve, change, repair) {
 export function editImages(root, repo, escape, save) {
   function bind() {
     bindImages(root, repo.resolve, (el) =>
-      menu(el, repo.resolve, (name, path) => {
-        if (!root.isConnected || !root.contains(el)) return;
-        if (name) el.outerHTML = attachmentHTML(path, name, escape);
-        else el.remove();
-        bind();
-        save();
-      }),
+      menu(
+        el,
+        repo.resolve,
+        (name, path) => {
+          if (!root.isConnected || !root.contains(el)) return;
+          if (name) el.outerHTML = attachmentHTML(path, name, escape);
+          else el.remove();
+          bind();
+          save();
+        },
+        undefined,
+        repo.diagnose,
+      ),
     );
   }
   async function insert(files, range) {

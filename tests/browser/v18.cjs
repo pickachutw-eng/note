@@ -108,8 +108,15 @@ module.exports = async function (page, errors, fixture) {
   await page.locator('#resume').click();
   await page.waitForFunction(() => document.querySelector('#title').value === '整編圖例');
   assert.equal(await page.evaluate(() => typeof window.firebase), 'undefined');
+  const version = fs.readFileSync('VERSION', 'utf8').trim();
+  const loaded = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/attachments.js')) loaded.push(url.searchParams.get('v'));
+  });
   await page.goto('http://localhost/index.html');
   await page.locator('#cardListResults tbody tr').first().waitFor();
+  assert.deepEqual(loaded, [version, version]);
   const openStudio = () => page.evaluate(() => document.getElementById('openCompiler').click());
   await page.locator('#closeCardListModalBtn').click();
   await page.locator('#openSettingsBtn').click();
@@ -224,6 +231,14 @@ module.exports = async function (page, errors, fixture) {
   await page.evaluate(() => {
     window.blockMedia = true;
   });
+  await images.first().click({ button: 'right' });
+  await page.getByText('檢查圖片', { exact: true }).click();
+  const report = page.locator('dialog[open] pre');
+  await report.filter({ hasText: '僅預覽成功' }).waitFor();
+  assert.match(await report.innerText(), /附件索引 · 符合/);
+  assert.match(await report.innerText(), /Storage 檔案 · 符合/);
+  assert.ok(!(await report.innerText()).includes('token'));
+  await page.locator('dialog[open] button').filter({ hasText: '關閉' }).click();
   await images.first().hover();
   await page.locator('canvas.image-hover').waitFor();
   await images.first().click();

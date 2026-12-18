@@ -145,5 +145,58 @@ export function createAttachments({ account, db, storage, bucket, canEdit }) {
     }
     return cache.get(key);
   }
-  return { put, read, resolve, canEdit };
+  async function diagnose(path) {
+    const hash = managed.exec(path)?.[1];
+    if (!hash) return '此圖片不是新版 Storage 附件。';
+    const user = current();
+    const key = 'attachments/' + user.uid + '/' + hash;
+    const lines = [];
+    async function check(label, fn) {
+      let timer;
+      try {
+        const result = await Promise.race([
+          fn(),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject({ code: 'timeout' }), 12000);
+          }),
+        ]);
+        lines.push(label + ' · ' + result);
+      } catch (e) {
+        const code = String(e?.code || '');
+        lines.push(
+          label + ' · ' + (/^(storage\/[a-z-]+|PERMISSION_DENIED|timeout)$/.test(code) ? code : '失敗'),
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    await Promise.all([
+      check('附件索引', async () => {
+        const entry = (await db().ref(key).once('value')).val();
+        return !entry ? '找不到' : entry.hash === hash ? '符合' : '雜湊不符';
+      }),
+      check('Storage 檔案', async () => {
+        const info = await storage().ref(key).getMetadata();
+        return info.customMetadata?.sha256 === hash ? '符合' : '雜湊標記不符';
+      }),
+      check('原檔讀取', async () => {
+        try {
+          const blob = await read(path);
+          const bitmap = await createImageBitmap(blob);
+          bitmap.close();
+          return '校驗與解碼成功';
+        } catch (e) {
+          if (e.preview) {
+            await e.preview();
+            return '僅預覽成功，原檔無法讀取';
+          }
+          if (/^無法讀取圖片 [0-9]{3}$/.test(e.message) || e.message === '圖片完整性檢查失敗') return e.message;
+          if (e.name === 'InvalidStateError') return '解碼失敗';
+          throw e;
+        }
+      }),
+    ]);
+    return lines.join('\n');
+  }
+  return { put, read, resolve, canEdit, diagnose };
 }

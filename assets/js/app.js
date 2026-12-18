@@ -333,7 +333,7 @@ const attachments = createAttachments({
 });
 function bindRenderedCardLinks(root) {
   if (root.matches('.map-preview-body'))
-    bindImages(root, attachments.resolve, (el) => menu(el, attachments.resolve));
+    bindImages(root, attachments.resolve, (el) => menu(el, attachments.resolve, undefined, undefined, attachments.diagnose));
   return bindCardLinks(root, { resolveInternalCardTarget, selectNode, els, showTooltip, hideTooltip });
 }
 
