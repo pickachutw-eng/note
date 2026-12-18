@@ -299,3 +299,34 @@ test('numeric Firebase snapshots preserve sparse keys through import and rollbac
   await rollback(ref, change);
   assert.deepEqual(value, before);
 });
+test('attachment downloads respect explicit denials and validate fallback bytes', async (t) => {
+  const file = new Blob(['original'], { type: 'image/png' });
+  const path = '../assets/' + (await sha256(file));
+  let sdkCalls = 0;
+  const repo = createAttachments({
+    bucket: 'example',
+    account: () => ({ uid: 'a', emailVerified: true, getIdToken: async () => 'mock' }),
+    storage: () => ({
+      ref: (key) => ({
+        getDownloadURL: async () => {
+          sdkCalls++;
+          return (
+            'https://firebasestorage.googleapis.com/v0/b/example/o/' +
+            encodeURIComponent(key) +
+            '?alt=media&token=test'
+          );
+        },
+      }),
+    }),
+  });
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }));
+  await assert.rejects(repo.read(path), /403/);
+  assert.equal(sdkCalls, 0);
+  request.mock.mockImplementation(async (url, opts) => {
+    if (opts.headers) throw new TypeError('Failed to fetch');
+    assert.equal(opts.cache, 'no-store');
+    return new Response(new Blob(['other'], { type: 'image/png' }));
+  });
+  await assert.rejects(repo.read(path), /完整性/);
+  assert.equal(sdkCalls, 1);
+});

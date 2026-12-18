@@ -332,7 +332,7 @@ const attachments = createAttachments({
   bucket: FIREBASE_CONFIG.storageBucket,
 });
 function bindRenderedCardLinks(root) {
-  if (!root.closest('[contenteditable]') && !root.querySelector('[contenteditable]'))
+  if (root.matches('.map-preview-body'))
     bindImages(root, attachments.resolve, (el) => menu(el, attachments.resolve));
   return bindCardLinks(root, { resolveInternalCardTarget, selectNode, els, showTooltip, hideTooltip });
 }

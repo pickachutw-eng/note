@@ -47,6 +47,7 @@ export function bindImages(root, resolve, actions) {
         expanded = img;
         el.setAttribute('aria-expanded', 'true');
       }
+      img.onload = () => el.classList.remove('missing');
       img.onerror = () => el.classList.add('missing');
       try {
         const url = await resolve(path);

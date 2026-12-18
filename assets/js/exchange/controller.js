@@ -42,7 +42,7 @@ export function bindExchange({
   const studio = document.getElementById('importStudio');
   const frame = document.getElementById('studioFrame');
   document.getElementById('openCompiler').onclick = () => {
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=1.8.22';
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=1.8.23';
     document.getElementById('closeSettingsBtn').click();
     studio.showModal();
   };

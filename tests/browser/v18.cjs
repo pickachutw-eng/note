@@ -198,6 +198,37 @@ module.exports = async function (page, errors, fixture) {
   const editor = page.locator('[data-editor-id="detailContentPreview"]').first(),
     images = editor.locator('.note-image');
   assert.equal(await images.count(), 2);
+  await page.evaluate(() => {
+    const original = window.fetch;
+    const storage = window.firebase.storage;
+    window.firebase.storage = () => ({
+      ...storage(),
+      ref: (key) => {
+        const ref = storage().ref(key);
+        ref.getDownloadURL = async () =>
+          'https://firebasestorage.googleapis.com/v0/b/notes-97961.firebasestorage.app/o/' +
+          encodeURIComponent(key) +
+          '?alt=media&token=test-only';
+        return ref;
+      },
+    });
+    window.fetch = (url, options) => {
+      if (String(url).startsWith('https://firebasestorage.googleapis.com/')) {
+        if (options?.headers?.Authorization) return Promise.reject(new TypeError('Failed to fetch'));
+        window.fallbackUsed = String(url).endsWith('token=test-only');
+      }
+      return original(url, options);
+    };
+  });
+  const side = page.locator('.map-preview-body .note-image');
+  assert.equal(await side.count(), 2);
+  await side.first().dispatchEvent('click');
+  assert.equal(await side.first().getAttribute('aria-expanded'), 'true');
+  await page.waitForFunction(() => document.querySelector('.map-preview-body .image-open')?.naturalWidth > 0);
+  assert.equal(await page.evaluate(() => window.fallbackUsed), true);
+  assert.equal(await page.evaluate(() => document.body.innerHTML.includes('token=test-only')), false);
+  await side.first().dispatchEvent('click');
+  assert.equal(await side.first().getAttribute('aria-expanded'), 'false');
   const graph = await page.evaluate(async () => {
     const { state } = await import('/assets/js/state.js');
     return state.links.map((l) => [l.source.id || l.source, l.target.id || l.target]);

@@ -56,14 +56,33 @@ export function createAttachments({ account, db, storage, bucket, canEdit }) {
     const user = current(),
       key = 'attachments/' + user.uid + '/' + hash;
     const token = await user.getIdToken();
-    const response = await fetch(
+    const endpoint =
       'https://firebasestorage.googleapis.com/v0/b/' +
-        encodeURIComponent(bucket) +
-        '/o/' +
-        encodeURIComponent(key) +
-        '?alt=media',
-      { headers: { Authorization: 'Firebase ' + token } },
-    );
+      encodeURIComponent(bucket) +
+      '/o/' +
+      encodeURIComponent(key);
+    let response;
+    try {
+      response = await fetch(endpoint + '?alt=media', { headers: { Authorization: 'Firebase ' + token } });
+    } catch (error) {
+      // Only recover transport failures. Never retry an explicit HTTP denial via a token URL.
+      if (error.name !== 'TypeError') throw error;
+      if (current().uid !== user.uid) throw Error('帳戶已變更');
+      try {
+        const url = new URL(await storage().ref(key).getDownloadURL());
+        if (url.origin + url.pathname !== endpoint || current().uid !== user.uid) throw Error('圖片來源不符');
+        response = await fetch(url.href, {
+          cache: 'no-store',
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          redirect: 'error',
+        });
+      } catch (e) {
+        if (e.code === 'storage/unauthorized') throw Error('圖片讀取遭拒，請檢查 Storage 規則及登入帳戶');
+        if (e.code === 'storage/object-not-found') throw Error('Storage 找不到圖片');
+        throw Error('圖片下載失敗，請檢查網路及 Storage 跨來源設定');
+      }
+    }
     if (!response.ok) throw Error('無法讀取圖片 ' + response.status);
     const blob = await response.blob();
     validateImage(blob);
