@@ -1,3 +1,4 @@
+import { compressImport } from './compress.js';
 import { sameRecord } from '../card-recovery.js?v=1.3.7';
 import { card, imageRefs } from './schema.js';
 import { exportZip, unpack } from './archive.js';
@@ -42,7 +43,7 @@ export function bindExchange({
   const studio = document.getElementById('importStudio');
   const frame = document.getElementById('studioFrame');
   document.getElementById('openCompiler').onclick = () => {
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=1.8.26';
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=1.8.27';
     document.getElementById('closeSettingsBtn').click();
     studio.showModal();
   };
@@ -107,10 +108,18 @@ export function bindExchange({
       async (ref, key, guard, cloudView) => {
         progress('檢查卡片與附件');
         const w = await unpack(structuredClone(files));
+        const savings = await compressImport(w, (i, total) => {
+          guard();
+          progress('壓縮圖片 ' + i + ' / ' + total);
+        });
+        guard();
         progress('讀取 Firebase 卡片庫');
         const before = (await ref.once('value')).val();
         progress('比對卡片');
         const change = plan(before, w.cards);
+        const required = new Set(
+          change.added.flatMap((c) => imageRefs(c.body).map((m) => (m[2] || m[3]).replace(/^\.\.\//, ''))),
+        );
         const summary =
           '預檢 ' +
           w.cards.length +
@@ -137,6 +146,7 @@ export function bindExchange({
         if (
           !confirm(
             summary +
+              savings(required) +
               (cloudView ? '' : '。目前地圖未載入雲端卡片庫，成功後將切換到 Firebase 地圖。') +
               '。將在本機保存匯入前備份，並寫入 Firebase。繼續？',
           )
@@ -158,9 +168,6 @@ export function bindExchange({
                 : null,
             }),
           async () => {
-            const required = new Set(
-              change.added.flatMap((c) => imageRefs(c.body).map((m) => (m[2] || m[3]).replace(/^\.\.\//, ''))),
-            );
             let uploaded = 0;
             for (const [path, blob] of w.assets)
               if (required.has(path)) {

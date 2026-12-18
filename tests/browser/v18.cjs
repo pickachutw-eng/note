@@ -51,6 +51,57 @@ module.exports = async function (page, errors, fixture) {
     buffer: await zip.generateAsync({ type: 'nodebuffer' }),
   };
   await page.goto('http://localhost/compiler.html');
+  const compressed = await page.evaluate(async () => {
+    const { compressImage, compressImport } = await import('/assets/js/exchange/compress.js');
+    const { pack, unpack } = await import('/assets/js/exchange/archive.js');
+    const { card, sha256 } = await import('/assets/js/exchange/schema.js');
+    const { plan } = await import('/assets/js/exchange/plan.js');
+    const canvas = document.createElement('canvas');
+    canvas.width = 2560;
+    canvas.height = 1280;
+    const ctx = canvas.getContext('2d');
+    const gradient = ctx.createLinearGradient(0, 0, 2560, 1280);
+    gradient.addColorStop(0, '#126756');
+    gradient.addColorStop(1, '#fff');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 2560, 1280);
+    ctx.clearRect(0, 0, 100, 100);
+    const encode = (type) => new Promise((resolve) => canvas.toBlob(resolve, type, 0.98));
+    const png = await encode('image/png');
+    const jpeg = await compressImage(await encode('image/jpeg'));
+    const files = await pack([card('# Test\n\n![a.png](a.png) ![b.png](a.png)', 'photo')], async () => png);
+    const w = await unpack(files);
+    const savings = await compressImport(w, () => {});
+    const [[key, blob]] = w.assets;
+    const bitmap = await createImageBitmap(blob);
+    const dimensions = [bitmap.width, bitmap.height];
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const again = await unpack(files);
+    await compressImport(again, () => {});
+    const apng = new Blob([png.slice(0, 33), new Uint8Array(4), 'acTL', png.slice(33)], { type: 'image/png' });
+    return {
+      dimensions,
+      alpha: ctx.getImageData(5, 5, 1, 1).data[3],
+      original: png.size,
+      size: blob.size,
+      ok:
+        jpeg.type === 'image/webp' &&
+        blob.type === 'image/webp' &&
+        key === 'assets/' + (await sha256(blob)) &&
+        w.assets.size === 1 &&
+        w.cards[0].body.split(key).length === 3 &&
+        w.cards[0].body.includes('a.webp') &&
+        !!savings(new Set([key])) &&
+        (await compressImage(apng)) === apng &&
+        (await compressImage(blob)) === blob &&
+        plan(plan(null, w.cards).after, again.cards).duplicates.length === 1,
+    };
+  });
+  console.log('Image compression', compressed);
+  assert.ok(compressed.ok && compressed.size < compressed.original);
+  assert.deepEqual(compressed.dimensions, [2048, 1024]);
+  assert.equal(compressed.alpha, 0);
   const path = require('node:path');
   const folder = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'note-folder-'));
   try {
