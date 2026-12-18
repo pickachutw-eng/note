@@ -27,7 +27,7 @@ export function bindImages(root, resolve, actions) {
     const path = el.dataset.path;
     let preview, expanded;
     async function show(floating) {
-      const img = document.createElement('img');
+      let img = document.createElement('img');
       img.className = floating ? 'image-hover' : 'image-open';
       img.alt = el.firstChild.textContent;
       img.referrerPolicy = 'no-referrer';
@@ -53,6 +53,36 @@ export function bindImages(root, resolve, actions) {
         const url = await resolve(path);
         if (img.isConnected) img.src = url;
       } catch (e) {
+        if (!img.isConnected) return;
+        if (e.preview) {
+          try {
+            const source = await e.preview();
+            if (!img.isConnected) return;
+            // Keep the signed URL out of the live editor, clipboard and Markdown.
+            const canvas = document.createElement('canvas');
+            const scale = Math.min(
+              1,
+              (floating ? 640 : 2560) / Math.max(source.naturalWidth, source.naturalHeight),
+            );
+            canvas.width = Math.max(1, Math.round(source.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(source.naturalHeight * scale));
+            canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+            canvas.className = img.className;
+            canvas.style.cssText = img.style.cssText;
+            canvas.setAttribute('role', 'img');
+            canvas.setAttribute('aria-label', img.alt);
+            canvas.title = '僅供預覽，未校驗原檔內容';
+            img.replaceWith(canvas);
+            img = canvas;
+            if (floating) preview = canvas;
+            else expanded = canvas;
+            el.classList.remove('missing');
+            return;
+          } catch (error) {
+            e = error;
+          }
+        }
+        if (!img.isConnected) return;
         img.onerror();
         img.alt = e.message;
       }

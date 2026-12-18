@@ -5,6 +5,12 @@ export function validateImage(file) {
   if (!allowed.test(file.type) || !file.size || file.size > 20 * 1024 * 1024)
     throw Error('圖片須為 PNG、JPEG、GIF 或 WebP，最多 20 MB');
 }
+function storageError(e) {
+  if (e.code === 'storage/unauthorized') return Error('圖片讀取遭拒，請檢查 Storage 規則及登入帳戶');
+  if (e.code === 'storage/object-not-found') return Error('Storage 找不到圖片');
+  if (e.code === 'storage/no-download-url') return Error('Storage 沒有提供圖片下載網址');
+  return Error('無法讀取 Storage 圖片資訊（' + (e.code || '請檢查網路及 SDK') + '）');
+}
 export function createAttachments({ account, db, storage, bucket, canEdit }) {
   const cache = new Map(),
     pending = new Map();
@@ -68,9 +74,17 @@ export function createAttachments({ account, db, storage, bucket, canEdit }) {
       // Only recover transport failures. Never retry an explicit HTTP denial via a token URL.
       if (error.name !== 'TypeError') throw error;
       if (current().uid !== user.uid) throw Error('帳戶已變更');
+      let url, object;
       try {
-        const url = new URL(await storage().ref(key).getDownloadURL());
-        if (url.origin + url.pathname !== endpoint || current().uid !== user.uid) throw Error('圖片來源不符');
+        object = storage().ref(key);
+        url = new URL(await object.getDownloadURL());
+      } catch (e) {
+        throw storageError(e);
+      }
+      if (url.origin + url.pathname !== endpoint || !url.searchParams.get('token'))
+        throw Error('Storage 圖片網址與儲存桶或路徑不符');
+      if (current().uid !== user.uid) throw Error('帳戶已變更');
+      try {
         response = await fetch(url.href, {
           cache: 'no-store',
           credentials: 'omit',
@@ -78,9 +92,29 @@ export function createAttachments({ account, db, storage, bucket, canEdit }) {
           redirect: 'error',
         });
       } catch (e) {
-        if (e.code === 'storage/unauthorized') throw Error('圖片讀取遭拒，請檢查 Storage 規則及登入帳戶');
-        if (e.code === 'storage/object-not-found') throw Error('Storage 找不到圖片');
-        throw Error('圖片下載失敗，請檢查網路及 Storage 跨來源設定');
+        if (e.name !== 'TypeError') throw e;
+        const failure = Error('無法下載原檔，請檢查網路及 Storage 跨來源設定');
+        // Only preview callers may use a browser-decoded image. Never export unverified bytes.
+        failure.preview = async () => {
+          if (current().uid !== user.uid) throw Error('帳戶已變更');
+          const info = await object.getMetadata().catch((e) => {
+            throw storageError(e);
+          });
+          if (info.customMetadata?.sha256 !== hash) throw Error('Storage 圖片雜湊標記不符');
+          validateImage({ type: info.contentType, size: Number(info.size) });
+          if (current().uid !== user.uid) throw Error('帳戶已變更');
+          const image = new Image();
+          image.referrerPolicy = 'no-referrer';
+          image.src = url.href;
+          try {
+            await image.decode();
+          } catch {
+            throw Error('瀏覽器無法顯示圖片，請檢查網路或檔案格式');
+          }
+          if (current().uid !== user.uid) throw Error('帳戶已變更');
+          return image;
+        };
+        throw failure;
       }
     }
     if (!response.ok) throw Error('無法讀取圖片 ' + response.status);

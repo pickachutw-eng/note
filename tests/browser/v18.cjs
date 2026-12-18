@@ -215,10 +215,25 @@ module.exports = async function (page, errors, fixture) {
     window.fetch = (url, options) => {
       if (String(url).startsWith('https://firebasestorage.googleapis.com/')) {
         if (options?.headers?.Authorization) return Promise.reject(new TypeError('Failed to fetch'));
+        if (window.blockMedia) return Promise.reject(new TypeError('Failed to fetch'));
         window.fallbackUsed = String(url).endsWith('token=test-only');
       }
       return original(url, options);
     };
+  });
+  await page.evaluate(() => {
+    window.blockMedia = true;
+  });
+  await images.first().hover();
+  await page.locator('canvas.image-hover').waitFor();
+  await images.first().click();
+  await editor.locator('canvas.image-open').waitFor();
+  assert.equal(await page.evaluate(() => document.body.innerHTML.includes('token=test-only')), false);
+  await images.first().click();
+  await page.mouse.move(1, 1);
+  assert.equal(await editor.locator('canvas.image-open').count(), 0);
+  await page.evaluate(() => {
+    window.blockMedia = false;
   });
   const side = page.locator('.map-preview-body .note-image');
   assert.equal(await side.count(), 2);
