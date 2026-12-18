@@ -177,11 +177,11 @@ main {
   gap: 6px;
   margin-bottom: 12px;
 }
-#pools button,
 #actions button,
 #tools button {
-  font-size: 14px;
-  padding: 6px 9px;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 4px 8px;
 }
 #pools button.active,
 #send {
@@ -263,8 +263,11 @@ main {
 }
 
 header {
-  gap: 12px;
-  padding: 10px 20px;
+  gap: 8px;
+  padding: 6px 14px;
+}
+header strong {
+  font-size: 16px;
 }
 header strong,
 header small,
@@ -274,13 +277,18 @@ header small,
 }
 .file-actions {
   display: flex;
-  gap: 10px;
+  gap: 6px;
   flex-wrap: wrap;
 }
-#closeStudio {
-  margin-left: 6px;
-  padding: 6px 10px;
+header button,
+header label,
+#pools button {
   font-size: 13px;
+  line-height: 18px;
+  padding: 4px 9px;
+  border-radius: 6px;
+}
+#closeStudio {
   font-weight: 600;
   color: white;
   background: #ffffff10;
@@ -292,44 +300,40 @@ header small,
 #pools {
   background: #183734;
   border-top: 1px solid #ffffff26;
-  padding: 10px 20px;
-  gap: 9px;
+  padding: 5px 14px;
+  gap: 6px;
   margin: 0;
-}
-#pools button {
-  padding: 6px 13px;
 }
 #history button {
   width: 100%;
   margin: 0 0 10px;
 }
-@media (max-width: 1020px) {
+@media (max-width: 900px) {
   .file-actions {
     order: 1;
     flex-basis: 100%;
-    gap: 6px;
   }
   .file-actions > * {
     flex: auto;
     text-align: center;
-    font-size: 14px;
-    padding: 6px;
   }
 }
 @media (max-width: 540px) {
   header {
-    padding: 10px 12px;
-    gap: 8px;
+    padding: 6px 9px;
+    gap: 5px;
     display: grid;
     grid-template-columns: 1fr auto;
   }
   header strong {
-    font-size: 16px;
+    font-size: 15px;
+    line-height: 20px;
   }
   header small {
     grid-row: 2;
-    line-height: 1;
-    margin-top: -5px;
+    line-height: 14px;
+    margin-top: -4px;
+    font-size: 12px;
   }
   #closeStudio {
     grid-column: 2;
@@ -337,6 +341,25 @@ header small,
   }
   .file-actions {
     grid-column: 1/-1;
+    gap: 4px;
+  }
+  #pools {
+    gap: 4px;
+    padding: 5px 9px;
+  }
+  #pools button {
+    flex: auto;
+  }
+  header button,
+  header label,
+  #pools button {
+    font-size: 12px;
+    padding: 5px 4px;
+    min-height: 32px;
+  }
+}
+@media (max-width: 350px) {
+  .file-actions {
     display: grid;
     grid-template-columns: repeat(6, 1fr);
   }
@@ -349,10 +372,14 @@ header small,
   #pools {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
-    gap: 6px;
-    padding: 8px 12px;
   }
-  #pools button {
-    padding: 5px;
+}
+@media (pointer: coarse) {
+  header button,
+  header label,
+  #pools button,
+  #actions button,
+  #tools button {
+    min-height: 34px;
   }
 }

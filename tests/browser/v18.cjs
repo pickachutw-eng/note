@@ -125,13 +125,15 @@ module.exports = async function (page, errors, fixture) {
     '已刪除 0',
   ]);
   const viewport = page.viewportSize();
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 820 });
     await studio.locator('header').evaluate(async (header) => {
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
       if (
         document.documentElement.scrollWidth > innerWidth ||
+        (innerWidth > 1000 && rect('main').top > 90) ||
+        (innerWidth >= 375 && innerWidth <= 540 && rect('main').top > 155) ||
         rect('#pools').top < header.getBoundingClientRect().bottom ||
         rect('main').top < rect('#pools').bottom
       )
