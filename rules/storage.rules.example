@@ -1,0 +1,12 @@
+rules_version = '2';
+service firebase.storage {
+ match /b/{bucket}/o {
+  match /attachments/{uid}/{hash} {
+   function owner() {return request.auth != null && uid == 'REPLACE_WITH_OWNER_UID' && request.auth.uid == uid && request.auth.token.email_verified == true;}
+   allow get: if owner();
+   allow create: if resource == null && owner() && hash.matches('[a-f0-9]{64}') && request.resource.metadata.sha256 == hash
+     && request.resource.size > 0 && request.resource.size <= 20971520
+     && request.resource.contentType.matches('image/(png|jpeg|gif|webp)');
+  }
+ }
+}

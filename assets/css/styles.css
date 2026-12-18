@@ -1620,3 +1620,17 @@ body.sidebar-open .sidebar.drawer{transform:translate(-50%,-50%);visibility:visi
     @media (max-width: 720px) {
       .auth-user-email, .auth-user-uid { display: none; }
     }
+#importStudio {
+  width: min(98vw, 1720px);
+  max-width: 98vw;
+  height: 96dvh;
+  max-height: 96dvh;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: #183734;
+  color: white;
+}
+#importStudio[open] { display: flex; flex-direction: column }
+#importStudio::backdrop { background: #0b171ccc }
+#studioFrame { border:0; width:100%; flex:1; min-height:0; background:white }

@@ -1,0 +1,48 @@
+.note-image {
+  color: var(--accent, #287caa);
+  cursor: pointer;
+  border-bottom: 1px dotted currentColor;
+  overflow-wrap: anywhere;
+}
+.note-image.missing {
+  color: #ea6a59;
+  text-decoration: underline wavy;
+}
+.image-open,
+.image-hover {
+  display: block;
+  object-fit: contain;
+  border-radius: 8px;
+  max-width: 100%;
+  max-height: 65vh;
+}
+.attachment-float {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+  width: max-content;
+  max-width: 94vw;
+  padding: 5px;
+  border: 1px solid #c4ced8;
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 6px 22px #0004;
+  color: #243c40;
+  font-size: 13px;
+}
+.attachment-float::backdrop {
+  pointer-events: none;
+  background: transparent;
+}
+.attachment-float span {
+  padding: 2px 6px;
+}
+.image-hover {
+  max-width: min(360px, 86vw);
+  max-height: min(280px, 44vh);
+}
+.attachment-float span + img {
+  display: none;
+}

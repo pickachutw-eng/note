@@ -1,7 +1,8 @@
+import {editImages,snapshot,attachmentHTML} from './attachments.js';
 import {bindEditorWebLinks} from './web-links.js';
 import {renderEditorMarkup} from './editor-markup.js';
 import {bindEditorTitle,rankMentionCards} from './editor-events.js';
-export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS,updateDetailField,editorToMarkdown,bindRenderedCardLinks,runWysiwygCommand,extractTableRowsFromHtml,extractTableRowsFromPlainText,insertHtmlAtCurrentSelection,buildEditableHtmlTable,getTypeLabelByKey,deleteCard,selectNode,showTooltip,hideTooltip,normalizeLinkKey,extractInternalLinks,workspaceButton,editorContextJump,editorViews}) {
+export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS,updateDetailField,editorToMarkdown,bindRenderedCardLinks,runWysiwygCommand,extractTableRowsFromHtml,extractTableRowsFromPlainText,insertHtmlAtCurrentSelection,buildEditableHtmlTable,getTypeLabelByKey,deleteCard,selectNode,showTooltip,hideTooltip,normalizeLinkKey,extractInternalLinks,workspaceButton,editorContextJump,editorViews}) {
   const lifecycle = new AbortController();
   const signal = lifecycle.signal;
   const node = state.nodeMap.get(nodeId);
@@ -19,7 +20,7 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
   const contentInput = root.querySelector('[data-editor-id="detailContentInput"]');
   const contentPreview = root.querySelector('[data-editor-id="detailContentPreview"]');
   const contentEditorPanel = root.querySelector('[data-editor-id="detailContentEditorPanel"]');
-  let lastEditorHtml=contentPreview?.innerHTML;
+  let lastEditorHtml=snapshot(contentPreview);
   let savedBody=editableBody(raw,displayH1Title),sourceMode=false,composing=false;
   contentInput.value=savedBody;
   const undoStack=[],redoStack=[];
@@ -54,8 +55,8 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
 
   const syncWysiwygToMarkdown = (kind='edit') => {
     if(signal.aborted||sourceMode||composing)return;
-    if(!contentInput||!contentPreview||contentPreview.innerHTML===lastEditorHtml)return;
-    lastEditorHtml=contentPreview.innerHTML;
+    if(!contentInput||!contentPreview||snapshot(contentPreview)===lastEditorHtml)return;
+    lastEditorHtml=snapshot(contentPreview);
     const markdown=editorToMarkdown(contentPreview);
     if(markdown===savedBody)return;
     rememberBody(kind);savedBody=markdown;contentInput.value=markdown;
@@ -116,13 +117,14 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
     sel.addRange(savedWysiwygRange);
   };
   // 點選卡片後，內容區直接處於可編輯狀態；不再區分「編輯／完成」按鈕。
+  const bindImages=editImages(contentPreview,attachments,escapeHtml,()=>syncWysiwygToMarkdown('image'));
   if (contentPreview) {
     if (contentPreview.querySelector('.empty')) contentPreview.innerHTML = '<p></p>';
     contentPreview.setAttribute('contenteditable','true');
     contentPreview.classList.add('wysiwyg-editing');
     bindRenderedCardLinks(contentPreview);
     bindEditorWebLinks(contentPreview);
-    lastEditorHtml=contentPreview.innerHTML;
+    lastEditorHtml=snapshot(contentPreview);
   }
   const modeBtn=root.querySelector('[data-editor-id="markdownMode"]');
   function saveSource(kind='edit'){
@@ -131,7 +133,7 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
   }
   function loadRich(){
     contentPreview.innerHTML=renderMarkdown(savedBody)||'<p></p>';
-    bindRenderedCardLinks(contentPreview);lastEditorHtml=contentPreview.innerHTML;
+    bindImages();bindRenderedCardLinks(contentPreview);lastEditorHtml=snapshot(contentPreview);
   }
   modeBtn.addEventListener('click',()=>{
     if(sourceMode){saveSource();sourceMode=false;contentInput.hidden=true;contentPreview.hidden=false;loadRich();modeBtn.textContent='Markdown 原始碼';}
@@ -198,20 +200,6 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
     const text = data.getData('text/plain');
     const rows = extractTableRowsFromHtml(html);
     const tableRows = rows.length ? rows : extractTableRowsFromPlainText(text);
-    const image = [...(data.items||[])].find(item=>/^image\/(png|jpeg|gif|webp)$/.test(item.type))?.getAsFile();
-    if(image && !html){
-      e.preventDefault();
-      if(image.size>512000){alert('圖片超過 500 KB，請先縮小或使用圖片網址。');return;}
-      const sel=window.getSelection(),range=sel?.rangeCount?sel.getRangeAt(0).cloneRange():null;
-      const reader=new FileReader();
-      reader.onload=()=>{
-        if(!contentPreview.isConnected||!range||!contentPreview.contains(range.commonAncestorContainer))return;
-        contentPreview.focus();sel.removeAllRanges();sel.addRange(range);
-        insertHtmlAtCurrentSelection('<img alt="剪貼簿圖片" src="'+escapeAttr(String(reader.result))+'">');
-        syncWysiwygToMarkdown();
-      };
-      reader.readAsDataURL(image);return;
-    }
     if (!tableRows.length && !html) return;
     e.preventDefault();
     if(tableRows.length) insertHtmlAtCurrentSelection(buildEditableHtmlTable(tableRows));
@@ -227,7 +215,11 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
           if(!safe)el.removeAttribute(attr.name);
         }
       }
-      insertHtmlAtCurrentSelection(doc.body.innerHTML);
+      for(const img of doc.querySelectorAll('img[src]')){
+        const src=img.getAttribute('src');
+        img.outerHTML=attachmentHTML(src,img.alt,escapeHtml);
+      }
+      insertHtmlAtCurrentSelection(doc.body.innerHTML);bindImages();
     }
     syncWysiwygToMarkdown();
     hideFloatingToolbar();

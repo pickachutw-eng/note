@@ -1,3 +1,4 @@
+import {images,list} from '../exchange/schema.js';
 import { safeDecode } from '../markdown-editor.js?v=1.3.7';
 
 export function normalizeTitle(str = '') {
@@ -13,19 +14,21 @@ export function extractInternalLinks(content) {
       // 1. [卡片名稱](./卡片名稱.md)
       // 2. [卡片名稱.md]
       // 3. 舊格式 [[卡片名稱]]
-      const text = String(content || '');
-      const links = [];
+      const text = String(content || '').replace(images, '');
+      const links = list(text,'noteLinks');
 
       const markdownLinkMatches = [...text.matchAll(/\[([^\[\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(?:\s+"[^"\n]*")?\)/gi)];
       markdownLinkMatches.forEach(m => {
         const href = String(m[2] || '').replace(/^<|>$/g,'').replace(/\\([()])/g, '$1').split('#')[0].trim();
         if (/^(?:https?:)?\/\//i.test(href)) return;
+        const uuid=href.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+        if(uuid){links.push(uuid[0]);return}
         const fileName = href.split('/').pop() || '';
         const value = normalizeTitle(safeDecode(fileName));
         if (value) links.push(value);
       });
 
-      const directMdMatches = [...text.matchAll(/\[([^\[\]\n]+?\.md)\]/gi)];
+      const directMdMatches = [...text.matchAll(/\[([^\[\]\n]+?\.md)\](?!\()/gi)];
       directMdMatches.forEach(m => {
         const fileName = String(m[1] || '').split('/').pop() || '';
         const value = normalizeTitle(safeDecode(fileName));

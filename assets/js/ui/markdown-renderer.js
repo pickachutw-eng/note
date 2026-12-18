@@ -1,3 +1,5 @@
+import {images} from '../exchange/schema.js';
+import {attachmentHTML} from './attachments.js';
 import {linkWebText} from './web-links.js';
 export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,escapeAttr,escapeRegExp}) {
     let markdownItRenderer = null;
@@ -23,6 +25,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
         }
         s.pos=end+2;return true;
       });
+      md.renderer.rules.image = (tokens,i) => {const t=tokens[i];return attachmentHTML(t.attrGet("src"),t.content,escapeHtml)};
       md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
         const token = tokens[index];
         if (token.markup === 'linkify' && /^https?:/i.test(token.attrGet('href'))) token.attrSet('data-bare-url', '');
@@ -86,6 +89,8 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
     function getMarkdownCardTargetFromHref(href = '') {
       const cleanHref = String(href || '').replace(/\\([()])/g, '$1').split('#')[0].trim();
       if (/^(?:https?:)?\/\//i.test(cleanHref) || !cleanHref || !/\.md$/i.test(cleanHref)) return '';
+      const uuid=cleanHref.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+      if(uuid)return uuid[0];
       const fileName = cleanHref.split('/').pop() || '';
       if (!fileName) return '';
       try {
@@ -309,6 +314,10 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
     }
 
     function renderInlineMarkdown(text = '') {
+      const chunks=String(text).split(/(`[^`]*`)/g);
+      if(chunks.length>1)return chunks.map((part,i)=>i%2?'<code>'+escapeHtml(part.slice(1,-1))+'</code>':renderInlineMarkdown(part)).join('');
+      const match=String(text).matchAll(images).next().value;
+      if(match)return renderInlineMarkdown(text.slice(0,match.index))+attachmentHTML(match[2]||match[3],match[1],escapeHtml,match[0])+renderInlineMarkdown(text.slice(match.index+match[0].length));
       let out = escapeHtml(String(text));
       out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
       out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
