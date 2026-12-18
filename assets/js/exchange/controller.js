@@ -51,18 +51,14 @@ export function bindExchange({
     if (bar.inert) e.preventDefault();
   };
   document.getElementById('closeStudio').onclick = () => studio.close();
-  els.folderInput.addEventListener('change', () => {
-    if (els.folderInput.files.length) studio.close();
-  });
-  async function run(fn) {
-    if (session.syncBusy || session.syncSuspended || session.recoveryBusy) return;
+  async function run(fn, fail = (message) => alert('資料交換未完成：' + message), importProgress) {
+    if (session.syncBusy || session.syncSuspended || session.recoveryBusy)
+      return fail('正在同步或復原資料，請稍後再試');
+    if (!session.authController?.user?.uid) return fail('請重新登入 Firebase');
     if (document.activeElement?.closest('.card-editor-window')) document.activeElement.blur();
-    if (
-      !session.firebaseLibraryLoaded ||
-      session.layoutStorageKey !== session.firebaseLayoutKey ||
-      pendingCardSaves.size
-    )
-      return alert('請先載入 Firebase 並完成卡片儲存');
+    const cloudView = session.firebaseLibraryLoaded && session.layoutStorageKey === session.firebaseLayoutKey;
+    // Imports read a fresh authenticated snapshot, never the local map.
+    if (!cloudView && !importProgress) return fail('請在設定的資料管理重新載入 Firebase 卡片庫');
     const resume = suspendDataControls(els.app);
     bar.inert = frame.inert = true;
     session.syncSuspended = true;
@@ -75,9 +71,20 @@ export function bindExchange({
         if (uid !== session.authController.user?.uid || pendingCardSaves.size)
           throw Error('帳戶或儲存狀態已改變');
       };
-      reload = await fn(ref, key, guard);
+      if (pendingCardSaves.size) {
+        importProgress?.('等待卡片儲存');
+        const until = Date.now() + 8000;
+        while (pendingCardSaves.size) {
+          if ([...pendingCardSaves.values()].some((entry) => entry.failed))
+            throw Error('有卡片儲存失敗，請返回卡片地圖，開啟「備份與復原」處理本機草稿後重試。');
+          if (Date.now() >= until) throw Error('仍有 ' + pendingCardSaves.size + ' 張卡片儲存中，請稍後重試。');
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }
+      guard();
+      reload = await fn(ref, key, guard, cloudView);
     } catch (e) {
-      alert('資料交換未完成：' + e.message);
+      return fail(e.message || String(e), e.code);
     } finally {
       bar.inert = frame.inert = false;
       session.syncSuspended = false;
@@ -86,66 +93,97 @@ export function bindExchange({
     if (reload) await loadFirebaseCards();
   }
   // Only the embedded same-origin editor receives this capability. Never send credentials.
-  frame.submitCards = async (files) => {
+  frame.submitCards = async (files, report = () => {}) => {
     if (!studio.open || bar.inert) throw Error('請從正式系統開啟匯入編輯區');
-    let receipt;
-    await run(async (ref, key, guard) => {
-      const w = await unpack(structuredClone(files));
-      const before = (await ref.once('value')).val(),
-        change = plan(before, w.cards);
-      const summary =
-        '預檢 ' +
-        w.cards.length +
-        ' 張，新增 ' +
-        change.added.length +
-        ' 張，重複 ' +
-        change.duplicates.length +
-        ' 張，衝突略過 ' +
-        change.skipped.length +
-        ' 張 ' +
-        change.skipped.slice(0, 8).join('、');
-      const batchId = crypto.randomUUID();
-      const result = {
-        batchId,
-        added: change.added.map((c) => c.id),
-        duplicates: change.duplicates,
-        skipped: change.skipped,
-      };
-      if (!change.added.length) {
+    let receipt,
+      stage = '確認匯入條件';
+    function progress(step) {
+      stage = step;
+      report(step + '…');
+    }
+
+    await run(
+      async (ref, key, guard, cloudView) => {
+        progress('檢查卡片與附件');
+        const w = await unpack(structuredClone(files));
+        progress('讀取 Firebase 卡片庫');
+        const before = (await ref.once('value')).val();
+        progress('比對卡片');
+        const change = plan(before, w.cards);
+        const summary =
+          '預檢 ' +
+          w.cards.length +
+          ' 張，新增 ' +
+          change.added.length +
+          ' 張，重複 ' +
+          change.duplicates.length +
+          ' 張，衝突略過 ' +
+          change.skipped.length +
+          ' 張 ' +
+          change.skipped.slice(0, 8).join('、');
+        const batchId = crypto.randomUUID();
+        const result = {
+          batchId,
+          added: change.added.map((c) => c.id),
+          duplicates: change.duplicates,
+          skipped: change.skipped,
+        };
+        if (!change.added.length) {
+          receipt = result;
+          alert(summary);
+          return;
+        }
+        if (
+          !confirm(
+            summary +
+              (cloudView ? '' : '。目前地圖未載入雲端卡片庫，成功後將切換到 Firebase 地圖。') +
+              '。將在本機保存匯入前備份，並寫入 Firebase。繼續？',
+          )
+        )
+          return;
+        guard();
+        progress('保存本機備份');
+        const previous = await backup(key);
+        const fallback = [previous, previous?.fallback].find((v) => v && sameRecord(v.after, before));
+        await commitPlan(
+          ref,
+          change,
+          (record) =>
+            backup(key, {
+              ...record,
+              batchId,
+              fallback: fallback
+                ? { before: fallback.before, after: fallback.after, batchId: fallback.batchId }
+                : null,
+            }),
+          async () => {
+            const required = new Set(
+              change.added.flatMap((c) => imageRefs(c.body).map((m) => (m[2] || m[3]).replace(/^\.\.\//, ''))),
+            );
+            let uploaded = 0;
+            for (const [path, blob] of w.assets)
+              if (required.has(path)) {
+                guard();
+                progress('上傳圖片 ' + ++uploaded + ' / ' + w.assets.size + '（Storage 與附件索引）');
+                await attachments.put(blob);
+              }
+            guard();
+            progress('寫入 Firebase 卡片庫');
+          },
+        );
         receipt = result;
-        alert(summary);
-        return;
-      }
-      if (!confirm(summary + '。將在本機保存匯入前備份，並寫入 Firebase。繼續？')) return;
-      guard();
-      const previous = await backup(key);
-      const fallback = [previous, previous?.fallback].find((v) => v && sameRecord(v.after, before));
-      await commitPlan(
-        ref,
-        change,
-        (record) =>
-          backup(key, {
-            ...record,
-            batchId,
-            fallback: fallback
-              ? { before: fallback.before, after: fallback.after, batchId: fallback.batchId }
-              : null,
-          }),
-        async () => {
-          const required = new Set(
-            change.added.flatMap((c) => imageRefs(c.body).map((m) => (m[2] || m[3]).replace(/^\.\.\//, ''))),
-          );
-          for (const [path, blob] of w.assets)
-            if (required.has(path)) {
-              guard();
-              await attachments.put(blob);
-            }
-          guard();
-        },
-      );
-      receipt = result;
-      return true;
-    });
+        return true;
+      },
+      (message, code) => {
+        const hint = stage.startsWith('上傳圖片')
+          ? '請檢查 Storage 儲存桶與 attachments 索引權限，或先將含圖卡片退回編輯池。'
+          : /permission.denied/i.test(code || message)
+            ? '請核對卡片庫的讀取與交易權限。'
+            : '';
+        throw Error(stage + '失敗。' + hint + (code || message));
+      },
+      progress,
+    );
     return receipt;
   };
   document.getElementById('restoreNote').onclick = () =>

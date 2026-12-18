@@ -52,6 +52,28 @@ async function run() {
     await assertFails(object(owner).put(bytes, info));
     await assertFails(object(owner).delete());
     await assertFails(ref(owner).remove());
+    const moduleUrl = (name) =>
+      require('node:url').pathToFileURL(process.env.NOTE_REPO + '/assets/js/exchange/' + name + '.js');
+    const { plan, commitPlan, rollback } = await import(moduleUrl('plan'));
+    const { card } = await import(moduleUrl('schema'));
+    const cards = owner.database('http://127.0.0.1:19000?ns=demo-note-attachments-default-rtdb').ref('cards');
+    await cards.set({ 0: { id: 'a' }, 2: { id: 'c' } });
+    const before = (await cards.once('value')).val();
+    assert.ok(Array.isArray(before));
+    const change = plan(before, [card('# Test\n\n![image](../assets/' + hash + ')', 'new')]);
+    let saved;
+    await commitPlan(
+      cards,
+      change,
+      async (data) => {
+        saved = data;
+      },
+      () => repo.put(file),
+    );
+    assert.equal((await cards.child('new/id').once('value')).val(), 'new');
+    await rollback(cards, saved);
+    assert.deepEqual((await cards.once('value')).val(), before);
+    console.log('Import and rollback verified on localhost');
     console.log('Attachment rules verified on localhost');
   } finally {
     await env.cleanup();

@@ -121,7 +121,7 @@ async function run() {
       };
     });
     if (process.argv.includes('--v18')) {
-      await require('./v18.cjs')(page, errors);
+      await require('./v18.cjs')(page, errors, fixture);
       assert.deepEqual(errors, []);
       console.log('v1.8 integration passed');
       return;

@@ -157,18 +157,6 @@ button:disabled {
     min-height: 40vh;
   }
 }
-.map {
-  width: 92vw;
-  border: 0;
-  border-radius: 12px;
-}
-.map div {
-  height: 70vh;
-}
-.map select {
-  width: 60%;
-  margin-left: 1em;
-}
 [hidden] {
   display: none !important;
 }

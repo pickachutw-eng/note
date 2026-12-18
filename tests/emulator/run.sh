@@ -5,7 +5,13 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 run=$(mktemp -d)
 cd "$run"
 sed 's/REPLACE_WITH_OWNER_UID/owner/g' "$repo/rules/storage.rules.example" >storage.rules
-(echo '{"rules":';sed 's/REPLACE_WITH_OWNER_UID/owner/g' "$repo/rules/database.fragment.json";echo '}') >database.rules.json
+# Test-only card rules, never published.
+node - "$repo/rules/database.fragment.json" >database.rules.json <<'NODE'
+const rules = JSON.parse(require('fs').readFileSync(process.argv[2],'utf8').replaceAll('REPLACE_WITH_OWNER_UID','owner'));
+const owner = "auth != null && auth.uid == 'owner' && auth.token.email_verified == true";
+rules.cards = {'.read':owner,'.write':owner};
+console.log(JSON.stringify({rules}));
+NODE
 cat >firebase.json <<'JSON'
 {"database":{"rules":"database.rules.json"},"storage":{"rules":"storage.rules"},"emulators":{"database":{"host":"127.0.0.1","port":19000},"storage":{"host":"127.0.0.1","port":19199},"ui":{"enabled":false},"singleProjectMode":true}}
 JSON

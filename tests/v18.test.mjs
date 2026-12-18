@@ -275,3 +275,27 @@ test('image aliases and spaced paths resolve without rewriting original or code 
   assets.set('second/圖 例 (1).png', new Blob());
   assert.equal(locate(assets, '', '圖 例 (1).Png').issue, '配對衝突');
 });
+test('numeric Firebase snapshots preserve sparse keys through import and rollback', async () => {
+  const before = [{ id: 'a' }, null, { id: 'c' }];
+  const change = plan(before, [card('text', 'new'), card('duplicate', 'a')]);
+  assert.deepEqual(change.skipped, ['a']);
+  assert.deepEqual(Object.keys(change.after), ['0', '2', 'new']);
+  let value = before;
+  const ref = {
+    once: async () => ({ val: () => value }),
+    transaction: async (fn) => {
+      const next = fn(value);
+      if (next !== undefined) value = next;
+      return { committed: next !== undefined, snapshot: { val: () => value } };
+    },
+  };
+  await commitPlan(
+    ref,
+    change,
+    async () => {},
+    async () => {},
+  );
+  assert.equal(value[2].id, 'c');
+  await rollback(ref, change);
+  assert.deepEqual(value, before);
+});

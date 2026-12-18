@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict'),
   fs = require('node:fs'),
   JSZip = require('jszip');
-module.exports = async function (page, errors) {
+module.exports = async function (page, errors, fixture) {
   const png = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
     'base64',
@@ -100,27 +100,13 @@ module.exports = async function (page, errors) {
   await page.locator('#search').fill('圖例');
   assert.equal(await page.locator('nav button').count(), 1);
   await page.locator('#search').fill('');
-  await page.locator('#map').click();
-  assert.equal(await page.locator('.map circle').count(), 2);
-  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#map, #export').count(), 0);
   await page.locator('#title').fill('整編圖例');
   await page.locator('#save').click();
   await page.waitForFunction(() => document.querySelector('footer').textContent.includes('已保存'));
   await page.reload();
   await page.locator('#resume').click();
   await page.waitForFunction(() => document.querySelector('#title').value === '整編圖例');
-  const download = page.waitForEvent('download');
-  await page.locator('#export').click();
-  const buffer = fs.readFileSync(await (await download).path()),
-    out = await JSZip.loadAsync(buffer);
-  assert.equal(Object.keys(out.files).filter((k) => /^assets\/.+/.test(k)).length, 1);
-  const standard = { ...input, buffer };
-  await page.locator('#reset').click();
-  await page.locator('#files').setInputFiles(standard);
-  await page.locator('#body').waitFor();
-  assert.equal(await page.locator('#preview').isVisible(), false);
-  await page.locator('#mode').click();
-  await page.locator('#preview .note-image').first().waitFor();
   assert.equal(await page.evaluate(() => typeof window.firebase), 'undefined');
   await page.goto('http://localhost/index.html');
   await page.locator('#cardListResults tbody tr').first().waitFor();
@@ -129,6 +115,7 @@ module.exports = async function (page, errors) {
   await page.locator('#openSettingsBtn').click();
   await page.locator('[data-settings-tab="data"]').click();
   await page.getByRole('button', { name: '匯入編輯區' }).click();
+  assert.equal(await page.locator('.studio-bar > *').count(), 1);
   const studio = page.frameLocator('#studioFrame');
   const tab = (name) => studio.locator('#pools button').filter({ hasText: name });
   const action = (name) => studio.locator('#actions').getByText(name, { exact: true }).click();
@@ -164,6 +151,17 @@ module.exports = async function (page, errors) {
   await studio.locator('#send').click();
   await studio.locator('footer').filter({ hasText: '未完成匯入' }).waitFor();
   assert.equal(await page.evaluate(() => window.uploads), 0);
+  await tab('待匯入區 2').waitFor();
+  await page.evaluate(() => {
+    const storage = window.firebase.storage;
+    window.firebase.storage = () => {
+      window.firebase.storage = storage;
+      throw Object.assign(Error('blocked'), { code: 'storage/unauthorized' });
+    };
+  });
+  await studio.locator('#send').click();
+  await studio.locator('footer').filter({ hasText: 'storage/unauthorized' }).waitFor();
+  assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length), 2);
   await tab('待匯入區 2').waitFor();
   await studio.locator('#send').click();
   await tab('已匯入 2').waitFor();
@@ -201,11 +199,15 @@ module.exports = async function (page, errors) {
   const roundtrip = await JSZip.loadAsync(fs.readFileSync(await (await exported).path()));
   assert.equal(Object.keys(roundtrip.files).filter((k) => /^assets\/.+/.test(k)).length, 1);
   assert.equal(JSON.parse(await roundtrip.file('metadata/cards.json').async('text')).length, 4);
+  await page.evaluate(() => document.getElementById('restoreNote').click());
   await openStudio();
-  await page.locator('#restoreNote').click();
   await page.waitForFunction((id) => !window.library.cards[id], id);
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 2);
   await tab('待匯入區 2').waitFor();
+  await page.locator('#closeStudio').click();
+  await page.locator('#folderInput').setInputFiles(fixture);
+  await page.waitForFunction(() => document.querySelectorAll('g.node').length === 1);
+  await openStudio();
   await studio.locator('#reset').click();
   await studio.locator('#files').setInputFiles({
     name: 'new.md',

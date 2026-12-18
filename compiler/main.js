@@ -9,7 +9,6 @@ import {
   locate,
   typed,
 } from './media.js';
-import { showMap } from './map.js';
 import { restoreRelations, references } from './relations.js';
 import { collect, compile } from './import.js';
 import { createMarkdownRenderer } from '../assets/js/ui/markdown-renderer.js';
@@ -18,7 +17,7 @@ import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
 import { progress, types } from './progress.js';
 import { suggest } from './suggestions.js';
 import { applyReceipt, inPool, move, poolOf, pools, undoReceipt } from './pools.js';
-import { exportZip, unpack, pack } from '../assets/js/exchange/archive.js';
+import { unpack, pack } from '../assets/js/exchange/archive.js';
 let inputs = new Map();
 let pool = 'edit',
   busy = false;
@@ -263,7 +262,6 @@ async function load(e) {
   }
 }
 $('#files').onchange = $('#folder').onchange = load;
-$('#map').onclick = () => showMap(visible(), openCard);
 const history = new WeakMap();
 function stack(c) {
   if (!history.has(c)) history.set(c, { undo: [], redo: [] });
@@ -445,22 +443,6 @@ $('#tools').append(
     }
   }),
 );
-$('#export').onclick = async () => {
-  if (!workspace.cards.some((c) => poolOf(c) !== 'trash')) return;
-  if (workspace.conflicts.length || workspace.unresolved.length) {
-    if (!confirm('仍有重複版本或未配對連線。只匯出目前工作卡片，請保留原始檔。繼續？')) return;
-  }
-  const problems = workspace.cards.filter((c) => issues(c).length);
-  if (problems.length && !confirm(problems.length + ' 張卡片仍有異常。請保留來源並核對，繼續匯出？')) return;
-  const w = structuredClone(workspace);
-  w.cards = w.cards.filter((c) => poolOf(c) !== 'trash');
-  try {
-    await exportZip(prepared(w.cards), reader(w));
-    status('已產生標準 ZIP');
-  } catch (error) {
-    status(error.message);
-  }
-};
 function prepared(cards) {
   return cards.map((c) => ({ ...c, body: previewBody(c.body) }));
 }
@@ -498,7 +480,7 @@ $('#send').onclick = async () => {
     )
       return status('已取消，未匯入');
     const files = await pack(prepared(structuredClone(cards)), reader(workspace));
-    const result = await frame.submitCards(files);
+    const result = await frame.submitCards(files, status);
     if (!result) return status('未完成匯入，卡片仍留在待匯入區。');
     applyReceipt(workspace.cards, result);
     setPool('queue');

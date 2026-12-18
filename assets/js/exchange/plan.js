@@ -10,13 +10,14 @@ export function storedPositions(raw) {
   }
 }
 export function plan(before, cards) {
-  if (before !== null && (typeof before !== 'object' || Array.isArray(before) || before.cards))
-    throw Error('舊版巢狀或陣列卡片庫不支援直接寫入');
+  if (before !== null && (typeof before !== 'object' || before.cards))
+    throw Error('舊版巢狀卡片庫不支援直接寫入');
   const ids = new Map(),
     added = [],
     skipped = [],
     duplicates = [],
-    after = { ...before },
+    // Preserve numeric keys without inserting null placeholders from array snapshots.
+    after = Object.fromEntries(Object.entries(before || {}).filter(([, value]) => value != null)),
     positions = layout(cards);
   for (const [key, value] of Object.entries(after)) {
     const id = field(value?.rawContent || '', 'id') || value?.id || key;
@@ -67,7 +68,7 @@ export async function rollback(ref, record) {
   if (!record || !sameRecord((await ref.once('value')).val(), record.after))
     throw Error('卡片庫已變更或未提交，拒絕覆蓋');
   for (const [key, value] of Object.entries(record.before || {})) {
-    if (!sameRecord(record.after[key], value)) throw Error('備份不是純新增交易，拒絕復原');
+    if (value != null && !sameRecord(record.after[key], value)) throw Error('備份不是純新增交易，拒絕復原');
   }
   return compareWrite(ref, record.after, record.before);
 }
