@@ -32,14 +32,33 @@ export function bindImages(root, resolve, actions) {
       img.alt = el.firstChild.textContent;
       img.referrerPolicy = 'no-referrer';
       if (floating) {
-        const r = el.getBoundingClientRect();
-        img.style.left = Math.max(4, Math.min(r.left, innerWidth - 330)) + 'px';
-        img.style.top = (r.bottom + 245 < innerHeight ? r.bottom + 5 : Math.max(0, r.top - 245)) + 'px';
-        document.body.append(img);
-        preview = img;
+        const layer = document.createElement('div');
+        layer.className = 'attachment-float';
+        const status = document.createElement('span');
+        status.textContent = '載入圖片中…';
+        layer.append(status, img);
+        if (layer.showPopover) layer.popover = 'manual';
+        document.body.append(layer);
+        layer.showPopover?.();
+        preview = layer;
+        const position = () => {
+          if (!layer.isConnected) return;
+          const r = el.getBoundingClientRect();
+          const { width, height } = layer.getBoundingClientRect();
+          const left = Math.max(6, Math.min(r.left, innerWidth - width - 6));
+          const top = r.bottom + height + 12 <= innerHeight ? r.bottom + 6 : Math.max(6, r.top - height - 6);
+          layer.style.left = left + 'px';
+          layer.style.top = top + 'px';
+        };
+        const resize = new ResizeObserver(position);
+        resize.observe(layer);
+        position();
         const observer = new MutationObserver(() => {
-          if (!el.isConnected) leave();
-          if (!img.isConnected) observer.disconnect();
+          if (!el.isConnected && layer === preview) leave();
+          if (!layer.isConnected) {
+            observer.disconnect();
+            resize.disconnect();
+          }
         });
         observer.observe(document.body, { childList: true, subtree: true });
       } else {
@@ -47,10 +66,19 @@ export function bindImages(root, resolve, actions) {
         expanded = img;
         el.setAttribute('aria-expanded', 'true');
       }
-      img.onload = () => el.classList.remove('missing');
-      img.onerror = () => el.classList.add('missing');
+      const ready = () => {
+        if (!img.isConnected) return;
+        if (floating) img.parentElement.querySelector('span')?.remove();
+        el.classList.remove('missing');
+      };
+      img.onload = ready;
+      img.onerror = () => {
+        if (!img.isConnected) return;
+        el.classList.add('missing');
+        if (floating) img.parentElement.querySelector('span')?.remove();
+      };
       try {
-        const url = await resolve(path);
+        const url = await resolve(path, floating);
         if (img.isConnected) img.src = url;
       } catch (e) {
         if (!img.isConnected) return;
@@ -74,9 +102,8 @@ export function bindImages(root, resolve, actions) {
             canvas.title = '僅供預覽，未校驗原檔內容';
             img.replaceWith(canvas);
             img = canvas;
-            if (floating) preview = canvas;
-            else expanded = canvas;
-            el.classList.remove('missing');
+            if (!floating) expanded = canvas;
+            ready();
             return;
           } catch (error) {
             e = error;
@@ -101,10 +128,18 @@ export function bindImages(root, resolve, actions) {
         el.setAttribute('aria-expanded', 'false');
       } else show(false);
     }
-    el.addEventListener('pointerenter', (e) => {
-      if (e.pointerType === 'mouse' && !expanded && !preview) show(true);
+    function hover(e) {
+      if (e.pointerType === 'touch' || e.buttons || expanded || preview) return;
+      show(true);
+    }
+    el.addEventListener('pointerenter', hover);
+    el.addEventListener('pointermove', hover);
+    el.addEventListener('mouseenter', (e) => {
+      if (!e.sourceCapabilities?.firesTouchEvents) hover(e);
     });
     el.addEventListener('pointerleave', leave);
+    el.addEventListener('mouseleave', leave);
+    el.addEventListener('pointercancel', leave);
     el.addEventListener('click', toggle);
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') toggle(e);

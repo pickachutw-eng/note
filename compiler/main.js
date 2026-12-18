@@ -8,7 +8,7 @@ import {
   clearMedia,
   locate,
   typed,
-} from './media.js';
+} from './media.js?v=1.8.26';
 import { restoreRelations, references } from './relations.js';
 import { collect, compile } from './import.js';
 import { createMarkdownRenderer } from '../assets/js/ui/markdown-renderer.js';

@@ -3,7 +3,15 @@ const assert = require('node:assert/strict'),
   JSZip = require('jszip');
 module.exports = async function (page, errors, fixture) {
   const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+    await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 90;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#126756';
+      ctx.fillRect(0, 0, 160, 90);
+      return canvas.toDataURL().split(',')[1];
+    }),
     'base64',
   );
   await page.route('https://firebasestorage.googleapis.com/**', (route) =>
@@ -222,6 +230,7 @@ module.exports = async function (page, errors, fixture) {
     window.fetch = (url, options) => {
       if (String(url).startsWith('https://firebasestorage.googleapis.com/')) {
         if (options?.headers?.Authorization) return Promise.reject(new TypeError('Failed to fetch'));
+        window.mediaAttempts = (window.mediaAttempts || 0) + 1;
         if (window.blockMedia) return Promise.reject(new TypeError('Failed to fetch'));
         window.fallbackUsed = String(url).endsWith('token=test-only');
       }
@@ -231,6 +240,28 @@ module.exports = async function (page, errors, fixture) {
   await page.evaluate(() => {
     window.blockMedia = true;
   });
+  // Cold hover must work before any manual check, even when both fetches fail.
+  await images.first().hover();
+  const floating = page.locator('.attachment-float');
+  await floating.locator('canvas.image-hover').waitFor();
+  assert.equal(
+    await floating.evaluate((layer) => {
+      const r = layer.getBoundingClientRect();
+      return (
+        layer.matches(':popover-open') &&
+        r.width >= 160 &&
+        r.height >= 90 &&
+        r.left >= 0 &&
+        r.top >= 0 &&
+        r.right <= innerWidth &&
+        r.bottom <= innerHeight &&
+        getComputedStyle(layer).pointerEvents === 'none'
+      );
+    }),
+    true,
+  );
+  await page.mouse.move(1, 1);
+  await floating.waitFor({ state: 'detached' });
   await images.first().click({ button: 'right' });
   await page.getByText('檢查圖片', { exact: true }).click();
   const report = page.locator('dialog[open] pre');
@@ -239,8 +270,10 @@ module.exports = async function (page, errors, fixture) {
   assert.match(await report.innerText(), /Storage 檔案 · 符合/);
   assert.ok(!(await report.innerText()).includes('token'));
   await page.locator('dialog[open] button').filter({ hasText: '關閉' }).click();
+  const attempts = await page.evaluate(() => window.mediaAttempts);
   await images.first().hover();
   await page.locator('canvas.image-hover').waitFor();
+  assert.equal(await page.evaluate(() => window.mediaAttempts), attempts);
   await images.first().click();
   await editor.locator('canvas.image-open').waitFor();
   assert.equal(await page.evaluate(() => document.body.innerHTML.includes('token=test-only')), false);

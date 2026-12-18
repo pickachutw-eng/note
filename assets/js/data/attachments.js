@@ -56,6 +56,8 @@ export function createAttachments({ account, db, storage, bucket, canEdit }) {
       pending.delete(key);
     }
   }
+  // Keep only the most recent display-only image. Downloads still require verified bytes.
+  let lastPreview;
   async function read(path) {
     const hash = managed.exec(path)?.[1];
     if (!hash) throw Error('未知的圖片路徑');
@@ -112,6 +114,14 @@ export function createAttachments({ account, db, storage, bucket, canEdit }) {
             throw Error('瀏覽器無法顯示圖片，請檢查網路或檔案格式');
           }
           if (current().uid !== user.uid) throw Error('帳戶已變更');
+          if (lastPreview) clearTimeout(lastPreview.timer);
+          lastPreview = {
+            key,
+            image,
+            timer: setTimeout(() => {
+              lastPreview = null;
+            }, 30000),
+          };
           return image;
         };
         throw failure;
@@ -123,9 +133,20 @@ export function createAttachments({ account, db, storage, bucket, canEdit }) {
     if ((await sha256(blob)) !== hash || current().uid !== user.uid) throw Error('圖片完整性檢查失敗');
     return blob;
   }
-  async function resolve(path) {
+  async function resolve(path, displayOnly = false) {
     if (/^data:image\/(png|jpeg|gif|webp);base64,|^https?:\/\//i.test(path)) return path;
-    const key = current().uid + ':' + path;
+    const uid = current().uid;
+    const hash = managed.exec(path)?.[1];
+    if (displayOnly && hash && lastPreview?.key === 'attachments/' + uid + '/' + hash) {
+      const source = lastPreview.image;
+      const cached = Error('僅供預覽');
+      cached.preview = async () => {
+        if (current().uid !== uid) throw Error('帳戶已變更');
+        return source;
+      };
+      throw cached;
+    }
+    const key = uid + ':' + path;
     if (!cache.has(key)) {
       const result = read(path)
         .then((blob) => URL.createObjectURL(blob))
