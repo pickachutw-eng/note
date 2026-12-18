@@ -1,6 +1,6 @@
 import { imageRefs, imageMarkdown, sha256 } from '../assets/js/exchange/schema.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
-import { menu, bindImages } from '../assets/js/ui/attachments.js';
+import { filename, menu, bindImages } from '../assets/js/ui/attachments.js';
 import { uuid } from './import.js';
 import { validateImage } from '../assets/js/data/attachments.js';
 // Preserve source offsets for repair and removal, even for nonstandard exports.
@@ -101,16 +101,56 @@ export async function addImage(w, file) {
   w.assets.set(key, file);
   return imageMarkdown(file.name, '../' + key);
 }
+function localUrl(w, c, path) {
+  const result = locate(w.assets, c.path, path);
+  if (result.url) return result.url;
+  if (result.issue) throw Error(result.issue);
+  const file = w.assets.get(result.key);
+  validateImage(typed(file, result.key));
+  if (!cache.has(file)) cache.set(file, URL.createObjectURL(typed(file, result.key)));
+  return cache.get(file);
+}
+export function thumbnails(w, c) {
+  const links = refs(c.body);
+  const gallery = document.createElement('div');
+  if (!links.length) return document.createDocumentFragment();
+  gallery.className = 'thumbnails';
+  gallery.setAttribute('role', 'group');
+  gallery.setAttribute('aria-label', '圖片預覽');
+  for (const m of links) {
+    const path = m[2] || m[3];
+    const label = filename(path, m[1]);
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.setAttribute('aria-expanded', 'false');
+    const caption = document.createElement('span');
+    caption.textContent = label;
+    tile.title = label;
+    tile.append(caption);
+    const fail = (message) => {
+      tile.disabled = true;
+      tile.classList.add('issue');
+      tile.textContent = label + ' · ' + message;
+    };
+    try {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.onerror = () => fail('圖片無法顯示');
+      img.src = localUrl(w, c, path);
+      tile.prepend(img);
+      tile.onclick = () =>
+        tile.setAttribute('aria-expanded', String(tile.getAttribute('aria-expanded') !== 'true'));
+    } catch (error) {
+      fail(error.message);
+    }
+    gallery.append(tile);
+  }
+  return gallery;
+}
 export function bindMedia(root, w, c, change) {
-  const resolve = async (path) => {
-    const result = locate(w.assets, c.path, path);
-    if (result.url) return result.url;
-    if (result.issue) throw Error(result.issue);
-    const file = w.assets.get(result.key);
-    validateImage(typed(file, result.key));
-    if (!cache.has(file)) cache.set(file, URL.createObjectURL(typed(file, result.key)));
-    return cache.get(file);
-  };
+  const resolve = (path) => localUrl(w, c, path);
   const elements = [...root.querySelectorAll('.note-image')];
   for (const el of elements) {
     const problem = locate(w.assets, c.path, el.dataset.path).issue;

@@ -1,5 +1,6 @@
 import {
   mediaSummary,
+  thumbnails,
   previewBody,
   mediaIssues,
   bindMedia,
@@ -339,7 +340,16 @@ function attributes(c) {
   warning.textContent = issues(c).join(' · ');
   const summary = document.createElement('p');
   summary.textContent = mediaSummary(workspace, c);
-  props.replaceChildren(summary, c.id, document.createElement('br'), c.createdAt, type, groups, warning);
+  props.replaceChildren(
+    summary,
+    c.id,
+    document.createElement('br'),
+    c.createdAt,
+    type,
+    groups,
+    warning,
+    thumbnails(workspace, c),
+  );
 }
 $('#issues').onchange = filter;
 $('#save').onclick = async () => {

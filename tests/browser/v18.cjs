@@ -52,6 +52,19 @@ module.exports = async function (page, errors) {
     fs.writeFileSync(path.join(folder, 'images/圖 例.PNG'), png);
     await page.locator('#folder').setInputFiles(folder);
     await page.locator('#partial').waitFor();
+    const thumbs = page.locator('#props .thumbnails img');
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('#props .thumbnails img')].filter((img) => img.naturalWidth > 0)
+          .length === 2,
+    );
+    await thumbs.first().click();
+    assert.equal(await page.locator('.thumbnails button[aria-expanded=true]').count(), 1);
+    const source = await page.locator('#body').inputValue();
+    await page.locator('#body').fill('純文字');
+    assert.equal(await page.locator('.thumbnails').count(), 0);
+    await page.locator('#body').fill(source);
+    assert.equal(await thumbs.count(), 2);
     await page.locator('#mode').click();
     assert.match(await page.locator('#props').innerText(), /已配對 2/);
     await page.locator('.note-image').first().click();
@@ -71,6 +84,7 @@ module.exports = async function (page, errors) {
   await page.locator('#preview .note-image').first().waitFor();
   assert.equal(await page.locator('nav button').count(), 2);
   assert.equal(await page.locator('#links button').count(), 1);
+  assert.equal(await page.locator('.thumbnails button:disabled').count(), 1);
   await page.locator('#issues').selectOption('缺少圖片');
   assert.equal(await page.locator('nav button').count(), 1);
   await page.locator('#preview .note-image.missing').click({ button: 'right' });
@@ -78,7 +92,11 @@ module.exports = async function (page, errors) {
   await page.getByText('重新配對', { exact: true }).click();
   await (await choose).setFiles({ name: 'fixed.png', mimeType: 'image/png', buffer: png });
   await page.locator('#preview .note-image.missing').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.thumbnails img').count(), 2);
   await page.locator('#issues').selectOption('');
+  await page.locator('nav button').last().click();
+  assert.equal(await page.locator('.thumbnails').count(), 0);
+  await page.locator('nav button').first().click();
   await page.locator('#search').fill('圖例');
   assert.equal(await page.locator('nav button').count(), 1);
   await page.locator('#search').fill('');
