@@ -1,7 +1,8 @@
 import { cleanGroupPath, customColor, groupColor } from './group-colors.js';
 import { state } from '../state.js';
-import { hasPosition } from './graph-model.js';
+import { hasPosition, visibleGroupEntries } from './graph-model.js';
 export function createSpatialGroups({
+  getVisiblePreviewId,
   parseMetaValue,
   session,
   updateDetailField,
@@ -67,6 +68,15 @@ export function createSpatialGroups({
   // Build once per graph render, including off-screen nodes. The map, local
   // view, group outlines and minimap all use this same set of colors.
   let activeOverrides = new Map();
+  let drawCurrentGroups;
+  function refreshPreviewGroup() {
+    if (!state.activeNodes.length) {
+      drawCurrentGroups = null;
+      state.gGroups?.selectAll('g.spatial-group').remove();
+      return;
+    }
+    if (state.currentMode === 'global') drawCurrentGroups?.();
+  }
   function prepareGroups() {
     const index = buildGroupIndex();
     const overrides = palette(index);
@@ -76,7 +86,21 @@ export function createSpatialGroups({
       if (!colors.has(key)) colors.set(key, groupColor(key, overrides));
       return colors.get(key);
     }
-    return { colorFor, draw: (nodes) => renderSpatialGroups(nodes, index, colorFor) };
+    // Keep visible members indexed while hovering. Switching previews only
+    // updates the group layer, without laying out or rebinding the graph.
+    const buckets = new Map();
+    for (const node of state.activeNodes) {
+      const key = cardGroupPaths(node)[0];
+      if (!key || !hasPosition(node) || index.get(key)?.owner?.visible === false) continue;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(node);
+    }
+    function draw() {
+      const entries = visibleGroupEntries(buckets, state.currentMode, state.nodeMap.get(getVisiblePreviewId()));
+      renderSpatialGroups(entries, index, colorFor, draw);
+    }
+    drawCurrentGroups = draw;
+    return { colorFor, draw };
   }
 
   const groupConfigCache = new WeakMap();
@@ -204,15 +228,8 @@ export function createSpatialGroups({
     return Math.ceil(measure.measureText(key).width) + 26;
   }
 
-  function renderSpatialGroups(nodes, index, colorFor) {
-    const buckets = new Map();
-    for (const n of nodes) {
-      const key = cardGroupPaths(n)[0];
-      if (!key || !hasPosition(n) || index.get(key)?.owner?.visible === false) continue;
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key).push(n);
-    }
-    const groups = [...buckets].map(([key, members]) => {
+  function renderSpatialGroups(entries, index, colorFor, draw) {
+    const groups = entries.map(([key, members]) => {
       const x = d3.min(members, (n) => n.x - layoutRadius(n)) - 24;
       const y = d3.min(members, (n) => n.y - layoutRadius(n)) - 38;
       return {
@@ -269,7 +286,7 @@ export function createSpatialGroups({
               n.y += event.dy;
             }
             state.gNodes.selectAll('g.node').attr('transform', (n) => 'translate(' + n.x + ',' + n.y + ')');
-            renderSpatialGroups(nodes, index, colorFor);
+            draw();
           })
           .on('end', (event, d) => {
             saveLayout(index.get(d.key)?.primary || []);
@@ -277,5 +294,5 @@ export function createSpatialGroups({
           }),
       );
   }
-  return { cardGroupPaths, writeGroupPaths, prepareGroups };
+  return { cardGroupPaths, writeGroupPaths, prepareGroups, refreshPreviewGroup };
 }

@@ -36,6 +36,27 @@ module.exports = async function colors(page) {
   assert.equal(original.five.color, '#939393');
   assert.equal(original.six.color, '#719d80');
   assert.equal(await page.evaluate(() => window.writes.length), 0);
+  const frames = () => page.locator('g.spatial-group text').allTextContents();
+  const hover = async (title, ...expected) => {
+    await page.locator('g.node').filter({hasText:title}).locator('.node-shape').hover();
+    await page.waitForFunction(t => document.querySelector('.map-preview-title')?.textContent === t, title);
+    assert.deepEqual(await frames(), expected);
+  };
+  assert.deepEqual(await frames(), []);
+  await hover('信念', root);
+  await hover('何謂知識', branch);
+  await hover('新卡');
+  await hover('證據', leaf);
+  const bar = page.locator('#mapPreviewBar');
+  await bar.getByTitle('上一張預覽').click();
+  assert.deepEqual(await frames(), []);
+  await bar.getByTitle('下一張預覽').click();
+  assert.deepEqual(await frames(), [leaf]);
+  await bar.getByTitle('收合').click();
+  assert.deepEqual(await frames(), []);
+  await page.locator('#mapPreviewToggle').click();
+  assert.deepEqual(await frames(), [leaf]);
+  assert.deepEqual(await nodes(), original);
   const dialog = page.locator('dialog.spatial-group-dialog');
   async function change(scope, color) {
     const label = page.locator('.spatial-group text').filter({hasText:'證成'});
@@ -65,6 +86,7 @@ module.exports = async function colors(page) {
   });
   await closeList();
   assert.deepEqual(await nodes(), recolored);
+  assert.deepEqual(await frames(), [leaf]);
   await change(branch);
   assert.notEqual((await nodes()).two.color, '#b172cc');
   await change(root);
@@ -82,15 +104,20 @@ module.exports = async function colors(page) {
   await page.locator('g.node .type-question.node-shape').click();
   await page.evaluate(() => document.getElementById('graphModeSwitch').click());
   await page.waitForFunction(async () => (await import('/assets/js/state.js')).state.currentMode === 'local');
+  assert.ok((await frames()).length > 1);
   assert.equal((await nodes()).two.color, original.two.color);
   await page.evaluate(() => document.getElementById('graphModeSwitch').click());
+  assert.deepEqual(await frames(), [branch]);
   await page.locator('[data-editor-id=yamlToggleBtn]').click();
   const field = page.locator('input[data-field=groups]');
   await field.fill('科學與技術／人工智慧；思想與知識/知識論');
   await field.blur();
+  assert.deepEqual(await frames(), ['科學與技術/人工智慧']);
+  assert.deepEqual(await page.locator('g.spatial-group').evaluate(g => g.__data__.members.map(n => n.id).sort()), ['six','two']);
   assert.equal((await nodes()).two.color, original.six.color);
   await field.fill('');
   await field.blur();
+  assert.deepEqual(await frames(), []);
   assert.equal((await nodes()).two.color, original.five.color);
   await page.waitForFunction(() => window.library.cards.two.rawContent.includes('groups: []'));
   assert.equal(await page.evaluate(() => window.library.cards.two.domain), '舊領域');

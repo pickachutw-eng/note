@@ -1,4 +1,4 @@
-export function createWorkspaceController({state,els,createRenderCache,renderMarkdown,canSync,sharedWorkspace,extractFirstMarkdownH1,editableBody,getTypeLabelByKey,parseMetaValue,bindRenderedCardLinks,handleResize,createWindowManager,mountCardEditor,renderPreviewView,renderWorkspaceView,getLayoutStorageKey,getMetadataSync}) {
+export function createWorkspaceController({state,els,createRenderCache,renderMarkdown,canSync,sharedWorkspace,extractFirstMarkdownH1,editableBody,getTypeLabelByKey,parseMetaValue,bindRenderedCardLinks,handleResize,createWindowManager,mountCardEditor,renderPreviewView,refreshPreviewGroup=()=>{},renderWorkspaceView,getLayoutStorageKey,getMetadataSync}) {
 let workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};
 let workspaceBar,workspaceMenu,workspaceToggle,windowManager;
 let previewId=null,previewTimer=null,previewFrame=null,restoringWorkspace=false;
@@ -32,7 +32,10 @@ function restoreWorkspace(override=null){
     previewId=null;
     if(state.nodeMap.has(desired)){workspace.active=desired;state.selectedNodeId=desired;}
     if(state.nodeMap.has(desiredPreview))renderCardPreview(desiredPreview,true,false);
-    else if(!state.nodeMap.has(workspace.active)){workspace.active=null;state.selectedNodeId=null;}
+    else {
+      refreshPreviewGroup();
+      if(!state.nodeMap.has(workspace.active)){workspace.active=null;state.selectedNodeId=null;}
+    }
   }finally{restoringWorkspace=false;renderWorkspace();persistWorkspace();}
 }
 function recordWorkspaceEdit(id){
@@ -55,6 +58,7 @@ function renderCardPreview(id,force=false,remember=true){
   const same=previewId===id,scroll=els.detailPanel.scrollTop;previewId=id;workspace.preview=id;persistWorkspace();
   const raw=node.rawContent||'',title=extractFirstMarkdownH1(raw)||node.title||id;
   previewSignature=getPreviewSignature(node);
+  if(!same)refreshPreviewGroup();
   renderPreviewView({els,state,node,id,raw,title,previewCache,editableBody,getTypeLabelByKey,parseMetaValue,selectNode,bindRenderedCardLinks,same,scroll});renderWorkspace();
 }
 function renderWorkspace(){return renderWorkspaceView({workspaceBar,workspaceMenu,workspace,state,windowManager,navigateWorkspace,setWorkspaceCollapsed,renderCardPreview});}
@@ -65,7 +69,7 @@ function navigateWorkspace(delta){
 function setWorkspaceCollapsed(collapsed){
   els.detailPanel.hidden=collapsed;workspaceBar.hidden=collapsed;workspaceMenu.hidden=true;workspaceToggle.hidden=!collapsed;
   if(els.columnResizer)els.columnResizer.hidden=collapsed;
-  els.app.classList.toggle('workspace-collapsed',collapsed);handleResize();
+  els.app.classList.toggle('workspace-collapsed',collapsed);handleResize();refreshPreviewGroup();
 }
 function initWorkspace(){
   workspaceBar=document.getElementById('mapPreviewBar');workspaceMenu=document.getElementById('mapPreviewMenu');workspaceToggle=document.getElementById('mapPreviewToggle');
@@ -84,7 +88,7 @@ function selectNode(nodeId,openModal=false,fromHistory=false){
   windowManager.open(nodeId);persistWorkspace();
 }
 function cleanupDetail(){
-  clearTimeout(previewTimer);previewTimer=null;previewId=null;previewSignature=null;previewCache.clear();
+  clearTimeout(previewTimer);previewTimer=null;previewId=null;previewSignature=null;previewCache.clear();refreshPreviewGroup();
   if(previewFrame!==null){cancelAnimationFrame(previewFrame);previewFrame=null;}
   const was=restoringWorkspace;restoringWorkspace=true;
   try{windowManager?.closeAll();}finally{restoringWorkspace=was;}
@@ -93,5 +97,5 @@ function cleanupDetail(){
 function renderDetail(nodeId){if(!state.nodeMap.has(nodeId))return;windowManager?.refreshTitle(nodeId);if(previewId===nodeId)queuePreviewRefresh();}
 
 
-return {getPreviewSignature,refreshOpenEditors,workspaceKey,persistWorkspace,restoreWorkspace,recordWorkspaceEdit,queuePreviewRefresh,renderCardPreview,renderWorkspace,navigateWorkspace,setWorkspaceCollapsed,initWorkspace,selectNode,cleanupDetail,renderDetail,get workspace(){return workspace;},get windowManager(){return windowManager;},get previewId(){return previewId;},get previewTimer(){return previewTimer;},get previewCache(){return previewCache;},get editorViews(){return editorViews;},get editorContextJump(){return editorContextJump;},set workspace(value){workspace=value;},set previewId(value){previewId=value;},set previewTimer(value){previewTimer=value;}};
+return {getPreviewSignature,refreshOpenEditors,workspaceKey,persistWorkspace,restoreWorkspace,recordWorkspaceEdit,queuePreviewRefresh,renderCardPreview,renderWorkspace,navigateWorkspace,setWorkspaceCollapsed,initWorkspace,selectNode,cleanupDetail,renderDetail,get workspace(){return workspace;},get windowManager(){return windowManager;},get previewId(){return previewId;},get previewTimer(){return previewTimer;},get previewCache(){return previewCache;},get editorViews(){return editorViews;},get editorContextJump(){return editorContextJump;},set workspace(value){workspace=value;},set previewId(value){previewId=value;refreshPreviewGroup();},set previewTimer(value){previewTimer=value;}};
 }

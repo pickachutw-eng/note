@@ -112,7 +112,8 @@ const {
   getWorkspaceController,
   renderCardPreview,
 });
-const { cardGroupPaths, writeGroupPaths, prepareGroups } = createSpatialGroups({
+const { cardGroupPaths, writeGroupPaths, prepareGroups, refreshPreviewGroup } = createSpatialGroups({
+  getVisiblePreviewId: () => els.detailPanel.hidden ? null : getWorkspaceController().previewId,
   parseMetaValue,
   session,
   updateDetailField: (...args) => updateDetailField(...args),
@@ -278,6 +279,7 @@ function getWorkspaceController() {
     createWindowManager,
     mountCardEditor,
     renderPreviewView,
+    refreshPreviewGroup,
     renderWorkspaceView,
     getLayoutStorageKey: () => session.layoutStorageKey,
     getMetadataSync: () => session.metadataSync,
