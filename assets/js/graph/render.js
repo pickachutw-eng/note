@@ -1,4 +1,8 @@
-export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,resolveLinksToActiveNodes,buildDisplayLinks,getLinkEndpoints,getArrowPoints,renderSpatialGroups,graphSelection,saveLayout,renderGraph,getNodeSymbolPath,getNodeRadius,nodeIsHighlighted,getNodeColor,getNodeOpacity,getNodeStrokeWidth,refreshGraphSelection,selectNode,showTooltip,hideTooltip,truncateLabel,updateMinimapViewport}) {
+import { createElasticDrag } from './elastic-layout.js';
+
+const activeDrags = new WeakMap();
+export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,resolveLinksToActiveNodes,buildDisplayLinks,getLinkEndpoints,getArrowPoints,renderSpatialGroups,graphSelection,saveLayout,renderGraph,layoutRadius,getNodeSymbolPath,getNodeRadius,nodeIsHighlighted,getNodeColor,getNodeOpacity,getNodeStrokeWidth,refreshGraphSelection,selectNode,showTooltip,hideTooltip,truncateLabel,updateMinimapViewport}) {
+      activeDrags.get(state)?.finish();
       const nodes = state.activeNodes;
       const links = state.activeLinks;
       const activeNodeMap = new Map(nodes.map(n => [n.id, n]));
@@ -31,9 +35,10 @@ export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,re
         });
 
       let dragFrame = 0;
-      const movedNodes = new Set();
-      const flushDrag = () => {
-        dragFrame = 0;
+      let session = null;
+      let settling = 0;
+      const updateDragGeometry = (ids) => {
+        const movedNodes = new Set(ids);
         const incident = d => movedNodes.has(sourceId(d)) || movedNodes.has(targetId(d));
         nodeSel.filter(d => movedNodes.has(d.id)).attr('transform', d => `translate(${d.x},${d.y})`);
         linkSel.filter(incident).each(function(d) {
@@ -42,24 +47,45 @@ export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,re
         });
         arrowSel.filter(incident).attr('points', getArrowPoints);
         renderSpatialGroups(nodes);
-        movedNodes.clear();
       };
-      let dragGroup = [];
+      const finish = () => {
+        if (dragFrame) cancelAnimationFrame(dragFrame);
+        dragFrame = 0;
+        if (!session) return;
+        const changed = session.changed().filter(n => state.nodeMap.get(n.id) === n);
+        session = null; settling = 0;
+        activeDrags.delete(state);
+        if (changed.length) saveLayout(changed);
+      };
+      const animate = () => {
+        dragFrame = 0;
+        if (!session) return;
+        updateDragGeometry(session.step());
+        if (settling > 0 && --settling === 0) {
+          finish();
+          renderGraph();
+        } else if (session.moved) {
+          dragFrame = requestAnimationFrame(animate);
+        }
+      };
       nodeSel.call(d3.drag()
         .on('start', (event,node) => {
-          dragGroup=(graphSelection.has(node.id)?state.activeNodes.filter(n=>graphSelection.has(n.id)):[node]).map(n=>({node:n,x:n.x,y:n.y}));
+          finish();
+          const roots = graphSelection.has(node.id)
+            ? nodes.filter(n => graphSelection.has(n.id)) : [node];
+          session = createElasticDrag({ nodes, roots, radius: layoutRadius });
+          activeDrags.set(state, { finish });
         })
-        .on('drag', (event, node) => {
-          for(const item of dragGroup){item.node.x+=event.dx;item.node.y+=event.dy;movedNodes.add(item.node.id);}
-
-          if (!dragFrame) dragFrame = requestAnimationFrame(flushDrag);
+        .on('drag', (event) => {
+          if (!session) return;
+          session.translate(event.dx, event.dy);
+          if (!dragFrame && session.moved) dragFrame = requestAnimationFrame(animate);
         })
-        .on('end', (event,node) => {
-          if (dragFrame) cancelAnimationFrame(dragFrame);
-          flushDrag();
-          if(dragGroup.some(p=>p.x!==p.node.x||p.y!==p.node.y)) {
-            saveLayout(dragGroup.map(p=>p.node));renderGraph();
-          }
+        .on('end', () => {
+          if (!session) return;
+          if (!session.moved) { finish(); return; }
+          settling = session.settleFrames;
+          if (!dragFrame) dragFrame = requestAnimationFrame(animate);
         }));
 
       nodeSel.select('.node-shape')
