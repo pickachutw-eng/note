@@ -1,3 +1,4 @@
+import { createElasticDrag } from './elastic-layout.js';
 import { cleanGroupPath, customColor, groupColor } from './group-colors.js';
 import { state } from '../state.js';
 import { hasPosition, visibleGroupEntries } from './graph-model.js';
@@ -10,6 +11,8 @@ export function createSpatialGroups({
   scheduleFirebaseCardSave,
   renderGraph,
   layoutRadius,
+  updateGraphGeometry,
+  layoutDomain,
   saveLayout,
 }) {
   // Domain and folder are legacy metadata, never implicit group assignments.
@@ -78,6 +81,7 @@ export function createSpatialGroups({
     if (state.currentMode === 'global') drawCurrentGroups?.();
   }
   function prepareGroups() {
+    finishGroupDrag();
     const index = buildGroupIndex();
     const overrides = palette(index);
     activeOverrides = overrides;
@@ -228,6 +232,15 @@ export function createSpatialGroups({
     return Math.ceil(measure.measureText(key).width) + 26;
   }
 
+  let groupDrag = null, groupFrame = 0;
+  function finishGroupDrag() {
+    if (groupFrame) cancelAnimationFrame(groupFrame);
+    groupFrame=0;
+    if (!groupDrag) return;
+    const changed=groupDrag.changed().filter(n=>state.nodeMap.get(n.id)===n);
+    groupDrag=null;
+    if(changed.length)saveLayout(changed);
+  }
   function renderSpatialGroups(entries, index, colorFor, draw) {
     const groups = entries.map(([key, members]) => {
       const x = d3.min(members, (n) => n.x - layoutRadius(n)) - 24;
@@ -280,17 +293,31 @@ export function createSpatialGroups({
       .call(
         d3
           .drag()
-          .on('drag', (event, d) => {
-            for (const n of index.get(d.key)?.primary || []) {
-              n.x += event.dx;
-              n.y += event.dy;
-            }
-            state.gNodes.selectAll('g.node').attr('transform', (n) => 'translate(' + n.x + ',' + n.y + ')');
+          .on('start', (event,d) => {
+            finishGroupDrag();
+            const roots = (index.get(d.key)?.primary || []).filter(hasPosition);
+            const nodes = [...new Set([...state.activeNodes,...roots])];
+            groupDrag = createElasticDrag({ nodes, roots, radius:layoutRadius, groupPaths:cardGroupPaths, domainFor:layoutDomain });
+          })
+          .on('drag', (event) => {
+            if(!groupDrag)return;
+            groupDrag.translate(event.dx,event.dy);
+            groupDrag.step();
+            updateGraphGeometry();
             draw();
           })
-          .on('end', (event, d) => {
-            saveLayout(index.get(d.key)?.primary || []);
-            renderGraph();
+          .on('end', () => {
+            if(!groupDrag)return;
+            if(!groupDrag.moved){finishGroupDrag();return;}
+            let remaining=groupDrag.settleFrames;
+            const settle=()=>{
+              groupFrame=0;
+              if(!groupDrag)return;
+              groupDrag.step();updateGraphGeometry();draw();
+              if(--remaining>0)groupFrame=requestAnimationFrame(settle);
+              else {finishGroupDrag();renderGraph();}
+            };
+            groupFrame=requestAnimationFrame(settle);
           }),
       );
   }
