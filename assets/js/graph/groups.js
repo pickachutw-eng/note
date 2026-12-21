@@ -75,6 +75,8 @@ export function createSpatialGroups({
   }
   function editSpatialGroup(path, selected = []) {
     if (session.recoveryBusy) return;
+    if (!session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey)
+      return alert('請先載入 Firebase 卡片庫再編輯群組。本機預覽為唯讀。');
     const dialog = document.createElement('dialog');
     dialog.className = 'recovery-dialog spatial-group-dialog';
     const heading = document.createElement('h3');

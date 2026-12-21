@@ -1,4 +1,5 @@
-import {editImages,snapshot,attachmentHTML} from './attachments.js';
+import {editImages,bindImages as bindPreviewImages,snapshot,attachmentHTML} from './attachments.js';
+import { cardReference } from '../core/card-index.js';
 import {bindEditorWebLinks} from './web-links.js';
 import {renderEditorMarkup} from './editor-markup.js';
 import {bindEditorTitle,rankMentionCards} from './editor-events.js';
@@ -19,6 +20,17 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
 
   const contentInput = root.querySelector('[data-editor-id="detailContentInput"]');
   const contentPreview = root.querySelector('[data-editor-id="detailContentPreview"]');
+  if (node.localPreview) {
+    const notice = document.createElement('small');
+    notice.textContent = '本機唯讀預覽 · 如需修改，請使用匯入編輯區';
+    root.prepend(notice);
+    h1TitleInput.readOnly = true;
+    h1TitleInput.title = '本機唯讀預覽';
+    contentInput.readOnly = true;
+    root.querySelectorAll('.detail-field-input').forEach((el) => { el.disabled = true; });
+    root.querySelectorAll('[data-editor-id="detailDangerZone"], [data-editor-id="bodyUndo"], [data-editor-id="bodyRedo"]')
+      .forEach((el) => { el.hidden = true; });
+  }
   const contentEditorPanel = root.querySelector('[data-editor-id="detailContentEditorPanel"]');
   let lastEditorHtml=snapshot(contentPreview);
   let savedBody=editableBody(raw,displayH1Title),sourceMode=false,composing=false;
@@ -54,7 +66,7 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
   redoBtn.addEventListener('click',()=>travelHistory(true));
 
   const syncWysiwygToMarkdown = (kind='edit') => {
-    if(signal.aborted||sourceMode||composing)return;
+    if(node.localPreview||signal.aborted||sourceMode||composing)return;
     if(!contentInput||!contentPreview||snapshot(contentPreview)===lastEditorHtml)return;
     lastEditorHtml=snapshot(contentPreview);
     const markdown=editorToMarkdown(contentPreview);
@@ -116,11 +128,14 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
     sel.removeAllRanges();
     sel.addRange(savedWysiwygRange);
   };
-  // 點選卡片後，內容區直接處於可編輯狀態；不再區分「編輯／完成」按鈕。
-  const bindImages=editImages(contentPreview,attachments,escapeHtml,()=>syncWysiwygToMarkdown('image'));
+  // Local previews allow reading attachments without mounting upload or editing actions.
+  const bindImages = node.localPreview
+    ? () => bindPreviewImages(contentPreview, attachments.resolve)
+    : editImages(contentPreview,attachments,escapeHtml,()=>syncWysiwygToMarkdown('image'));
   if (contentPreview) {
     if (contentPreview.querySelector('.empty')) contentPreview.innerHTML = '<p></p>';
-    contentPreview.setAttribute('contenteditable','true');
+    contentPreview.setAttribute('contenteditable', node.localPreview ? 'false' : 'true');
+    if (node.localPreview) bindImages();
     contentPreview.classList.add('wysiwyg-editing');
     bindRenderedCardLinks(contentPreview);
     bindEditorWebLinks(contentPreview);
@@ -128,7 +143,7 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
   }
   const modeBtn=root.querySelector('[data-editor-id="markdownMode"]');
   function saveSource(kind='edit'){
-    if(!sourceMode||signal.aborted||composing||contentInput.value===savedBody)return;
+    if(node.localPreview||!sourceMode||signal.aborted||composing||contentInput.value===savedBody)return;
     rememberBody(kind);savedBody=contentInput.value;updateDetailField(currentNodeId,'content',savedBody);
   }
   function loadRich(){
@@ -184,7 +199,7 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
     document.body.append(dialog);draw();dialog.showModal();input.focus();
   }
   contentPreview.addEventListener('keydown',e=>{
-    if(e.isComposing||composing)return;
+    if(node.localPreview||e.isComposing||composing)return;
     const sel=window.getSelection();
     if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='p'){
       e.preventDefault();e.stopPropagation();openEditorCommands();
@@ -365,9 +380,11 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
     link.className = 'internal-card-link';
     link.setAttribute('role', 'button');
     link.setAttribute('tabindex', '0');
-    link.setAttribute('data-target', title);
+    link.setAttribute('data-target', card.id);
+    link.dataset.mdSource = cardReference(card.id, title);
     link.setAttribute('contenteditable', 'false');
     link.textContent = `[${title}]`;
+    link.dataset.renderedText = link.textContent;
     const space = document.createTextNode('\u00a0');
     mentionRange.insertNode(space);
     mentionRange.insertNode(link);

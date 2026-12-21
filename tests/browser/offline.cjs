@@ -20,7 +20,7 @@ async function run() {
       if (message.type() === 'error') errors.push(message.text());
     });
     page.on('dialog', async (dialog) => {
-      if (dialog.type() === 'alert' && !/^(已匯出 2 張|卡片已移至垃圾桶|已匯入|預檢)/.test(dialog.message()))
+      if (dialog.type() === 'alert' && !/^(已匯出 (?:2|4) 張|卡片已移至垃圾桶|已匯入|預檢)/.test(dialog.message()))
         errors.push(dialog.message());
       await dialog.accept(dialog.type() === 'prompt' ? 'renamed.png' : undefined);
     });
@@ -120,6 +120,12 @@ async function run() {
         database: () => ({ ref }),
       };
     });
+    if (process.argv.includes('--reliability')) {
+      await require('./reliability.cjs')(page, fixture);
+      assert.deepEqual(errors, []);
+      console.log('Reliability regression passed');
+      return;
+    }
     if (process.argv.includes('--v18')) {
       await require('./v18.cjs')(page, errors, fixture);
       assert.deepEqual(errors, []);

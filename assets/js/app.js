@@ -467,7 +467,7 @@ function closeSidebar() {
 }
 initGraph();
 bindEvents();
-bindExchange({ session, attachments, getFirebaseDatabase, pendingCardSaves, loadFirebaseCards });
+bindExchange({ session, attachments, getFirebaseDatabase, pendingCardSaves, loadFirebaseCards, normalizeFirebaseCards });
 initSaveStatus();
 initRecoveryDialog();
 initWorkspace();

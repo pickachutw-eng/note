@@ -1,5 +1,15 @@
 import { normalizeLinkKey, dedupeLinks, sourceId, targetId, buildAliasIndex } from './card-index.js';
 
+// A card may use both a legacy title and an ID for the same destination.
+function destinations(card, nodes, aliases) {
+  const result = new Set();
+  for (const value of card.links || []) {
+    const id = nodes.has(value) ? value : aliases.get(normalizeLinkKey(value));
+    if (id && id !== card.id && nodes.has(id)) result.add(id);
+  }
+  return [...result];
+}
+
 export function rebuildLinkState(state, aliasToId) {
       state.nodes.forEach(card => {
         card.neighbors = new Set();
@@ -8,12 +18,9 @@ export function rebuildLinkState(state, aliasToId) {
         card.citeCount = 0;
       });
 
-      const cardIdSet = new Set(state.nodes.map(card => card.id));
       const links = [];
       state.nodes.forEach(card => {
-        (card.links || []).forEach(targetTitle => {
-          const targetId = aliasToId.get(normalizeLinkKey(targetTitle));
-          if (!targetId || !cardIdSet.has(targetId) || targetId === card.id) return;
+        destinations(card, state.nodeMap, aliasToId).forEach(targetId => {
           links.push({ source: card.id, target: targetId, kind: 'internal' });
           card.neighbors.add(targetId);
           card.outgoing.push(targetId);
@@ -32,8 +39,7 @@ export function rebuildLinkState(state, aliasToId) {
 
 export function updateOutgoingLinks(state, aliasToId, card) {
       const old = new Set(card.outgoing || []);
-      const outgoing = (card.links || []).map(value => aliasToId.get(normalizeLinkKey(value)))
-        .filter(id => id && id !== card.id && state.nodeMap.has(id));
+      const outgoing = destinations(card, state.nodeMap, aliasToId);
       const affected = new Set([...old,...outgoing]);
       card.outgoing = outgoing;
       for (const id of affected) {
@@ -54,14 +60,11 @@ export function updateOutgoingLinks(state, aliasToId, card) {
 export function buildInitialLinks(rawCards) {
   const aliasToId = buildAliasIndex(rawCards);
 
-  const cardIdSet = new Set(rawCards.map(c => c.id));
   const nodeMap = new Map(rawCards.map(c => [c.id, c]));
   const links = [];
 
   rawCards.forEach(card => {
-    card.links.forEach(targetTitle => {
-      const targetId = aliasToId.get(normalizeLinkKey(targetTitle));
-      if (!targetId || !cardIdSet.has(targetId) || targetId === card.id) return;
+    destinations(card, nodeMap, aliasToId).forEach(targetId => {
       links.push({ source: card.id, target: targetId, kind: 'internal' });
       nodeMap.get(card.id).neighbors.add(targetId);
       nodeMap.get(card.id).outgoing.add(targetId);

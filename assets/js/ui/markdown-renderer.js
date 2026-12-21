@@ -1,3 +1,4 @@
+import { markdownTarget } from '../core/card-index.js';
 import {images} from '../exchange/schema.js';
 import {attachmentHTML} from './attachments.js';
 import {linkWebText} from './web-links.js';
@@ -87,17 +88,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
     }
 
     function getMarkdownCardTargetFromHref(href = '') {
-      const cleanHref = String(href || '').replace(/\\([()])/g, '$1').split('#')[0].trim();
-      if (/^(?:https?:)?\/\//i.test(cleanHref) || !cleanHref || !/\.md$/i.test(cleanHref)) return '';
-      const uuid=cleanHref.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-      if(uuid)return uuid[0];
-      const fileName = cleanHref.split('/').pop() || '';
-      if (!fileName) return '';
-      try {
-        return normalizeTitle(safeDecode(fileName));
-      } catch (_) {
-        return normalizeTitle(fileName);
-      }
+      return markdownTarget(String(href || ''));
     }
 
     function buildInternalCardLinkElement(target, label = target, source = '') {
@@ -146,7 +137,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
         const target = getMarkdownCardTargetFromHref(anchor.getAttribute('href') || '');
         if (target) {
           const href=anchor.getAttribute('href')||'',label=anchor.textContent||target;
-          const source='['+label.replace(/[\[\]]/g,'\\$&')+'](<'+href.replace(/>/g,'%3E')+'>)';
+          const source='['+label.replace(/[\\\[\]*_`~]/g,'\\$&')+'](<'+href.replace(/>/g,'%3E')+'>)';
           anchor.replaceWith(buildInternalCardLinkElement(target,label,source));
           return;
         }

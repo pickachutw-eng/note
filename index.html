@@ -11,14 +11,14 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-storage-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=1.8.27" />
+  <link rel="stylesheet" href="assets/css/styles.css?v=1.8.32" />
 
-  <link rel="stylesheet" href="assets/css/attachments.css?v=1.8.27">
+  <link rel="stylesheet" href="assets/css/attachments.css?v=1.8.32">
 </head>
 <body class="auth-locked">
   <div class="topbar">
     <div class="topbar-title">
-      <h1>卡片地圖 <small class="build-version">v1.8.27</small></h1>
+      <h1>卡片地圖 <small class="build-version">v1.8.32</small></h1>
       <div class="chip mode-chip graph-mode-toggle">
         <span>全域</span>
         <label class="mode-switch" title="切換全域／鄰近網路">
@@ -73,7 +73,7 @@
             <button type="button" class="stat-card stat-card-button" id="linkStatsBtn" title="查看卡片連結統計"><div class="value" id="statLinks">0</div><div class="label">連結數</div></button>
             <div class="stat-card"><div class="value" id="statGroups">0</div><div class="label">群組數</div></div>
           </div>
-<div class="setting-row"><div><strong>資料來源</strong><div class="hint">目前載入的卡片庫</div></div><span id="settingsDataSource">尚未載入</span></div><div class="setting-row"><div><strong>雲端同步</strong><div class="hint">工作區配置狀態</div></div><span id="settingsSyncSummary">未啟用</span></div><div class="setting-row"><div><strong>系統版本</strong><div class="hint">目前開發版本</div></div><span>v1.8.27</span></div></section>
+<div class="setting-row"><div><strong>資料來源</strong><div class="hint">目前載入的卡片庫</div></div><span id="settingsDataSource">尚未載入</span></div><div class="setting-row"><div><strong>雲端同步</strong><div class="hint">工作區配置狀態</div></div><span id="settingsSyncSummary">未啟用</span></div><div class="setting-row"><div><strong>系統版本</strong><div class="hint">目前開發版本</div></div><span>v1.8.32</span></div></section>
 <section class="settings-section" data-settings-page="map" hidden><h2>地圖設定</h2>        <div class="control-group">
           <div class="row">
             <div>
@@ -125,7 +125,7 @@
             <button id="resetForceBtn">重設</button>
           </div>
 </div></details></section>
-<section class="settings-section" data-settings-page="data" hidden><h2>資料管理</h2><div class="setting-row"><div><strong>Firebase 卡片庫</strong><div class="hint">重新讀取雲端卡片</div></div><button id="loadDemoBtn">重新載入</button></div><div class="setting-row"><div><strong>卡片匯入</strong><div class="hint">整編 Markdown、圖片及 Heptabase 資料</div></div><button class="primary" id="openCompiler">匯入編輯區</button></div><div class="setting-row"><div><strong>匯出卡片</strong><div class="hint">下載完整 Markdown ZIP</div></div><button id="exportFirebaseZipBtn">匯出 ZIP</button></div><div class="setting-row"><strong>本機資料夾</strong>      <label class="file-label" for="folderInput">舊版資料夾預覽</label>
+<section class="settings-section" data-settings-page="data" hidden><h2>資料管理</h2><div class="setting-row"><div><strong>Firebase 卡片庫</strong><div class="hint">重新讀取雲端卡片</div></div><button id="loadDemoBtn">重新載入</button></div><div class="setting-row"><div><strong>卡片匯入</strong><div class="hint">整編 Markdown、圖片及 Heptabase 資料</div></div><button class="primary" id="openCompiler">匯入編輯區</button></div><div class="setting-row"><div><strong>匯出卡片</strong><div class="hint">從 Firebase 匯出 Markdown，不含圖片檔</div></div><button id="exportFirebaseZipBtn">匯出 ZIP</button></div><div class="setting-row"><strong>本機資料夾</strong>      <label class="file-label" for="folderInput">舊版資料夾預覽（唯讀）</label>
       <input id="folderInput" class="file-input" type="file" webkitdirectory directory multiple accept=".md,text/markdown" />
 </div><h3 class="settings-danger-title">工作區操作</h3><div class="setting-row"><div><strong>清空目前工作區</strong><div class="hint">只清除目前載入的工作區，不刪除雲端卡片</div></div><button id="clearBtn" class="danger">清空</button></div></section>
 <section class="settings-section" data-settings-page="sync" hidden><h2>雲端同步</h2><div class="setting-row"><div><strong>工作區同步</strong><div class="hint">手動啟用或停用雲端配置同步</div></div><button type="button" id="enableCloudSyncBtn">啟用雲端同步</button></div><div id="cloudSyncStatus" class="settings-status" role="status" aria-live="polite">未啟用；使用本機記憶。</div><h3>同步範圍</h3><p class="hint">地圖座標、視角、開啟清單、閱讀紀錄及視角書籤。視窗位置與尺寸仍由本機保存。</p><div class="btn-row"><button type="button" id="pullCloudSyncBtn">下載雲端配置</button><button type="button" id="flushCloudSyncBtn" class="primary">立即同步</button></div></section>
@@ -231,13 +231,26 @@
   <script type="importmap">
     {
       "imports": {
-        "./assets/js/data/attachments.js": "./assets/js/data/attachments.js?v=1.8.27",
-        "./assets/js/ui/attachments.js": "./assets/js/ui/attachments.js?v=1.8.27",
-        "./assets/js/exchange/controller.js": "./assets/js/exchange/controller.js?v=1.8.27"
+        "./assets/js/core/card-actions.js": "./assets/js/core/card-actions.js?v=1.8.32",
+        "./assets/js/core/card-fields.js": "./assets/js/core/card-fields.js?v=1.8.32",
+        "./assets/js/core/card-index.js": "./assets/js/core/card-index.js?v=1.8.32",
+        "./assets/js/core/link-engine.js": "./assets/js/core/link-engine.js?v=1.8.32",
+        "./assets/js/data/attachments.js": "./assets/js/data/attachments.js?v=1.8.32",
+        "./assets/js/data/card-saves.js": "./assets/js/data/card-saves.js?v=1.8.32",
+        "./assets/js/data/firebase-codec.js": "./assets/js/data/firebase-codec.js?v=1.8.32",
+        "./assets/js/data/library-controller.js": "./assets/js/data/library-controller.js?v=1.8.32",
+        "./assets/js/data/markdown-import.js": "./assets/js/data/markdown-import.js?v=1.8.32",
+        "./assets/js/data/zip-export.js": "./assets/js/data/zip-export.js?v=1.8.32",
+        "./assets/js/exchange/archive.js": "./assets/js/exchange/archive.js?v=1.8.32",
+        "./assets/js/exchange/controller.js": "./assets/js/exchange/controller.js?v=1.8.32",
+        "./assets/js/graph/groups.js": "./assets/js/graph/groups.js?v=1.8.32",
+        "./assets/js/ui/attachments.js": "./assets/js/ui/attachments.js?v=1.8.32",
+        "./assets/js/ui/editor-controller.js": "./assets/js/ui/editor-controller.js?v=1.8.32",
+        "./assets/js/ui/markdown-renderer.js": "./assets/js/ui/markdown-renderer.js?v=1.8.32"
       }
     }
   </script>
-  <script type="module" src="assets/js/app.js?v=1.8.27"></script>
+  <script type="module" src="assets/js/app.js?v=1.8.32"></script>
 
 </body>
 </html>

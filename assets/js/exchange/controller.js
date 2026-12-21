@@ -39,11 +39,12 @@ export function bindExchange({
   getFirebaseDatabase,
   pendingCardSaves,
   loadFirebaseCards,
+  normalizeFirebaseCards,
 }) {
   const studio = document.getElementById('importStudio');
   const frame = document.getElementById('studioFrame');
   document.getElementById('openCompiler').onclick = () => {
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=1.8.27';
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=1.8.32';
     document.getElementById('closeSettingsBtn').click();
     studio.showModal();
   };
@@ -220,14 +221,21 @@ export function bindExchange({
       return true;
     });
   document.getElementById('exportNote').onclick = () =>
-    run(async () => {
-      const cards = state.nodes.map((n) => {
-        const c = card(n.rawContent, n.id, n.title);
-        c.positions = storedPositions(n.rawContent);
-        if (!c.positions.length && Number.isFinite(n.x) && Number.isFinite(n.y))
-          c.positions = [{ board: 'global', name: '全域', x: n.x, y: n.y }];
+    run(async (ref, key, guard) => {
+      // Use a single fresh snapshot, including changes made by other devices.
+      const files = normalizeFirebaseCards((await ref.once('value')).val());
+      guard();
+      if (!files.length) throw Error('Firebase 卡片庫目前沒有可備份的卡片');
+      const cards = files.map((file) => {
+        const c = card(file.content, file.firebaseOriginal.id || file.firebaseKey);
+        c.positions = storedPositions(file.content);
+        const node = state.nodeMap.get(c.id);
+        const [x, y] = node && node.firebaseKey === file.firebaseKey && Number.isFinite(node.x) && Number.isFinite(node.y)
+          ? [node.x, node.y] : (Array.isArray(file.firebaseOriginal.noteLayout) ? file.firebaseOriginal.noteLayout : []);
+        if (!c.positions.length && Number.isFinite(x) && Number.isFinite(y))
+          c.positions = [{ board: 'global', name: '全域', x, y }];
         return c;
       });
-      await exportZip(cards, attachments.read);
+      await exportZip(cards, attachments.read, guard);
     });
 }

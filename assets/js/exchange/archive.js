@@ -113,7 +113,7 @@ export async function unpack(files) {
   if (!cards.length || files.size !== cards.length + assets.size + 3) throw Error('資料包項目不完整');
   return { cards, assets, trash: [], conflicts: [], unresolved: [] };
 }
-export async function exportZip(cards, read) {
+export async function exportZip(cards, read, guard = () => {}) {
   const cache = new Map();
   const files = await pack(cards, (path, c) => {
     if (!managed.test(path)) return read(path, c);
@@ -124,6 +124,7 @@ export async function exportZip(cards, read) {
   const zip = new window.JSZip();
   for (const [path, file] of files) zip.file(path, await file.arrayBuffer());
   const blob = await zip.generateAsync({ type: 'blob' });
+  guard();
   download(blob, 'note-1.8-' + Date.now() + '.zip');
 }
 export function download(blob, name) {

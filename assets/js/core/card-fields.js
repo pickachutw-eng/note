@@ -9,13 +9,9 @@ export function createCardFields({ escapeAttr, escapeHtml }) {
   function extractFirstMarkdownH1(content) {
     const normalized = String(content || '').replace(/\r\n?/g, '\n');
     if (!normalized.trim()) return '';
-    const withoutLeadingYaml = normalized.replace(/^---[\s\S]*?---\s*/m, '');
-    const fromWhole = withoutLeadingYaml.match(/^#(?!#)\s+(.+?)\s*#?\s*$/m);
-    if (fromWhole) return normalizeTitle(fromWhole[1]);
-    const body = getBodyAfterMeta(normalized).trim();
-    const fromBody = body.match(/^#(?!#)\s+(.+?)\s*#?\s*$/m);
-    if (fromBody) return normalizeTitle(fromBody[1]);
-    return '';
+    const body = splitFrontmatter(normalized).body;
+    const first = body.match(/^#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/m);
+    return first ? normalizeTitle(first[1]) : '';
   }
 
   function extractTitle(content, fallbackName) {
@@ -165,16 +161,13 @@ export function createCardFields({ escapeAttr, escapeHtml }) {
   }
 
   function setLeadingTitle(content, title) {
-    const normalized = String(content || '').replace(/\r\n?/g, '\n');
+    const { meta, body } = splitFrontmatter(content);
     const safeTitle = String(title || '').trim() || '未命名卡片';
-    if (/^#\s+.+$/m.test(normalized)) {
-      return normalized.replace(/^#\s+.+$/m, `# ${safeTitle}`);
-    }
-    if (normalized.includes('\n---\n')) {
-      const [meta, ...bodyParts] = normalized.split('\n---\n');
-      return `${meta}\n---\n# ${safeTitle}\n\n${bodyParts.join('\n---\n').replace(/^\s+/, '')}`;
-    }
-    return `# ${safeTitle}\n\n${normalized}`;
+    const heading = /^#[ \t]+.+$/m;
+    // Use a callback so titles containing dollar signs are taken literally.
+    return meta + (heading.test(body)
+      ? body.replace(heading, () => '# ' + safeTitle)
+      : '# ' + safeTitle + '\n\n' + body);
   }
 
   function setBodyContent(content, title, body) {

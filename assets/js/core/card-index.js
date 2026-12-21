@@ -1,5 +1,5 @@
-import {images,list} from '../exchange/schema.js';
-import { safeDecode } from '../markdown-editor.js?v=1.3.7';
+import {list} from '../exchange/schema.js';
+import { safeDecode, splitFrontmatter } from '../markdown-editor.js?v=1.3.7';
 
 export function normalizeTitle(str = '') {
       return str.trim().replace(/\.md$/i, '').replace(/^#\s+/, '').trim();
@@ -9,46 +9,80 @@ export function normalizeLinkKey(str = '') {
       return normalizeTitle(str).toLowerCase();
     }
 
+export function markdownTarget(href) {
+  const path = href.replace(/^<|>$/g, '').split('#')[0].trim();
+  if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(path) || !/\.md$/i.test(path)) return '';
+  const name = safeDecode(path.split('/').pop().slice(0, -3));
+  return name.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i)?.[0] || name.trim();
+}
+
+function escapeLabel(label) {
+  return label.replace(/[\\[\]*_`~]/g, '\\$&').replace(/[\r\n]+/g, ' ');
+}
+
+export function cardReference(id, title, anchor = '', tooltip = '') {
+  const file = encodeURIComponent(id).replace(/\(/g, '%28').replace(/\)/g, '%29');
+  return '[' + escapeLabel(title) + '](./' + file + '.md' + anchor + tooltip + ')';
+}
+
+// Match opaque spans first so neither indexing nor a rename touches examples,
+// attachment labels, or metadata. Unclosed fences protect the rest of the body.
+const referenceTokens = new RegExp([
+  /^ {0,3}(?<fence>`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:^ {0,3}\k<fence>[\t ]*$|(?![\s\S])))?/,
+  /^(?: {4}|\t)[^\n]*/,
+  /(?<ticks>`+)[\s\S]*?\k<ticks>(?!`)/,
+  /\\./,
+  /!?\[\[(?<wiki>[^\]|#\n]+)(?<fragment>#[^\]|\n]*)?(?:\|(?<alias>[^\]\n]*))?\]\]/,
+  /!?\[(?<label>(?:\\.|[^\\[\]\n])*)\]\((?<href><[^>\n]*>|(?:[^()\n]|\([^()\n]*\))*?)(?<tooltip>[ \t]+"[^"\n]*")?\)/,
+  /!?\[(?<direct>[^\[\]\n]+?\.md)\](?!\()/,
+].map((pattern) => pattern.source).join('|'), 'gim');
+
+function mapReferences(raw, visit) {
+  const { meta, body } = splitFrontmatter(raw);
+  const mapped = body.replace(referenceTokens, (source, ...args) => {
+    const { wiki, fragment, alias, label, href, tooltip, direct } = args.at(-1);
+    if (source.startsWith('!')) return source;
+    if (wiki) return visit(source, normalizeTitle(wiki), alias, fragment || '', '', 'wiki');
+    if (!href && !direct) return source;
+    const path = (href || direct).replace(/^<|>$/g, '');
+    const target = markdownTarget(path);
+    if (!target) return source;
+    const anchor = path.includes('#') ? path.slice(path.indexOf('#')) : '';
+    return visit(source, target, label?.replace(/\\(.)/g, '$1'), anchor, tooltip || '', 'md');
+  });
+  return mapped === body ? raw : meta + mapped;
+}
+
 export function extractInternalLinks(content) {
-      // 支援三種格式：
-      // 1. [卡片名稱](./卡片名稱.md)
-      // 2. [卡片名稱.md]
-      // 3. 舊格式 [[卡片名稱]]
-      const text = String(content || '').replace(images, '');
-      const links = list(text,'noteLinks');
+  const raw = String(content || '');
+  const links = new Set(list(raw, 'noteLinks'));
+  mapReferences(raw, (source, target) => {
+    if (target) links.add(target);
+    return source;
+  });
+  return [...links];
+}
 
-      const markdownLinkMatches = [...text.matchAll(/\[([^\[\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(?:\s+"[^"\n]*")?\)/gi)];
-      markdownLinkMatches.forEach(m => {
-        const href = String(m[2] || '').replace(/^<|>$/g,'').replace(/\\([()])/g, '$1').split('#')[0].trim();
-        if (/^(?:https?:)?\/\//i.test(href)) return;
-        const uuid=href.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-        if(uuid){links.push(uuid[0]);return}
-        const fileName = href.split('/').pop() || '';
-        const value = normalizeTitle(safeDecode(fileName));
-        if (value) links.push(value);
-      });
-
-      const directMdMatches = [...text.matchAll(/\[([^\[\]\n]+?\.md)\](?!\()/gi)];
-      directMdMatches.forEach(m => {
-        const fileName = String(m[1] || '').split('/').pop() || '';
-        const value = normalizeTitle(safeDecode(fileName));
-        if (value) links.push(value);
-      });
-
-      const legacyMatches = [...text.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g)];
-      legacyMatches.forEach(m => {
-        const value = normalizeTitle(m[1]);
-        if (value) links.push(value);
-      });
-
-      return [...new Set(links.filter(Boolean))];
-    }
+export function renameReferences(raw, id, oldTitle, newTitle, uniqueTitle) {
+  return mapReferences(raw, (source, target, label, anchor, tooltip, kind) => {
+    const byId = target === id;
+    if (!byId && !(uniqueTitle && target === oldTitle)) return source;
+    // Custom aliases are authored text. Only refresh the automatic label.
+    if (byId && label !== oldTitle) return source;
+    const next = label && label !== oldTitle && label !== oldTitle + '.md' ? label : newTitle;
+    if (kind === 'wiki' && !/[\]|#]/.test(id) && !/[\]]/.test(next))
+      return '[[' + id + anchor + '|' + next + ']]';
+    return cardReference(id, next, anchor, tooltip);
+  });
+}
 
 export function buildAliasIndex(nodes) {
       const index = new Map();
+      // An explicit ID must win even if an earlier card has that title.
+      for (const node of nodes) index.set(normalizeLinkKey(node.id), node.id);
       for (const node of nodes) {
         const filename = (node.path || '').split('/').pop() || '';
-        for (const value of [node.title,node.id,filename,filename.replace(/\.md$/i,'')]) {
+        for (const value of [node.title,filename]) {
           const alias = normalizeLinkKey(value);
           if (alias && !index.has(alias)) index.set(alias,node.id);
         }
@@ -79,10 +113,10 @@ export function createCardIndex() {
   let aliases = new Map();
   return {
     refresh(nodes) {
-      exact = new Map();
+      exact = new Map(nodes.map((node) => [node.id, node]));
       aliases = buildAliasIndex(nodes);
       for (const node of nodes) {
-        for (const key of [node.id, node.title]) if (!exact.has(key)) exact.set(key, node);
+        if (!exact.has(node.title)) exact.set(node.title, node);
       }
     },
     get aliases() { return aliases; },

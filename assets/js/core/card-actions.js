@@ -1,5 +1,3 @@
-import {imageRefs} from '../exchange/schema.js';
-import { escapeRegExp } from './card-fields.js';
 import { makeTimestampId, escapeFirebaseKey } from '../data/firebase.js';
 import { state } from '../state.js';
 import { createCardModel } from './card-model.js';
@@ -9,7 +7,7 @@ import {
   rebuildLinkState as rebuildGraphLinks,
   updateOutgoingLinks as updateGraphLinks,
 } from './link-engine.js';
-import { normalizeTitle, extractInternalLinks, sourceId, targetId } from './card-index.js';
+import { renameReferences, normalizeTitle, extractInternalLinks, sourceId, targetId } from './card-index.js';
 import { moveToTrash } from '../card-recovery.js?v=1.3.7';
 import { FIREBASE_CARDS_PATH } from '../config.js';
 import { hasPosition } from '../graph/graph-model.js';
@@ -63,6 +61,8 @@ export function createCardActions({
 
   async function createCardAtGraphPoint(point) {
     if (session.recoveryBusy) return;
+    if (!session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey)
+      return alert('請先載入 Firebase 卡片庫再新增卡片。本機預覽為唯讀。');
     const id = makeUniqueTimestampId();
     const title = '未命名卡片';
     const type = 'concept';
@@ -128,84 +128,23 @@ export function createCardActions({
     state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
   }
 
-  function replaceCardTitleReferences(content,oldTitle,newTitle){
-    let start=0,out='';
-    for(const ref of imageRefs(content)){
-      out+=renameReferences(content.slice(start,ref.index),oldTitle,newTitle)+ref[0];
-      start=ref.index+ref[0].length;
-    }
-    return out+renameReferences(content.slice(start),oldTitle,newTitle);
-  }
-  function renameReferences(content, oldTitle, newTitle) {
-    let text = String(content || '').replace(/\r\n?/g, '\n');
-    const oldName = normalizeTitle(oldTitle);
-    const nextName = normalizeTitle(newTitle);
-    if (!oldName || !nextName || oldName === nextName) return text;
-    const oldEsc = escapeRegExp(oldName);
-    const encodedOld = encodeURIComponent(oldName);
-    const encodedOldEsc = escapeRegExp(encodedOld);
-    const mdOld = oldName + '.md';
-    const mdNew = nextName + '.md';
-    const mdOldEsc = escapeRegExp(mdOld);
-
-    text = text.replace(
-      new RegExp('\\[\\[' + oldEsc + '(#[^\\]|]+)?(\\|[^\\]]+)?\\]\\]', 'g'),
-      (_, anchor = '', alias = '') => '[[' + nextName + (anchor || '') + (alias || '') + ']]',
-    );
-
-    text = text.replace(
-      /\[([^\]\n]+)\]\((<?[^()\n]+?\.md(?:#[^()\n]*?)?>?)(\s+"[^"\n]*")?\)/gi,
-      (match, label, href, linkTitle = '') => {
-        const angle = href.startsWith('<') && href.endsWith('>');
-        const cleanHref = String(href || '')
-          .replace(/^<|>$/g, '')
-          .replace(/\\([()])/g, '$1');
-        const [pathPart, hashPart = ''] = cleanHref.split('#');
-        const parts = pathPart.split('/');
-        const encodedFile = parts.pop() || '';
-        let fileName;
-        try {
-          fileName = decodeURIComponent(encodedFile);
-        } catch (_) {
-          fileName = encodedFile;
-        }
-        if (normalizeTitle(fileName) !== oldName && normalizeTitle(fileName.replace(/\.md$/i, '')) !== oldName)
-          return match;
-        parts.push(encodeURIComponent(mdNew));
-        const nextHref = parts.join('/') + (hashPart ? '#' + hashPart : '');
-        return (
-          '[' +
-          (normalizeTitle(label) === oldName ? nextName : label) +
-          '](' +
-          (angle ? '<' + nextHref + '>' : nextHref) +
-          linkTitle +
-          ')'
-        );
-      },
-    );
-
-    text = text.replace(new RegExp('\\[' + mdOldEsc + '\\]', 'gi'), '[' + mdNew + ']');
-    if (encodedOld && encodedOld !== oldName) {
-      text = text.replace(new RegExp(encodedOldEsc + '\\.md', 'g'), encodeURIComponent(nextName) + '.md');
-    }
-    return text;
-  }
-
   function renameCardTitleAndReferences(node, nextTitle) {
     if (!node) return false;
     const oldTitle = extractFirstMarkdownH1(node.rawContent || '') || node.title || node.id;
     const cleanNextTitle = normalizeTitle(nextTitle) || '未命名卡片';
     if (normalizeTitle(oldTitle) === cleanNextTitle) return false;
 
+    const uniqueTitle = !state.nodes.some((other) =>
+      other.id !== node.id && (other.title === oldTitle || other.id === oldTitle));
     node.title = cleanNextTitle;
-    node.path = node.path ? node.path.replace(/[^/\\]+\.md$/i, cleanNextTitle + '.md') : cleanNextTitle + '.md';
+    node.path = node.path ? node.path.replace(/[^/\\]+\.md$/i, () => cleanNextTitle + '.md') : cleanNextTitle + '.md';
     node.rawContent = setLeadingTitle(node.rawContent || '', cleanNextTitle);
     node.content = getBodyAfterMeta(node.rawContent || '');
 
     state.nodes.forEach((card) => {
       if (!card || card.id === node.id) return;
       const before = card.rawContent || '';
-      const after = replaceCardTitleReferences(before, oldTitle, cleanNextTitle);
+      const after = renameReferences(before, node.id, oldTitle, cleanNextTitle, uniqueTitle);
       if (after !== before) {
         card.rawContent = after;
         card.content = getBodyAfterMeta(after);
@@ -224,7 +163,7 @@ export function createCardActions({
   function updateDetailField(nodeId, field, value) {
     if (session.recoveryBusy) return;
     let node = state.nodeMap.get(nodeId);
-    if (!node) return;
+    if (!node || node.localPreview || !session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey) return;
     const rawValue = String(value ?? '').trim();
     if (field === 'title' && rawValue === node.title) return;
     if (field === 'type' && rawValue === node.type) return;
