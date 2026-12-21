@@ -7,13 +7,13 @@ import { sourceId, targetId, createCardIndex } from '../core/card-index.js';
 import { createConceptRepelForce as makeConceptRepelForce, applyTypeDynamics } from './forces.js';
 import {
   hasPosition,
-  getStableAngleFromId,
   buildLocalGraph as selectLocalGraph,
   buildDisplayLinks,
 } from './graph-model.js';
 import { arrangeWholeGraph as runWholeLayout, arrangeLocalGraph as runLocalLayout } from './layout.js';
 import { getLinkEndpoints as linkEndpoints, getArrowPoints as arrowPoints } from './geometry.js';
 import { renderGraphModule } from './render.js';
+import { assignMissingPositions, createLayoutUndo } from './structural-layout.js';
 import { createMinimap } from './minimap.js';
 export function createGraphController({
   rememberGraphView,
@@ -21,6 +21,7 @@ export function createGraphController({
   session,
   updateDetailField,
   cardGroupPaths,
+  parseMetaValue,
   scheduleDetailContentHeightAdjust,
   canSync,
   prepareGroups,
@@ -39,6 +40,7 @@ export function createGraphController({
       updateMinimapViewport,
     });
     setupGraphContextMenuNativeListeners();
+    document.getElementById('undoLayoutBtn')?.addEventListener('click', undoLayout);
     document.addEventListener('pointerdown', handleGlobalPointerDownForGraphMenu);
     document.addEventListener('contextmenu', handleGlobalContextMenuForGraphMenu, true);
     document.addEventListener('keydown', handleGlobalKeydownForGraphMenu);
@@ -222,6 +224,19 @@ export function createGraphController({
     return makeConceptRepelForce(d3, getNodeRadiusByType);
   }
 
+  const layoutUndo = createLayoutUndo();
+  function refreshUndoButton() {
+    const button = document.getElementById('undoLayoutBtn');
+    if (button) button.disabled = !layoutUndo.available(session.layoutStorageKey);
+  }
+  function undoLayout() {
+    if (session.recoveryBusy || session.syncBusy || session.syncSuspended) return;
+    // Finish an in-flight drag before restoring the latest completed action.
+    renderGraph();
+    const changed = layoutUndo.restore(session.layoutStorageKey,state.nodeMap);
+    refreshUndoButton();
+    if (changed.length) { saveLayout(changed, null, { recordUndo:false }); renderGraph(); }
+  }
   let layoutCacheKey = null,
     layoutCacheRaw = null,
     layoutCache = null;
@@ -244,10 +259,15 @@ export function createGraphController({
     return session.layoutStorageKey === session.firebaseLayoutKey ? node.firebaseKey : node.id;
   }
 
-  function saveLayout(nodes, removedNode = null) {
+  function saveLayout(nodes, removedNode = null, { recordUndo = true } = {}) {
     if (!session.layoutStorageKey) return;
     try {
       const positions = readLayout();
+      if (session.syncApplying) { layoutUndo.clear(); refreshUndoButton(); }
+      if (recordUndo && !session.syncApplying && !removedNode) {
+        layoutUndo.capture(session.layoutStorageKey,nodes,node=>positions.get(layoutId(node)) ?? node.firebaseOriginal?.noteLayout);
+        refreshUndoButton();
+      }
       if (removedNode) positions.delete(layoutId(removedNode));
       for (const node of nodes) {
         if (hasPosition(node)) positions.set(layoutId(node), [node.x, node.y]);
@@ -286,37 +306,39 @@ export function createGraphController({
     });
   }
 
+  // v1.8 hierarchy replaced the editable domain field. Explicit legacy
+  // domain metadata remains useful; a top-level group is the fallback.
+  function layoutDomain(node) {
+    const explicit = String(parseMetaValue(node.rawContent || '', 'domain') || node.firebaseOriginal?.domain || '').trim();
+    if(explicit && !['firebase','root','未分類','ungrouped'].includes(explicit.toLowerCase())) return explicit;
+    const path = cardGroupPaths(node)[0] || '';
+    return path.includes('/') ? path.split('/')[0] : '';
+  }
+
   function arrangeLocalGraph(node, options) {
-    return runLocalLayout({ state, layoutRadius, saveLayout }, node, options);
+    return runLocalLayout({ state, layoutRadius, saveLayout, groupPaths:cardGroupPaths, domainFor:layoutDomain }, node, options);
   }
 
   function restoreGraphLayout() {
+    layoutUndo.clear(); refreshUndoButton();
     const saved = readLayout();
     for (const node of state.nodes) {
       const position = saved.get(layoutId(node)) ?? node.firebaseOriginal?.noteLayout;
-      if (Array.isArray(position) && position.length === 2 && position.every(Number.isFinite)) {
-        [node.x, node.y] = position;
-      }
+      if (Array.isArray(position) && position.length === 2 && position.every(Number.isFinite)) [node.x,node.y] = position;
     }
+    assignMissingPositions({ nodes:state.nodes, radius:layoutRadius, groupPaths:cardGroupPaths, domainFor:layoutDomain, linkDistance:state.force.linkDistance });
+    // Store initial baselines including imported coordinates; never create an undo entry on load.
+    saveLayout(state.nodes, null, { recordUndo:false });
+  }
 
-    if (!state.nodes.some(hasPosition)) {
-      arrangeWholeGraph();
-      return;
-    }
-
-    for (const node of state.nodes) {
-      if (hasPosition(node)) continue;
-      const neighbors = [...node.neighbors]
-        .map((id) => state.nodeMap.get(id))
-        .filter((card) => card && hasPosition(card));
-      const center = neighbors.length ? neighbors : state.nodes.filter(hasPosition);
-      const x = center.reduce((sum, card) => sum + card.x, 0) / center.length;
-      const y = center.reduce((sum, card) => sum + card.y, 0) / center.length;
-      const angle = getStableAngleFromId(node.id);
-      node.x = x + Math.cos(angle) * state.force.linkDistance;
-      node.y = y + Math.sin(angle) * state.force.linkDistance;
-      arrangeLocalGraph(node, { isNew: true });
-    }
+  function updateGraphGeometry() {
+    state.gNodes.selectAll('g.node').attr('transform',n=>`translate(${n.x},${n.y})`);
+    state.gLinks.selectAll('line.link-line').each(function(d){
+      const p=getLinkEndpoints(d);
+      d3.select(this).attr('x1',p.x1).attr('y1',p.y1).attr('x2',p.x2).attr('y2',p.y2);
+    });
+    state.gArrows.selectAll('polygon.arrowhead-shape').attr('points',getArrowPoints);
+    updateMinimapViewport();
   }
 
   function computeGroup(node) {
@@ -478,6 +500,8 @@ export function createGraphController({
       saveLayout,
       renderGraph,
       layoutRadius,
+      groupPaths:cardGroupPaths,
+      domainFor:layoutDomain,
       getNodeSymbolPath,
       getNodeRadius,
       nodeIsHighlighted,
@@ -604,6 +628,8 @@ export function createGraphController({
     readLayout,
     saveLayout,
     layoutRadius,
+    updateGraphGeometry,
+    layoutDomain,
     arrangeLocalGraph,
     restoreGraphLayout,
     computeGroup,
