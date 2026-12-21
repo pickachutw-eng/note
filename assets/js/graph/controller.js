@@ -477,6 +477,7 @@ export function createGraphController({
       graphSelection,
       saveLayout,
       renderGraph,
+      layoutRadius,
       getNodeSymbolPath,
       getNodeRadius,
       nodeIsHighlighted,
