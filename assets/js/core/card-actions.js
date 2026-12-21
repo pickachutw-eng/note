@@ -183,7 +183,7 @@ export function createCardActions({
     } else if (field === 'type') {
       node.type = rawValue || 'concept';
       node.rawContent = setMetaValue(node.rawContent || '', 'type', getTypeLabelByKey(node.type));
-      arrangeLocalGraph(node);
+      arrangeLocalGraph(node, { reason:'type' });
     } else if (field === 'groups') {
       const paths = [...new Set(rawValue.split(/[；;]/).map(cleanGroupPath).filter(Boolean))];
       if (
@@ -192,6 +192,7 @@ export function createCardActions({
       )
         return;
       node.rawContent = writeGroupPaths(node, paths);
+      arrangeLocalGraph(node, { reason:'groups' });
       shouldReapplyGraph = true;
     } else if (field === 'content') {
       const previousOutgoingIds = new Set(node.outgoing);
@@ -215,7 +216,7 @@ export function createCardActions({
       const addedLinks = [...outgoingIds].filter((id) => !previousOutgoingIds.has(id));
       const removedLinks = [...previousOutgoingIds].filter((id) => !outgoingIds.has(id));
       if (addedLinks.length || removedLinks.length) {
-        arrangeLocalGraph(node, { addedLinks, affectedLinks: [...addedLinks, ...removedLinks] });
+        arrangeLocalGraph(node, { reason:'links', addedLinks, affectedLinks: [...addedLinks, ...removedLinks] });
       }
       // 內容新增/移除 [[卡片連結]] 後，必須重新套用目前模式與篩選，
       // 讓 state.activeLinks / activeVisibleLinkKeys 同步更新，連線才會立即出現在地圖上。
