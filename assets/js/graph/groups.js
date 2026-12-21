@@ -1,3 +1,4 @@
+import { cleanGroupPath, customColor, groupColor } from './group-colors.js';
 import { state } from '../state.js';
 import { hasPosition } from './graph-model.js';
 export function createSpatialGroups({
@@ -10,54 +11,74 @@ export function createSpatialGroups({
   layoutRadius,
   saveLayout,
 }) {
-  // Group paths are stored in card frontmatter; legacy domains remain readable.
+  // Domain and folder are legacy metadata, never implicit group assignments.
   const groupPathCache = new WeakMap();
   function cardGroupPaths(node) {
     const raw = node.rawContent || '';
-    const legacyDomain = node.firebaseOriginal?.domain;
+    const fallback = node.firebaseOriginal?.groups;
     const cached = groupPathCache.get(node);
-    if (cached && cached.raw === raw && cached.legacyDomain === legacyDomain) return cached.paths;
-    const paths = parseCardGroupPaths(node);
-    groupPathCache.set(node, { raw, legacyDomain, paths });
-    return paths;
-  }
-  function parseCardGroupPaths(node) {
-    const raw = node.rawContent || '';
+    if (cached && cached.raw === raw && cached.fallback === fallback) return cached.paths;
     const stored = parseMetaValue(raw, 'groups');
+    let values = fallback;
     if (stored) {
-      try {
-        const paths = JSON.parse(stored);
-        if (Array.isArray(paths)) return paths.filter((p) => typeof p === 'string' && p.trim());
-      } catch (_) {}
+      try { values = JSON.parse(stored); } catch { values = stored; }
     }
-    const legacy = parseMetaValue(raw, 'domain') || node.firebaseOriginal?.domain || '';
-    return legacy && legacy !== 'firebase' && legacy !== 'root' ? [legacy] : [];
+    const list = Array.isArray(values) ? values : [values];
+    const paths = [...new Set(list.map(cleanGroupPath).filter(Boolean))];
+    groupPathCache.set(node, { raw, fallback, paths });
+    return paths;
   }
   function buildGroupIndex(nodes = state.nodes) {
     const index = new Map();
     for (const node of nodes) {
       const paths = cardGroupPaths(node);
-      const explicit = !!parseMetaValue(node.rawContent || '', 'groups');
       const configs = readGroupConfigs(node);
       for (const path of paths) {
         const parts = path.split('/');
         for (let i = 1; i <= parts.length; i++) {
           const key = parts.slice(0, i).join('/');
-          if (!index.has(key)) index.set(key, { members: new Set(), primary: [], legacy: false, owner: null });
+          if (!index.has(key)) index.set(key, { members: new Set(), primary: [], owner: null, ownerId: null });
           const entry = index.get(key);
           entry.members.add(node);
-          if (key === path && !explicit) entry.legacy = true;
-          if (entry.owner === null && configs[key]) entry.owner = configs[key];
+          const config = Object.hasOwn(configs, key) && configs[key];
+          if (!config || typeof config !== 'object') continue;
+          // A legacy visibility-only entry must not hide another member's color.
+          const chosen = !!customColor(entry.owner?.color);
+          const candidate = !!customColor(config.color);
+          if (entry.ownerId === null || (candidate !== chosen ? candidate : node.id < entry.ownerId)) {
+            entry.owner = config;
+            entry.ownerId = node.id;
+          }
         }
       }
       if (paths[0]) index.get(paths[0]).primary.push(node);
     }
     return index;
   }
-  function groupConfig(path, index = buildGroupIndex()) {
-    const entry = index.get(path);
-    return { color: '#6496dc', visible: path.includes('/') || !entry?.legacy, ...entry?.owner };
+  function palette(index) {
+    const overrides = new Map();
+    for (const [key, entry] of index) {
+      const color = customColor(entry.owner?.color);
+      if (color) overrides.set(key, color);
+    }
+    return overrides;
   }
+
+  // Build once per graph render, including off-screen nodes. The map, local
+  // view, group outlines and minimap all use this same set of colors.
+  let activeOverrides = new Map();
+  function prepareGroups() {
+    const index = buildGroupIndex();
+    const overrides = palette(index);
+    activeOverrides = overrides;
+    const colors = new Map();
+    function colorFor(key) {
+      if (!colors.has(key)) colors.set(key, groupColor(key, overrides));
+      return colors.get(key);
+    }
+    return { colorFor, draw: (nodes) => renderSpatialGroups(nodes, index, colorFor) };
+  }
+
   const groupConfigCache = new WeakMap();
   function readGroupConfigs(node) {
     const raw = node.rawContent || '';
@@ -70,36 +91,63 @@ export function createSpatialGroups({
     groupConfigCache.set(node, { raw, config });
     return { ...config };
   }
-  function allGroupPaths() {
-    return [...buildGroupIndex().keys()].sort();
+  // Carry current overrides onto a new member so it keeps the group color
+  // even if the original members leave later. Automatic shades stay derived.
+  function writeGroupPaths(node, paths) {
+    let raw = setMetaValue(node.rawContent || '', 'groups', JSON.stringify(paths));
+    const configs = new Map(Object.entries(readGroupConfigs(node)));
+    let changed = false;
+    for (const path of paths) {
+      const parts = path.split('/');
+      for (let i = 1; i <= parts.length; i++) {
+        const key = parts.slice(0, i).join('/');
+        const color = activeOverrides.get(key);
+        if (!color || configs.get(key)?.color === color) continue;
+        configs.set(key, { ...configs.get(key), color });
+        changed = true;
+      }
+    }
+    if (changed) raw = setMetaValue(raw, 'groupConfig', JSON.stringify(Object.fromEntries(configs)));
+    return raw;
   }
-  function editSpatialGroup(path, selected = []) {
+
+  function editSpatialGroup(path) {
     if (session.recoveryBusy) return;
     if (!session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey)
       return alert('請先載入 Firebase 卡片庫再編輯群組。本機預覽為唯讀。');
     const dialog = document.createElement('dialog');
     dialog.className = 'recovery-dialog spatial-group-dialog';
     const heading = document.createElement('h3');
-    heading.textContent = path ? '編輯群組' : '建立／加入群組';
+    heading.textContent = '群組配色';
     const form = document.createElement('form');
-    form.method = 'dialog';
-    const name = document.createElement('input');
-    name.placeholder = '群組名稱，例如 政治學/國際關係';
-    name.value = path || '';
-    name.required = true;
-    name.setAttribute('aria-label', '群組名稱');
-    const list = document.createElement('datalist');
-    list.id = 'spatial-group-names';
-    for (const p of allGroupPaths()) {
-      const o = document.createElement('option');
-      o.value = p;
-      list.append(o);
+    const index = buildGroupIndex();
+    const overrides = palette(index);
+    const scope = document.createElement('select');
+    scope.setAttribute('aria-label', '套用群組');
+    const parts = path.split('/');
+    for (let i = parts.length; i > 0; i--) {
+      const key = parts.slice(0, i).join('/');
+      scope.add(new Option(key, key));
     }
-    name.setAttribute('list', list.id);
     const color = document.createElement('input');
     color.type = 'color';
-    color.value = path ? groupConfig(path).color : '#6496dc';
     color.setAttribute('aria-label', '群組顏色');
+    const help = document.createElement('div');
+    help.className = 'hint';
+    let automatic;
+    function describe() {
+      const count = index.get(scope.value)?.members.size || 0;
+      help.textContent = (automatic ? '自動配色' : '自訂配色') + ' · ' + count +
+        ' 張成員卡。下層沿用此色系，已自訂顏色的子群組會保留原色。';
+    }
+    function preview(reset = false) {
+      automatic = reset || !overrides.has(scope.value);
+      color.value = groupColor(scope.value, overrides, reset);
+      describe();
+    }
+    scope.onchange = () => preview();
+    color.oninput = color.onchange = () => { automatic = false; describe(); };
+    preview();
     const actions = document.createElement('div');
     actions.className = 'spatial-group-actions';
     const button = (label, fn) => {
@@ -112,45 +160,31 @@ export function createSpatialGroups({
     const save = document.createElement('button');
     save.type = 'submit';
     save.textContent = '儲存';
-    actions.append(
-      button('取消', () => dialog.close()),
-      save,
-    );
-    if (path) {
-      name.readOnly = true;
-      actions.prepend(
-        button('解散', () => {
-          if (!confirm('移除群組歸屬，不刪除卡片？')) return;
-          for (const n of state.nodes.filter((n) => cardGroupPaths(n).includes(path)))
-            updateDetailField(
-              n.id,
-              'groups',
-              cardGroupPaths(n)
-                .filter((p) => p !== path)
-                .join('；'),
-            );
-          dialog.close();
-        }),
-      );
-    }
-    form.append(name, list, color, actions);
+    const dissolve = button('解散', () => {
+      if (scope.value !== path || !confirm('移除群組歸屬，不刪除卡片？')) return;
+      for (const n of state.nodes.filter((n) => cardGroupPaths(n).includes(path)))
+        updateDetailField(n.id, 'groups', cardGroupPaths(n).filter((p) => p !== path).join('；'));
+      dialog.close();
+    });
+    scope.addEventListener('change', () => { dissolve.hidden = scope.value !== path; });
+    actions.append(dissolve, button('恢復自動', () => preview(true)), button('取消', () => dialog.close()), save);
+    form.append(scope, color, help, actions);
     dialog.append(heading, form);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      const p = name.value
-        .split('/')
-        .map((x) => x.trim())
-        .filter(Boolean)
-        .join('/');
-      if (!p || /[；;]/.test(p)) return;
-      const members = path ? [...(buildGroupIndex().get(path)?.members || [])] : selected;
-      if (!members.length) return;
-      for (const n of members) {
-        if (!path)
-          updateDetailField(n.id, 'groups', [p, ...cardGroupPaths(n).filter((x) => x !== p)].join('；'));
+      const key = scope.value;
+      if (session.recoveryBusy || !session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey) return;
+      for (const n of index.get(key).members) {
+        if (state.nodeMap.get(n.id) !== n) continue;
         const configs = readGroupConfigs(n);
-        configs[p] = { color: color.value, strength: 0, visible: true };
-        n.rawContent = setMetaValue(n.rawContent, 'groupConfig', JSON.stringify(configs));
+        const existing = Object.hasOwn(configs, key) ? configs[key] : null;
+        if (automatic ? !existing?.color : existing?.color === color.value) continue;
+        const next = { ...existing };
+        if (automatic) delete next.color;
+        else next.color = color.value;
+        const updated = { ...configs, [key]: next };
+        if (!Object.keys(next).length) delete updated[key];
+        n.rawContent = setMetaValue(n.rawContent, 'groupConfig', JSON.stringify(updated));
         scheduleFirebaseCardSave(n);
       }
       dialog.close();
@@ -159,19 +193,22 @@ export function createSpatialGroups({
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     document.body.append(dialog);
     dialog.showModal();
-    name.focus();
+    scope.focus();
   }
-  function renderSpatialGroups(nodes) {
+  let measure;
+  function titleWidth(key) {
+    if (!measure) {
+      measure = document.createElement('canvas').getContext('2d');
+      measure.font = '13px ' + getComputedStyle(document.body).fontFamily;
+    }
+    return Math.ceil(measure.measureText(key).width) + 26;
+  }
+
+  function renderSpatialGroups(nodes, index, colorFor) {
     const buckets = new Map();
-    const index = buildGroupIndex();
-    const configs = new Map();
-    const configFor = (key) => {
-      if (!configs.has(key)) configs.set(key, groupConfig(key, index));
-      return configs.get(key);
-    };
     for (const n of nodes) {
       const key = cardGroupPaths(n)[0];
-      if (!key || !hasPosition(n) || !configFor(key).visible) continue;
+      if (!key || !hasPosition(n) || index.get(key)?.owner?.visible === false) continue;
       if (!buckets.has(key)) buckets.set(key, []);
       buckets.get(key).push(n);
     }
@@ -183,7 +220,7 @@ export function createSpatialGroups({
         members,
         x,
         y,
-        w: d3.max(members, (n) => n.x + layoutRadius(n)) + 24 - x,
+        w: Math.max(titleWidth(key), d3.max(members, (n) => n.x + layoutRadius(n)) + 24 - x),
         h: d3.max(members, (n) => n.y + layoutRadius(n)) + 24 - y,
       };
     });
@@ -194,10 +231,8 @@ export function createSpatialGroups({
         const g = enter.append('g').attr('class', 'spatial-group');
         g.append('rect')
           .attr('rx', 18)
-          .attr('fill', 'rgba(100,150,220,0.08)')
-          .attr('stroke', 'rgba(140,180,240,0.35)')
           .attr('pointer-events', 'none');
-        g.append('text').attr('fill', '#a9c8ef').attr('font-size', 13).attr('pointer-events', 'none');
+        g.append('text').attr('font-size', 13).attr('pointer-events', 'none');
         return g;
       });
     sel.select('text').on('contextmenu.group', (event, d) => {
@@ -207,8 +242,8 @@ export function createSpatialGroups({
     });
     sel
       .select('rect')
-      .attr('fill', (d) => configFor(d.key).color + '18')
-      .attr('stroke', (d) => configFor(d.key).color + '88')
+      .attr('fill', (d) => colorFor(d.key) + '18')
+      .attr('stroke', (d) => colorFor(d.key) + '88')
       .attr('x', (d) => d.x)
       .attr('y', (d) => d.y)
       .attr('width', (d) => d.w)
@@ -217,6 +252,7 @@ export function createSpatialGroups({
       .select('text')
       .attr('x', (d) => d.x + 12)
       .attr('y', (d) => d.y + 18)
+      .attr('fill', (d) => d3.interpolateRgb(colorFor(d.key), '#ffffff')(0.45))
       .text((d) => d.key)
       .attr('pointer-events', 'all')
       .style('cursor', 'move')
@@ -233,7 +269,7 @@ export function createSpatialGroups({
               n.y += event.dy;
             }
             state.gNodes.selectAll('g.node').attr('transform', (n) => 'translate(' + n.x + ',' + n.y + ')');
-            renderSpatialGroups(nodes);
+            renderSpatialGroups(nodes, index, colorFor);
           })
           .on('end', (event, d) => {
             saveLayout(index.get(d.key)?.primary || []);
@@ -241,5 +277,5 @@ export function createSpatialGroups({
           }),
       );
   }
-  return { cardGroupPaths, renderSpatialGroups };
+  return { cardGroupPaths, writeGroupPaths, prepareGroups };
 }

@@ -107,12 +107,12 @@ const {
   cardGroupPaths: (...args) => cardGroupPaths(...args),
   scheduleDetailContentHeightAdjust,
   canSync: (...args) => canSync(...args),
-  renderSpatialGroups: (...args) => renderSpatialGroups(...args),
+  prepareGroups: (...args) => prepareGroups(...args),
   selectNode,
   getWorkspaceController,
   renderCardPreview,
 });
-const { cardGroupPaths, renderSpatialGroups } = createSpatialGroups({
+const { cardGroupPaths, writeGroupPaths, prepareGroups } = createSpatialGroups({
   parseMetaValue,
   session,
   updateDetailField: (...args) => updateDetailField(...args),
@@ -181,6 +181,7 @@ const { createCardAtGraphPoint, rebuildLinkState, updateDetailField, deleteCard 
   parseMetaValue,
   setMetaValue,
   cardGroupPaths,
+  writeGroupPaths,
   setBodyContent,
   extractTitle,
   renderGraph,
@@ -467,7 +468,7 @@ function closeSidebar() {
 }
 initGraph();
 bindEvents();
-bindExchange({ session, attachments, getFirebaseDatabase, pendingCardSaves, loadFirebaseCards, normalizeFirebaseCards });
+bindExchange({ session, cardGroupPaths, attachments, getFirebaseDatabase, pendingCardSaves, loadFirebaseCards, normalizeFirebaseCards });
 initSaveStatus();
 initRecoveryDialog();
 initWorkspace();

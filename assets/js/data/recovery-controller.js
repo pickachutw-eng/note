@@ -107,7 +107,7 @@ export function createRecoveryController({
     else {
       addCard(state, node);
     }
-    node.group = computeGroup(node, state.groupMode);
+    node.group = computeGroup(node);
     rebuildLinkState();
     if (!existing) {
       if (Array.isArray(position) && position.length === 2 && position.every(Number.isFinite)) {

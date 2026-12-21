@@ -29,7 +29,6 @@ export function createCardSaves({
       title: h1Title,
       type: getTypeLabelByKey(node.type),
       typeKey: node.type || 'concept',
-      domain: parseMetaValue(raw, 'domain') || node.folder || '',
       groups: cardGroupPaths(node),
       noteCreatedAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
       createdAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',

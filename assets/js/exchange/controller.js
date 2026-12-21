@@ -35,6 +35,7 @@ function backup(key, record) {
 }
 export function bindExchange({
   session,
+  cardGroupPaths,
   attachments,
   getFirebaseDatabase,
   pendingCardSaves,
@@ -44,7 +45,7 @@ export function bindExchange({
   const studio = document.getElementById('importStudio');
   const frame = document.getElementById('studioFrame');
   document.getElementById('openCompiler').onclick = () => {
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=1.8.32';
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=1.8.33';
     document.getElementById('closeSettingsBtn').click();
     studio.showModal();
   };
@@ -228,6 +229,7 @@ export function bindExchange({
       if (!files.length) throw Error('Firebase 卡片庫目前沒有可備份的卡片');
       const cards = files.map((file) => {
         const c = card(file.content, file.firebaseOriginal.id || file.firebaseKey);
+        c.groups = cardGroupPaths({ rawContent: file.content, firebaseOriginal: file.firebaseOriginal });
         c.positions = storedPositions(file.content);
         const node = state.nodeMap.get(c.id);
         const [x, y] = node && node.firebaseKey === file.firebaseKey && Number.isFinite(node.x) && Number.isFinite(node.y)

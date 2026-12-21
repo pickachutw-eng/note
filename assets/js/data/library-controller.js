@@ -52,7 +52,7 @@ export function createLibraryController({
 
     const { nodeMap, links } = buildInitialLinks(rawCards);
     rawCards.forEach((card) => {
-      card.group = computeGroup(card, state.groupMode);
+      card.group = computeGroup(card);
     });
 
     replaceCards(state, rawCards, nodeMap);

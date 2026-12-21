@@ -120,6 +120,12 @@ async function run() {
         database: () => ({ ref }),
       };
     });
+    if (process.argv.includes('--colors')) {
+      await require('./colors.cjs')(page);
+      assert.deepEqual(errors, []);
+      console.log('Hierarchical color regression passed');
+      return;
+    }
     if (process.argv.includes('--reliability')) {
       await require('./reliability.cjs')(page, fixture);
       assert.deepEqual(errors, []);

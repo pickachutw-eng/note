@@ -1,3 +1,4 @@
+import { cleanGroupPath } from '../graph/group-colors.js';
 import { makeTimestampId, escapeFirebaseKey } from '../data/firebase.js';
 import { state } from '../state.js';
 import { createCardModel } from './card-model.js';
@@ -32,6 +33,7 @@ export function createCardActions({
   parseMetaValue,
   setMetaValue,
   cardGroupPaths,
+  writeGroupPaths,
   setBodyContent,
   extractTitle,
   renderGraph,
@@ -74,7 +76,6 @@ export function createCardActions({
       'type: ' +
       getTypeLabelByKey(type) +
       '\n' +
-      'domain: \n' +
       'noteCreatedAt: \n' +
       'createdAt: \n' +
       '---\n' +
@@ -96,7 +97,7 @@ export function createCardActions({
       x: Number.isFinite(point?.x) ? point.x : state.width / 2,
       y: Number.isFinite(point?.y) ? point.y : state.height / 2,
     });
-    node.group = computeGroup(node, state.groupMode);
+    node.group = computeGroup(node);
 
     addCard(state, node);
     state.selectedNodeId = node.id;
@@ -150,7 +151,7 @@ export function createCardActions({
         card.content = getBodyAfterMeta(after);
         card.links = extractInternalLinks(after);
         card.refCount = card.links.length;
-        card.group = computeGroup(card, state.groupMode);
+        card.group = computeGroup(card);
         scheduleFirebaseCardSave(card, 120);
       }
     });
@@ -168,7 +169,7 @@ export function createCardActions({
     if (field === 'title' && rawValue === node.title) return;
     if (field === 'type' && rawValue === node.type) return;
     if (field === 'status' && rawValue === (node.done ? '已確認' : '待確認')) return;
-    if (['domain', 'noteCreatedAt'].includes(field) && rawValue === parseMetaValue(node.rawContent, field))
+    if (field === 'noteCreatedAt' && rawValue === parseMetaValue(node.rawContent, field))
       return;
     let shouldRerenderDetail = false;
     let shouldReapplyGraph = false;
@@ -184,30 +185,14 @@ export function createCardActions({
       node.rawContent = setMetaValue(node.rawContent || '', 'type', getTypeLabelByKey(node.type));
       arrangeLocalGraph(node);
     } else if (field === 'groups') {
-      const paths = [
-        ...new Set(
-          rawValue
-            .split(/[；;]/)
-            .map((p) =>
-              p
-                .split('/')
-                .map((x) => x.trim())
-                .filter(Boolean)
-                .join('/'),
-            )
-            .filter(Boolean),
-        ),
-      ];
+      const paths = [...new Set(rawValue.split(/[；;]/).map(cleanGroupPath).filter(Boolean))];
       if (
         JSON.stringify(paths) === JSON.stringify(cardGroupPaths(node)) &&
         parseMetaValue(node.rawContent || '', 'groups')
       )
         return;
-      node.rawContent = setMetaValue(node.rawContent || '', 'groups', JSON.stringify(paths));
+      node.rawContent = writeGroupPaths(node, paths);
       shouldReapplyGraph = true;
-    } else if (field === 'domain') {
-      node.folder = rawValue || node.folder || 'root';
-      node.rawContent = setMetaValue(node.rawContent || '', 'domain', rawValue);
     } else if (field === 'content') {
       const previousOutgoingIds = new Set(node.outgoing);
       const previousLinks = JSON.stringify(node.links || []);
@@ -243,7 +228,7 @@ export function createCardActions({
       node.rawContent = setMetaValue(node.rawContent || '', 'status', rawValue);
     }
     node.content = getBodyAfterMeta(node.rawContent || '');
-    node.group = computeGroup(node, state.groupMode);
+    node.group = computeGroup(node);
     state.visibleLinks = getVisibleLinks(state.links, state.nodeMap);
     updateGroups();
     if (shouldReapplyGraph) {

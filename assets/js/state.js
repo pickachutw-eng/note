@@ -11,7 +11,7 @@ export const state = {
       centerNodeId: null,
       localGraphRootId: null,
       currentMode: 'global',
-      groupMode: 'folder',
+      groupMode: 'hierarchy',
       searchQuery: '',
       filterMode: 'highlight',
       simulation: null,

@@ -1,6 +1,6 @@
 import { imageRefs, imageMarkdown, sha256 } from '../assets/js/exchange/schema.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
-import { filename, menu, bindImages } from '../assets/js/ui/attachments.js?v=1.8.32';
+import { filename, menu, bindImages } from '../assets/js/ui/attachments.js?v=1.8.33';
 import { uuid } from './import.js';
 import { validateImage } from '../assets/js/data/attachments.js';
 // Preserve source offsets for repair and removal, even for nonstandard exports.

@@ -1,3 +1,4 @@
+import { cleanGroupPath, ungroupedColor } from './group-colors.js';
 import { initializeGraphView } from './view.js';
 import { state } from '../state.js';
 import { els } from '../dom.js';
@@ -22,7 +23,7 @@ export function createGraphController({
   cardGroupPaths,
   scheduleDetailContentHeightAdjust,
   canSync,
-  renderSpatialGroups,
+  prepareGroups,
   selectNode,
   getWorkspaceController,
   renderCardPreview,
@@ -93,11 +94,7 @@ export function createGraphController({
         if (session.recoveryBusy || !graphSelection.size) return;
         const name = prompt('群組路徑（例如 政治學/國際關係）');
         if (!name) return;
-        const path = name
-          .split('/')
-          .map((x) => x.trim())
-          .filter(Boolean)
-          .join('/');
+        const path = cleanGroupPath(name);
         if (!path || /[；;]/.test(path)) return;
         const selected = [...graphSelection].map((id) => state.nodeMap.get(id)).filter(Boolean);
         for (const n of selected)
@@ -322,20 +319,18 @@ export function createGraphController({
     }
   }
 
-  function computeGroup(node, mode) {
-    if (mode === 'folder') return node.folder || 'root';
-    if (mode === 'tag') return node.tags[0] || '未標籤';
-    return '全部';
+  function computeGroup(node) {
+    return cardGroupPaths(node)[0] || '';
   }
 
   function updateGroups() {
     state.nodes.forEach((node) => {
-      node.group = computeGroup(node, state.groupMode);
+      node.group = computeGroup(node);
     });
   }
 
   function updateStats() {
-    const groups = new Set(state.nodes.map((n) => n.group));
+    const groups = new Set(state.nodes.flatMap(cardGroupPaths));
     els.statNodes.textContent = String(state.nodes.length);
     els.statLinks.textContent = String((state.visibleLinks || state.links).length);
     els.statGroups.textContent = String(groups.size);
@@ -345,9 +340,11 @@ export function createGraphController({
     return getNodeRadiusByType(node);
   }
 
+  let colorFor = () => ungroupedColor;
   function getNodeColor(node) {
     if (state.groupMode === 'none') return 'var(--node)';
-    return state.colorScale(node.group);
+    if (state.groupMode === 'tag') return node.tags?.[0] ? state.colorScale(node.tags[0]) : ungroupedColor;
+    return colorFor(node.group);
   }
 
   function buildLocalGraph(rootId, depth = 1) {
@@ -405,10 +402,6 @@ export function createGraphController({
     state.activeVisibleLinkKeys = new Set(finalVisibleLinks.map((l) => `${sourceId(l)}=>${targetId(l)}`));
 
     renderGraph();
-    if (state.minimap.visible) {
-      captureGlobalSnapshot();
-      renderMinimapSnapshot();
-    }
     updateModeChip();
     updateCenterChip();
   }
@@ -468,7 +461,9 @@ export function createGraphController({
   }
 
   function renderGraph() {
-    return renderGraphModule({
+    const view = prepareGroups();
+    colorFor = view.colorFor;
+    renderGraphModule({
       state,
       d3,
       getVisibleLinks,
@@ -478,12 +473,10 @@ export function createGraphController({
       buildDisplayLinks,
       getLinkEndpoints,
       getArrowPoints,
-      renderSpatialGroups,
+      renderSpatialGroups: view.draw,
       graphSelection,
       saveLayout,
       renderGraph,
-      captureGlobalSnapshot,
-      renderMinimapSnapshot,
       getNodeSymbolPath,
       getNodeRadius,
       nodeIsHighlighted,
@@ -497,6 +490,10 @@ export function createGraphController({
       truncateLabel,
       updateMinimapViewport,
     });
+    if (state.minimap.visible) {
+      captureGlobalSnapshot();
+      renderMinimapSnapshot();
+    }
   }
 
   const { captureGlobalSnapshot, renderMinimapSnapshot, updateMinimapViewport, showMinimap, hideMinimapSoon } =
