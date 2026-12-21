@@ -4,6 +4,7 @@ export const ELASTIC_DEFAULTS = Object.freeze({
   directPull: 0.44, indirectPull: 0.12,
   stiffness: 0.24, damping: 0.58, settleFrames: 16,
   directLimit: 120, indirectLimit: 48, collisionLimit: 32,
+  groupPull: 0.09, domainPull: 0.035, groupLimit: 28, domainLimit: 12, maxAffinity: 20,
 });
 
 export function cardMass(node) {
@@ -17,7 +18,7 @@ const clampVector = (x, y, max) => {
   return [x * scale, y * scale];
 };
 
-export function createElasticDrag({ nodes, roots, radius, config = {} }) {
+export function createElasticDrag({ nodes, roots, radius, groupPaths = () => [], domainFor = () => '', config = {} }) {
   const cfg = { ...ELASTIC_DEFAULTS, ...config };
   const byId = new Map(nodes.filter(n => Number.isFinite(n.x) && Number.isFinite(n.y)).map(n => [n.id, n]));
   const rootIds = new Set(roots.map(n => n.id).filter(id => byId.has(id)));
@@ -42,9 +43,27 @@ export function createElasticDrag({ nodes, roots, radius, config = {} }) {
     }
     frontier = next;
   }
+  // Affinity is weaker than even second-degree citation. Choose nearby
+  // members only, not an entire topic scattered across the map.
+  const rootList = [...rootIds].map(id=>byId.get(id));
+  const groups = new Set(rootList.flatMap(groupPaths));
+  const domains = new Set(rootList.map(domainFor).filter(Boolean));
+  if (groups.size || domains.size) {
+    const eligible = [];
+    for (const n of byId.values()) {
+      if (points.has(n.id)) continue;
+      const depth = groupPaths(n).some(g=>groups.has(g)) ? 4 : domains.has(domainFor(n)) ? 5 : 0;
+      if (!depth) continue;
+      const distance = rootList.reduce((best,r)=>Math.min(best,Math.hypot(n.x-r.x,n.y-r.y)),Infinity);
+      if (distance<=600) eligible.push({n,depth,distance});
+    }
+    eligible.sort((a,b)=>a.depth-b.depth||a.distance-b.distance);
+    for(const p of eligible.slice(0,cfg.maxAffinity)) add(p.n,p.depth);
+  }
   const radii = new Map([...byId].map(([id, node]) => [id, radius(node)]));
+  const cellSize = 2*[...radii.values()].reduce((m,r)=>Math.max(m,r),1)+96;
   let dx = 0, dy = 0, collisionCount = 0, moved = false;
-  const limit = p => p.depth === 1 ? cfg.directLimit : p.depth === 2 ? cfg.indirectLimit : cfg.collisionLimit;
+  const limit = p => p.depth === 1 ? cfg.directLimit : p.depth === 2 ? cfg.indirectLimit : p.depth === 4 ? cfg.groupLimit : p.depth === 5 ? cfg.domainLimit : cfg.collisionLimit;
   const setBounded = (p, x, y) => {
     const [a,b] = clampVector(x - p.x, y - p.y, limit(p));
     p.node.x = p.x + a; p.node.y = p.y + b;
@@ -62,7 +81,7 @@ export function createElasticDrag({ nodes, roots, radius, config = {} }) {
     const dirty = new Set(rootIds);
     for (const p of points.values()) {
       if (p.depth === 0) continue;
-      const pull = (p.depth === 1 ? cfg.directPull : p.depth === 2 ? cfg.indirectPull : 0) / Math.sqrt(p.mass);
+      const pull = (p.depth === 1 ? cfg.directPull : p.depth === 2 ? cfg.indirectPull : p.depth === 4 ? cfg.groupPull : p.depth === 5 ? cfg.domainPull : 0) / Math.sqrt(p.mass);
       const [tx,ty] = clampVector(dx * pull, dy * pull, limit(p));
       p.vx = (p.vx + (p.x + tx - p.node.x) * cfg.stiffness) * cfg.damping;
       p.vy = (p.vy + (p.y + ty - p.node.y) * cfg.stiffness) * cfg.damping;
@@ -72,9 +91,13 @@ export function createElasticDrag({ nodes, roots, radius, config = {} }) {
 
     // Only nearby actual overlaps may recruit unrelated cards. Bound the number
     // of recruits, and keep hidden/filtered-out cards out of this drag session.
+    const grid = new Map();
+    for(const n of byId.values()) { const k=Math.floor(n.x/cellSize)+','+Math.floor(n.y/cellSize); if(!grid.has(k))grid.set(k,[]);grid.get(k).push(n); }
     for (const p of [...points.values()]) {
       if (p.depth === 3) continue;
-      for (const other of byId.values()) {
+      const cx=Math.floor(p.node.x/cellSize),cy=Math.floor(p.node.y/cellSize),near=[];
+      for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)near.push(...(grid.get((cx+x)+','+(cy+y))||[]));
+      for (const other of near) {
         if (p.node === other || rootIds.has(other.id)) continue;
         let q = points.get(other.id);
         if (q && p.depth !== 0 && q.depth !== 3 && String(p.node.id) > String(q.node.id)) continue;
