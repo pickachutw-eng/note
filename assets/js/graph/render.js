@@ -1,7 +1,7 @@
 import { createElasticDrag } from './elastic-layout.js';
 
 const activeDrags = new WeakMap();
-export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,resolveLinksToActiveNodes,buildDisplayLinks,getLinkEndpoints,getArrowPoints,renderSpatialGroups,graphSelection,saveLayout,renderGraph,layoutRadius,getNodeSymbolPath,getNodeRadius,nodeIsHighlighted,getNodeColor,getNodeOpacity,getNodeStrokeWidth,refreshGraphSelection,selectNode,showTooltip,hideTooltip,truncateLabel,updateMinimapViewport}) {
+export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,resolveLinksToActiveNodes,buildDisplayLinks,getLinkEndpoints,getArrowPoints,renderSpatialGroups,graphSelection,saveLayout,renderGraph,layoutRadius,groupPaths,domainFor,getNodeSymbolPath,getNodeRadius,nodeIsHighlighted,getNodeColor,getNodeOpacity,getNodeStrokeWidth,refreshGraphSelection,selectNode,showTooltip,hideTooltip,truncateLabel,updateMinimapViewport}) {
       activeDrags.get(state)?.finish();
       const nodes = state.activeNodes;
       const links = state.activeLinks;
@@ -73,7 +73,7 @@ export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,re
           finish();
           const roots = graphSelection.has(node.id)
             ? nodes.filter(n => graphSelection.has(n.id)) : [node];
-          session = createElasticDrag({ nodes, roots, radius: layoutRadius });
+          session = createElasticDrag({ nodes, roots, radius: layoutRadius, groupPaths, domainFor });
           activeDrags.set(state, { finish });
         })
         .on('drag', (event) => {
