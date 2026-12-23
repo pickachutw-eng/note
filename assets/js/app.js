@@ -76,6 +76,8 @@ const {
   readLayout,
   saveLayout,
   layoutRadius,
+  updateGraphGeometry,
+  layoutDomain,
   arrangeLocalGraph,
   restoreGraphLayout,
   computeGroup,
@@ -105,6 +107,7 @@ const {
   session,
   updateDetailField: (...args) => updateDetailField(...args),
   cardGroupPaths: (...args) => cardGroupPaths(...args),
+  parseMetaValue,
   scheduleDetailContentHeightAdjust,
   canSync: (...args) => canSync(...args),
   prepareGroups: (...args) => prepareGroups(...args),
@@ -121,6 +124,8 @@ const { cardGroupPaths, writeGroupPaths, prepareGroups, refreshPreviewGroup } = 
   scheduleFirebaseCardSave: (...args) => scheduleFirebaseCardSave(...args),
   renderGraph,
   layoutRadius,
+  updateGraphGeometry,
+  layoutDomain,
   saveLayout,
 });
 const { pendingCardSaves, queueCardSave, refreshSaveStatus, scheduleFirebaseCardSave, initSaveStatus } =
