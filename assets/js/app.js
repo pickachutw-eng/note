@@ -1,3 +1,4 @@
+import { bindInbox } from './ui/ai-inbox.js';
 import { bindExchange } from './exchange/controller.js';
 import { createAttachments } from './data/attachments.js';
 import { bindImages, menu } from './ui/attachments.js';
@@ -259,7 +260,13 @@ const { clearAll, readFilesFromInput, normalizeFirebaseCards, loadFirebaseCards,
     applyCloudMetadata,
     openCardListModal,
   });
+const startInbox = bindInbox({
+  layoutRadius, cardGroupPaths, layoutDomain, session, state, pendingCardSaves,
+  getFirebaseDatabase, loadFirebaseCards, path: FIREBASE_CARDS_PATH,
+  renderMarkdown: text => renderMarkdown(text), focusNode, selectNode,
+});
 const { initIntegratedAuth } = createAuthGate({
+  startInbox,
   session,
   pendingCardSaves,
   initMetadataSync,

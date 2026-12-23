@@ -157,7 +157,7 @@ export function createLibraryController({
     extractTitle,
   });
 
-  async function loadFirebaseCards() {
+  async function loadFirebaseCards({ skipList = false } = {}) {
     if (session.recoveryBusy || session.syncBusy || session.syncSuspended) return;
     if (document.activeElement?.closest('.card-editor-window')) document.activeElement.blur();
     if (pendingCardSaves.size) {
@@ -205,7 +205,7 @@ export function createLibraryController({
           console.warn('雲端工作區讀取失敗，使用本機資料', error);
         }
       }
-      if (!getWorkspaceController().workspace.active) openCardListModal();
+      if (!skipList && !getWorkspaceController().workspace.active) openCardListModal();
     } catch (error) {
       console.error('讀取 Firebase 卡片庫失敗：', error);
       const message = error?.message || String(error);

@@ -11,14 +11,15 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-storage-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=1.8.40" />
+  <link rel="stylesheet" href="assets/css/styles.css?v=2.0.0" />
 
-  <link rel="stylesheet" href="assets/css/attachments.css?v=1.8.40">
+  <link rel="stylesheet" href="assets/css/attachments.css?v=2.0.0">
+  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.0.0">
 </head>
 <body class="auth-locked">
   <div class="topbar">
     <div class="topbar-title">
-      <h1>卡片地圖 <small class="build-version">v1.8.40</small></h1>
+      <h1>卡片地圖 <small class="build-version">v2.0.0</small></h1>
       <div class="chip mode-chip graph-mode-toggle">
         <span>全域</span>
         <label class="mode-switch" title="切換全域／鄰近網路">
@@ -34,6 +35,7 @@
         <input id="topbarSearchInput" type="text" placeholder="全文檢索卡片內容" />
         <button id="topbarSearchBtn" class="icon-btn search-icon-btn" aria-label="全文檢索" title="全文檢索"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg></button>
       </div>
+      <button id="aiInbox" title="AI 備選卡片庫">備選 <span>·</span></button>
       <details class="topbar-bookmarks" id="bookmarkMenu"><summary title="視角書籤" aria-label="視角書籤">◇</summary><div class="bookmark-popover"><strong>視角書籤</strong><button type="button" id="addViewBookmarkBtn">儲存目前視角</button><div id="viewBookmarks" class="view-bookmarks"></div></div></details>
       <div id="authUserBar" class="auth-user-bar" hidden>
         <span id="authUserEmail" class="auth-user-email"></span>
@@ -73,7 +75,7 @@
             <button type="button" class="stat-card stat-card-button" id="linkStatsBtn" title="查看卡片連結統計"><div class="value" id="statLinks">0</div><div class="label">連結數</div></button>
             <div class="stat-card"><div class="value" id="statGroups">0</div><div class="label">群組數</div></div>
           </div>
-<div class="setting-row"><div><strong>資料來源</strong><div class="hint">目前載入的卡片庫</div></div><span id="settingsDataSource">尚未載入</span></div><div class="setting-row"><div><strong>雲端同步</strong><div class="hint">工作區配置狀態</div></div><span id="settingsSyncSummary">未啟用</span></div><div class="setting-row"><div><strong>系統版本</strong><div class="hint">目前開發版本</div></div><span>v1.8.40</span></div></section>
+<div class="setting-row"><div><strong>資料來源</strong><div class="hint">目前載入的卡片庫</div></div><span id="settingsDataSource">尚未載入</span></div><div class="setting-row"><div><strong>雲端同步</strong><div class="hint">工作區配置狀態</div></div><span id="settingsSyncSummary">未啟用</span></div><div class="setting-row"><div><strong>系統版本</strong><div class="hint">目前開發版本</div></div><span>v2.0.0</span></div></section>
 <section class="settings-section" data-settings-page="map" hidden><h2>地圖設定</h2>        <div class="control-group">
           <div class="row">
             <div>
@@ -231,39 +233,42 @@
   <script type="importmap">
     {
       "imports": {
-        "./assets/js/core/card-actions.js": "./assets/js/core/card-actions.js?v=1.8.40",
-        "./assets/js/core/card-fields.js": "./assets/js/core/card-fields.js?v=1.8.40",
-        "./assets/js/core/card-index.js": "./assets/js/core/card-index.js?v=1.8.40",
-        "./assets/js/core/link-engine.js": "./assets/js/core/link-engine.js?v=1.8.40",
-        "./assets/js/data/attachments.js": "./assets/js/data/attachments.js?v=1.8.40",
-        "./assets/js/data/card-saves.js": "./assets/js/data/card-saves.js?v=1.8.40",
-        "./assets/js/data/firebase-codec.js": "./assets/js/data/firebase-codec.js?v=1.8.40",
-        "./assets/js/data/library-controller.js": "./assets/js/data/library-controller.js?v=1.8.40",
-        "./assets/js/data/markdown-import.js": "./assets/js/data/markdown-import.js?v=1.8.40",
-        "./assets/js/data/recovery-controller.js": "./assets/js/data/recovery-controller.js?v=1.8.40",
-        "./assets/js/data/zip-export.js": "./assets/js/data/zip-export.js?v=1.8.40",
-        "./assets/js/exchange/archive.js": "./assets/js/exchange/archive.js?v=1.8.40",
-        "./assets/js/exchange/controller.js": "./assets/js/exchange/controller.js?v=1.8.40",
-        "./assets/js/graph/controller.js": "./assets/js/graph/controller.js?v=1.8.40",
-        "./assets/js/graph/graph-model.js": "./assets/js/graph/graph-model.js?v=1.8.40",
-        "./assets/js/graph/group-colors.js": "./assets/js/graph/group-colors.js?v=1.8.40",
-        "./assets/js/graph/structural-layout.js": "./assets/js/graph/structural-layout.js?v=1.8.40",
-        "./assets/js/graph/layout.js": "./assets/js/graph/layout.js?v=1.8.40",
-        "./assets/js/graph/elastic-layout.js": "./assets/js/graph/elastic-layout.js?v=1.8.40",
-        "./assets/js/graph/render.js": "./assets/js/graph/render.js?v=1.8.40",
-        "./assets/js/state.js": "./assets/js/state.js?v=1.8.40",
-        "./assets/js/ui/card-dialogs.js": "./assets/js/ui/card-dialogs.js?v=1.8.40",
-        "./assets/js/ui/editor-markup.js": "./assets/js/ui/editor-markup.js?v=1.8.40",
-        "./assets/js/ui/workspace-controller.js": "./assets/js/ui/workspace-controller.js?v=1.8.40",
-        "./assets/js/ui/workspace-view.js": "./assets/js/ui/workspace-view.js?v=1.8.40",
-        "./assets/js/graph/groups.js": "./assets/js/graph/groups.js?v=1.8.40",
-        "./assets/js/ui/attachments.js": "./assets/js/ui/attachments.js?v=1.8.40",
-        "./assets/js/ui/editor-controller.js": "./assets/js/ui/editor-controller.js?v=1.8.40",
-        "./assets/js/ui/markdown-renderer.js": "./assets/js/ui/markdown-renderer.js?v=1.8.40"
+        "./assets/js/data/ai-inbox.js": "./assets/js/data/ai-inbox.js?v=2.0.0",
+        "./assets/js/ui/ai-inbox.js": "./assets/js/ui/ai-inbox.js?v=2.0.0",
+        "./assets/js/ui/ai-map.js": "./assets/js/ui/ai-map.js?v=2.0.0",
+        "./assets/js/core/card-actions.js": "./assets/js/core/card-actions.js?v=2.0.0",
+        "./assets/js/core/card-fields.js": "./assets/js/core/card-fields.js?v=2.0.0",
+        "./assets/js/core/card-index.js": "./assets/js/core/card-index.js?v=2.0.0",
+        "./assets/js/core/link-engine.js": "./assets/js/core/link-engine.js?v=2.0.0",
+        "./assets/js/data/attachments.js": "./assets/js/data/attachments.js?v=2.0.0",
+        "./assets/js/data/card-saves.js": "./assets/js/data/card-saves.js?v=2.0.0",
+        "./assets/js/data/firebase-codec.js": "./assets/js/data/firebase-codec.js?v=2.0.0",
+        "./assets/js/data/library-controller.js": "./assets/js/data/library-controller.js?v=2.0.0",
+        "./assets/js/data/markdown-import.js": "./assets/js/data/markdown-import.js?v=2.0.0",
+        "./assets/js/data/recovery-controller.js": "./assets/js/data/recovery-controller.js?v=2.0.0",
+        "./assets/js/data/zip-export.js": "./assets/js/data/zip-export.js?v=2.0.0",
+        "./assets/js/exchange/archive.js": "./assets/js/exchange/archive.js?v=2.0.0",
+        "./assets/js/exchange/controller.js": "./assets/js/exchange/controller.js?v=2.0.0",
+        "./assets/js/graph/controller.js": "./assets/js/graph/controller.js?v=2.0.0",
+        "./assets/js/graph/graph-model.js": "./assets/js/graph/graph-model.js?v=2.0.0",
+        "./assets/js/graph/group-colors.js": "./assets/js/graph/group-colors.js?v=2.0.0",
+        "./assets/js/graph/structural-layout.js": "./assets/js/graph/structural-layout.js?v=2.0.0",
+        "./assets/js/graph/layout.js": "./assets/js/graph/layout.js?v=2.0.0",
+        "./assets/js/graph/elastic-layout.js": "./assets/js/graph/elastic-layout.js?v=2.0.0",
+        "./assets/js/graph/render.js": "./assets/js/graph/render.js?v=2.0.0",
+        "./assets/js/state.js": "./assets/js/state.js?v=2.0.0",
+        "./assets/js/ui/card-dialogs.js": "./assets/js/ui/card-dialogs.js?v=2.0.0",
+        "./assets/js/ui/editor-markup.js": "./assets/js/ui/editor-markup.js?v=2.0.0",
+        "./assets/js/ui/workspace-controller.js": "./assets/js/ui/workspace-controller.js?v=2.0.0",
+        "./assets/js/ui/workspace-view.js": "./assets/js/ui/workspace-view.js?v=2.0.0",
+        "./assets/js/graph/groups.js": "./assets/js/graph/groups.js?v=2.0.0",
+        "./assets/js/ui/attachments.js": "./assets/js/ui/attachments.js?v=2.0.0",
+        "./assets/js/ui/editor-controller.js": "./assets/js/ui/editor-controller.js?v=2.0.0",
+        "./assets/js/ui/markdown-renderer.js": "./assets/js/ui/markdown-renderer.js?v=2.0.0"
       }
     }
   </script>
-  <script type="module" src="assets/js/app.js?v=1.8.40"></script>
+  <script type="module" src="assets/js/app.js?v=2.0.0"></script>
 
 </body>
 </html>

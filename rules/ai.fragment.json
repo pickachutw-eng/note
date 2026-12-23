@@ -1,0 +1,81 @@
+{
+  "aiClients": {
+    ".read": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true",
+    ".write": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true",
+    "$uid": {
+      ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,40}$/) && $uid != 'REPLACE_WITH_OWNER_UID'"
+    }
+  },
+  "cards": {
+    ".read": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString())",
+    ".write": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true"
+  },
+  "aiCandidates": {
+    ".read": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString())",
+    ".indexOn": [
+      "status",
+      "updatedAt"
+    ],
+    "$id": {
+      ".write": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString() && newData.exists() && newData.child('authorUid').val() == auth.uid && newData.child('provider').val() == root.child('aiClients').child(auth.uid).val() && newData.child('status').val() == 'pending' && !newData.hasChild('promotion') && !newData.hasChild('reviewed') && ((!data.exists() && newData.child('revision').val() == 1) || (data.child('authorUid').val() == auth.uid && data.child('status').val() == 'pending' && !data.hasChild('reviewed') && data.child('createdAt').val() == newData.child('createdAt').val() && newData.child('revision').val() == data.child('revision').val() + 1)))",
+      ".validate": "newData.hasChildren(['title','content','type','authorUid','provider','status','createdAt','updatedAt','revision'])",
+      "title": {
+        ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 200"
+      },
+      "content": {
+        ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40000"
+      },
+      "type": {
+        ".validate": "newData.val().matches(/^(概念卡|問題卡|資料卡|判斷卡)$/)"
+      },
+      "authorUid": {
+        ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128"
+      },
+      "provider": {
+        ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
+      },
+      "status": {
+        ".validate": "newData.val().matches(/^(pending|promoting|accepted|archived)$/)"
+      },
+      "revision": {
+        ".validate": "newData.isNumber() && newData.val() > 0"
+      },
+      "createdAt": {
+        ".validate": "newData.isNumber()"
+      },
+      "updatedAt": {
+        ".validate": "newData.isNumber()"
+      },
+      "model": {
+        ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 100"
+      },
+      "conversationUrl": {
+        ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 1000"
+      },
+      "domain": {
+        ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+      },
+      "suggestedLinks": {
+        "$i": {
+          ".validate": "$i.matches(/^(0|[1-9]|[12][0-9]|3[01])$/) && newData.isString() && newData.val().length <= 180"
+        },
+        ".validate": "newData.hasChildren()"
+      },
+      "suggestedGroups": {
+        "$i": {
+          ".validate": "$i.matches(/^(0|[1-9]|[12][0-9]|3[01])$/) && newData.isString() && newData.val().length <= 180"
+        },
+        ".validate": "newData.hasChildren()"
+      },
+      "reviewed": {
+        ".validate": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true"
+      },
+      "promotion": {
+        ".validate": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true"
+      },
+      "$other": {
+        ".validate": false
+      }
+    }
+  }
+}

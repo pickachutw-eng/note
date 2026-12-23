@@ -1,0 +1,258 @@
+#aiInbox {
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#aiInbox span {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+#aiReview {
+  width: min(990px, 95vw);
+  height: min(740px, 91dvh);
+  padding: 0;
+  color: var(--text);
+  background: #121b2e;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  font-size: 14px;
+}
+#aiReview[open] {
+  display: flex;
+  flex-direction: column;
+}
+#aiReview [hidden] {
+  display: none !important;
+}
+#aiReview::backdrop {
+  background: #060b18ad;
+  backdrop-filter: blur(3px);
+}
+#aiReview :is(header, .ai-row) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#aiReview header {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+#aiReview strong {
+  margin-right: auto;
+  font-size: 17px;
+}
+#aiReview :is(input, textarea, select, button) {
+  min-width: 0;
+  width: auto;
+  font: inherit;
+  border-radius: 9px;
+  padding: 9px 11px;
+  color: inherit;
+  background: #ffffff08;
+  border: 1px solid #ffffff17;
+}
+#aiReview :is(input, textarea, select):focus {
+  outline: 1px solid var(--accent);
+}
+#aiReview .ai-row input {
+  flex: 1;
+}
+#aiReview button {
+  cursor: pointer;
+}
+#aiReview button:hover,
+#aiReview button[aria-pressed='true'] {
+  background: #6ea8ff20;
+  border-color: #6ea8ff88;
+}
+#aiReview button.primary {
+  background: #a1caff;
+  color: #101f36;
+  font-weight: 700;
+}
+#aiReview button.primary:hover {
+  background: #bfdaff;
+}
+#aiReview option {
+  color: var(--text);
+  background: #17223a;
+}
+#aiReview .ai-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+#aiReview aside {
+  padding: 16px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  background: #0c1323;
+  min-height: 0;
+}
+#aiReview aside :is(input, nav, [data-id='status']) {
+  grid-column: 1/-1;
+}
+#aiReview nav {
+  padding-top: 8px;
+  overflow: auto;
+}
+#aiReview nav button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin-bottom: 7px;
+  padding: 13px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+#aiReview small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#aiReview nav small {
+  margin-top: 5px;
+}
+#aiReview section {
+  overflow: auto;
+  padding: 20px;
+}
+#aiReview fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  min-height: 100%;
+}
+#aiReview [data-id='title'] {
+  font-size: 19px;
+  font-weight: 600;
+}
+#aiReview :is(textarea, [data-id='rendered']) {
+  flex: 1;
+  min-height: 154px;
+  line-height: 1.8;
+  resize: none;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  padding: 15px;
+  background: #0c1323;
+  border-radius: 10px;
+}
+#aiReview article {
+  white-space: pre-wrap;
+  max-height: 36vh;
+  overflow: auto;
+}
+#aiReview article.markdown-body {
+  white-space: normal;
+}
+#aiReview a,
+#aiReview summary {
+  color: var(--accent);
+}
+#aiReview [data-id='relations'] {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#aiReview [data-id='relations'] button {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 5px 9px;
+  overflow-wrap: anywhere;
+}
+#aiReview [data-id='empty'] {
+  line-height: 2;
+  color: var(--muted);
+  margin: 15% auto;
+  text-align: center;
+  max-width: 300px;
+}
+#aiReview footer {
+  min-height: 32px;
+  color: #e4c498;
+  font-size: 13px;
+  padding: 6px 18px;
+  border-top: 1px solid var(--line);
+}
+#aiReview :empty:is(small, div) {
+  display: none;
+}
+@media (max-width: 780px) {
+  #aiReview .ai-grid {
+    display: block;
+    overflow: auto;
+  }
+  #aiReview aside {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  #aiReview aside :is(select, input) {
+    flex: 1 1 36%;
+  }
+  #aiReview nav {
+    display: flex;
+    gap: 6px;
+    width: 100%;
+  }
+  #aiReview nav button {
+    min-width: 185px;
+  }
+  #aiReview :is(header, .ai-row) {
+    flex-wrap: wrap;
+  }
+  #aiReview .ai-row input {
+    flex-basis: 120px;
+  }
+  #aiReview section {
+    padding: 12px;
+  }
+  #aiReview [data-id='merge'] {
+    order: -1;
+    flex-basis: 100%;
+  }
+  #aiReview header {
+    padding: 8px;
+  }
+  #aiReview strong {
+    font-size: 14px;
+  }
+  #aiReview button {
+    padding: 7px;
+  }
+}
+#aiReview [data-id='mapView'] {
+  background: #0c1323;
+  padding: 10px;
+  border-radius: 10px;
+  text-align: center;
+}
+#aiReview [data-id='mapView'] svg {
+  width: 100%;
+  max-height: 34vh;
+}
+#aiReview [data-id='controls'] {
+  position: sticky;
+  bottom: -20px;
+  background: #121b2e;
+  padding: 10px 0;
+  box-shadow: 0 -5px 10px #121b2e;
+}
+#aiReview footer:empty {
+  display: none;
+}
+#aiReview [data-id='related'] article {
+  white-space: pre-wrap;
+  max-height: 110px;
+  line-height: 1.7;
+}

@@ -1,6 +1,6 @@
 import { FIREBASE_CONFIG } from '../config.js';
 import { createAuthController, migrateLegacyDrafts } from '../auth.js';
-export function createAuthGate({ session, pendingCardSaves, initMetadataSync, loadFirebaseCards }) {
+export function createAuthGate({ session, pendingCardSaves, initMetadataSync, startInbox, loadFirebaseCards }) {
   const OWNER_EMAIL = 'pickachu.tw@gmail.com';
   const legacyKeys = {
     layout: session.firebaseLayoutKey,
@@ -76,6 +76,7 @@ export function createAuthGate({ session, pendingCardSaves, initMetadataSync, lo
           document.getElementById('authUserEmail').textContent = user.email;
           document.getElementById('authUserUid').textContent = user.uid;
           await loadFirebaseCards();
+          if (isCurrent()) startInbox?.();
           if (!isCurrent()) location.reload();
         },
       });
