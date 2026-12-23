@@ -70,7 +70,7 @@ export function createController({
         duplicateTitles +
         ' 組重複標題；' +
         metadataFiles.length +
-        ' 個可能的結構資料檔。\n此階段只讀取 Markdown，不還原白板座標或連線，也不寫入 Firebase。\n是否繼續載入本機預覽？';
+        ' 個可能的結構資料檔。\n此階段只讀取 Markdown，不還原白板座標或連線，也不寫入 Firebase。\n本機預覽為唯讀。編輯與匯入請使用「匯入編輯區」。是否繼續？';
       if (!confirm(summary)) return;
       if (confirm('是否將 Markdown 子資料夾轉成群組？這不代表已還原 Heptabase Section。')) {
         for (const f of results) {

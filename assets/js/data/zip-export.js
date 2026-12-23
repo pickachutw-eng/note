@@ -1,3 +1,24 @@
+// Compare paths as they would appear after extraction on a case-insensitive disk.
+export function uniqueMarkdownPaths(files) {
+  const used = new Set();
+  const key = (s) => s.normalize('NFC').toLowerCase();
+  return files.map((file) => {
+    const parts = String(file.webkitRelativePath || file.name || 'untitled.md')
+      .split(/[\\/]+/).map((p) => p.replace(/[<>:"|?*\x00-\x1f]/g, '_').trim().replace(/[. ]+$/, ''))
+      .filter(Boolean);
+    const name = (parts.pop() || 'untitled').replace(/\.md$/i, '') || 'untitled';
+    const base = [...parts, name].join('/');
+    let path = base + '.md';
+    if (used.has(key(path))) {
+      const id = String(file.firebaseKey || 'card').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+      path = base + ' (' + id + ').md';
+      for (let i = 2; used.has(key(path)); i++) path = base + ' (' + id + '-' + i + ').md';
+    }
+    used.add(key(path));
+    return path;
+  });
+}
+
 export function createController({els,getFirebaseDatabase,FIREBASE_CARDS_PATH,normalizeFirebaseCards}){
     function formatExportDate(now = new Date()) {
       const pad = (num) => String(num).padStart(2, '0');
@@ -24,13 +45,10 @@ export function createController({els,getFirebaseDatabase,FIREBASE_CARDS_PATH,no
         }
 
         const zip = new window.JSZip();
-        files.forEach((file) => {
-          const safePath = String(file.webkitRelativePath || file.name || 'untitled.md')
-            .replace(/^\/+/, '')
-            .replace(/\.\.(\/|\\)/g, '')
-            .trim() || 'untitled.md';
-          zip.file(safePath, String(file.content || ''), { binary: false });
-        });
+        const paths = uniqueMarkdownPaths(files);
+        files.forEach((file, i) => zip.file(paths[i], String(file.content || ''), { binary: false }));
+        if (Object.values(zip.files).filter((file) => !file.dir).length !== files.length)
+          throw Error('匯出檔案數與卡片數不符，已取消下載');
 
         const blob = await zip.generateAsync({ type: 'blob' });
         const timestamp = formatExportDate();

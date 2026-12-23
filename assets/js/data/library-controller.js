@@ -44,11 +44,15 @@ export function createLibraryController({
   function parseCards(files, storageKey) {
     session.layoutStorageKey = storageKey;
     graphSelection.clear();
-    const rawCards = files.map((file) => cardFromFile(file, cardParsers()));
+    const rawCards = files.map((file) => {
+      const node = cardFromFile(file, cardParsers());
+      node.localPreview = storageKey !== session.firebaseLayoutKey;
+      return node;
+    });
 
     const { nodeMap, links } = buildInitialLinks(rawCards);
     rawCards.forEach((card) => {
-      card.group = computeGroup(card, state.groupMode);
+      card.group = computeGroup(card);
     });
 
     replaceCards(state, rawCards, nodeMap);

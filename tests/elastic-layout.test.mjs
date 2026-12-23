@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const source = readFileSync(new URL('../assets/js/graph/elastic-layout.js', import.meta.url), 'utf8');
+const { createElasticDrag, cardMass } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const n=(id,x,y,type='concept',neighbors=[],incoming=[])=>({id,x,y,type,neighbors:new Set(neighbors),incoming});
+const a=n('a',0,0,'concept',['b']),b=n('b',200,0,'source',['a','c']),c=n('c',350,0,'concept',['b']),d=n('d',600,100);
+let s=createElasticDrag({nodes:[a,b,c,d],roots:[a],radius:()=>10});
+assert.deepEqual(s.changed(),[]); assert.deepEqual(s.step(),[]);
+s.translate(100,0); for(let i=0;i<24;i++)s.step();
+assert.equal(a.x,100); assert.ok(b.x>200&&b.x<260); assert.ok(c.x>350&&c.x<b.x+150); assert.equal(d.x,600); assert.equal(d.y,100);
+assert.ok(cardMass(n('x',0,0,'concept',[],Array(20)))>cardMass(n('x',0,0,'concept')));
+const e=n('e',0,0,'concept',['f']),f=n('f',500,0,'source',['e']),g=n('g',900,0,'source',['f']);
+s=createElasticDrag({nodes:[e,f,g],roots:[e,f],radius:()=>10});s.translate(300,100);for(let i=0;i<24;i++)s.step();assert.equal(e.x,300);assert.equal(f.x,800);assert.equal(f.x-e.x,500);assert.equal(f.y-e.y,0);
+const h=n('h',0,0),j=n('j',100,0),k=n('k',1000,0);
+s=createElasticDrag({nodes:[h,j,k],roots:[h],radius:()=>15});s.translate(100,0);for(let i=0;i<24;i++)s.step();assert.equal(h.x,100);assert.ok(Math.hypot(j.x-h.x,j.y-h.y)>0);assert.equal(k.x,1000);assert.ok(Math.abs(j.x-100)<=32.00001);
+const p=n('p',0,0,'concept',['q']),q=n('q',5000,0,'source',['p']);
+s=createElasticDrag({nodes:[p,q],roots:[p],radius:()=>10});s.translate(2000,0);for(let i=0;i<30;i++)s.step();assert.ok(q.x<=5120.00001);
+console.log('elastic drag: idle, tiered pull, mass, rigid multi-selection, collision, cap all PASS');

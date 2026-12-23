@@ -34,7 +34,7 @@ export function createCardDialogs({els,state,matchesQuery,getAllNeighborCount,ap
           return `
             <div class="search-result-item" data-node-id="${escapeHtml(node.id)}">
               <div class="search-result-title">${escapeHtml(node.title)}</div>
-              <div class="search-result-meta">${typeLabel} ・ ${escapeHtml(node.folder || 'root')}</div>
+              <div class="search-result-meta">${typeLabel} ・ ${escapeHtml(node.group || '未分群')}</div>
               <div class="search-result-snippet">${snippet}${rawText.length > 140 ? '…' : ''}</div>
             </div>
           `;

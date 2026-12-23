@@ -4,7 +4,7 @@ export function workspaceButton(label,action,title=label){
 export function renderPreviewView({els,state,node,id,raw,title,previewCache,editableBody,getTypeLabelByKey,parseMetaValue,selectNode,bindRenderedCardLinks,same,scroll}) {
   els.detailPanel.replaceChildren();
   const heading=document.createElement('h2');heading.className='map-preview-title';heading.textContent=title;
-  const meta=document.createElement('div');meta.className='map-preview-meta';meta.textContent=[getTypeLabelByKey(node.type),parseMetaValue(raw,'domain')||node.folder,parseMetaValue(raw,'status')].filter(Boolean).join(' · ');
+  const meta=document.createElement('div');meta.className='map-preview-meta';meta.textContent=[getTypeLabelByKey(node.type),node.group || '未分群',parseMetaValue(raw,'status')].filter(Boolean).join(' · ');
   const body=document.createElement('div');body.className='content-box map-preview-body detail-body';body.innerHTML=previewCache.get(id,editableBody(raw,title))||'<div class="empty">目前沒有卡片內容。</div>';
   const refs=document.createElement('div');refs.className='map-preview-refs';
   const label=document.createElement('h4');label.textContent='被以下卡片引用';refs.append(label);

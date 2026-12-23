@@ -1,5 +1,14 @@
 import { sourceId, targetId } from '../core/card-index.js';
 
+// The global map follows the preview, not the selected editor or a secondary
+// membership. In local mode all visible neighborhood groups remain available.
+export function visibleGroupEntries(buckets, mode, preview) {
+  if (mode === 'local') return [...buckets];
+  const key = preview?.group;
+  const members = key && buckets.get(key);
+  return members && members.includes(preview) ? [[key, members]] : [];
+}
+
 export function buildLocalGraph(state, rootId, depth = 1) {
       if (!rootId || !state.nodeMap.has(rootId)) return { nodes: state.nodes, links: state.links };
       const visited = new Set([rootId]);

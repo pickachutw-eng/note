@@ -1,3 +1,5 @@
+import { splitFrontmatter } from '../markdown-editor.js?v=1.3.7';
+
 export function createController({pickFirstValue,normalizeTitle,extractFirstMarkdownH1,extractTitle}){
     function normalizeCardTypeForMarkdown(type = '') {
       const raw = String(type || '').trim();
@@ -17,7 +19,9 @@ export function createController({pickFirstValue,normalizeTitle,extractFirstMark
     function normalizeFirebaseDataToList(data) {
       if (!data) return [];
       if (Array.isArray(data)) {
-        return data.filter(Boolean).map((value, index) => ({ key: String(index), value }));
+        return Object.entries(data)
+          .filter(([, value]) => value != null)
+          .map(([key, value]) => ({ key, value }));
       }
       if (data.cards && typeof data.cards === 'object') {
         return normalizeFirebaseDataToList(data.cards);
@@ -35,22 +39,14 @@ export function createController({pickFirstValue,normalizeTitle,extractFirstMark
       const raw = String(pickFirstValue(value, ['rawContent', 'markdown', 'md'], '') || '').replace(/\r\n?/g, '\n');
       const body = String(pickFirstValue(value, ['content', 'body', 'text', '正文'], '') || '').replace(/\r\n?/g, '\n');
       const fallbackTitle = normalizeTitle(id) || '未命名卡片';
-      const firebaseTitle = normalizeTitle(String(pickFirstValue(value, ['title', 'name', 'cardTitle'], '') || ''));
       const makeMeta = () => '---\n' + 'id: ' + id + '\n' + 'type: ' + type + '\n' + 'domain: ' + domain + '\n' + 'status: ' + status + '\n' + 'noteCreatedAt: ' + createdAt + '\n' + 'createdAt: ' + createdAt + '\n' + '---\n';
       const hasH1 = text => !!extractFirstMarkdownH1(text);
-      const hasFrontmatter = text => /^---[\s\S]*?---\n?/m.test(String(text || ''));
-      const rawH1 = extractFirstMarkdownH1(raw);
+      const hasFrontmatter = text => !!splitFrontmatter(text).meta;
+      // The editor saves the complete document in rawContent. A heading in
+      // the separate body is a section, never a replacement for its title.
       const bodyH1 = extractFirstMarkdownH1(body);
-
-      // 標題判定原則：優先採用 Markdown 本文自己的 H1。
-      // 若 rawContent 的 H1 看起來只是舊 title 欄位產生的殘留，而 content/body 有另一個 H1，改採 content/body。
-      if (bodyH1 && (!rawH1 || (firebaseTitle && rawH1 === firebaseTitle && bodyH1 !== rawH1))) {
-        const meta = hasFrontmatter(raw) ? (raw.match(/^---[\s\S]*?---\n?/m)?.[0] || makeMeta()) : makeMeta();
-        return meta + body.trim();
-      }
-
       if (raw.trim()) {
-        if (hasH1(raw) && hasFrontmatter(raw)) return raw.trim();
+        if (hasH1(raw) && hasFrontmatter(raw)) return raw;
         if (hasH1(raw)) return makeMeta() + raw.trim();
         return makeMeta() + '# ' + fallbackTitle + '\n\n' + raw.trim();
       }

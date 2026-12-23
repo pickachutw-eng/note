@@ -29,7 +29,6 @@ export function createCardSaves({
       title: h1Title,
       type: getTypeLabelByKey(node.type),
       typeKey: node.type || 'concept',
-      domain: parseMetaValue(raw, 'domain') || node.folder || '',
       groups: cardGroupPaths(node),
       noteCreatedAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
       createdAt: parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '',
@@ -77,7 +76,9 @@ export function createCardSaves({
     saveStatusButton.title = '開啟本機草稿管理及儲存重試';
   }
   function scheduleFirebaseCardSave(node, delay = 420) {
-    if (!node || !session.authController?.user) return;
+    if (!node || node.localPreview || !session.authController?.user ||
+        !session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey ||
+        state.nodeMap.get(node.id) !== node) return;
     const key = escapeFirebaseKey(node.firebaseKey || node.id);
     node.firebaseKey = key;
     recordWorkspaceEdit(node.id);

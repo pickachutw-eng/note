@@ -1,7 +1,9 @@
+import {editImages,bindImages as bindPreviewImages,snapshot,attachmentHTML} from './attachments.js';
+import { cardReference } from '../core/card-index.js';
 import {bindEditorWebLinks} from './web-links.js';
 import {renderEditorMarkup} from './editor-markup.js';
 import {bindEditorTitle,rankMentionCards} from './editor-events.js';
-export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS,updateDetailField,editorToMarkdown,bindRenderedCardLinks,runWysiwygCommand,extractTableRowsFromHtml,extractTableRowsFromPlainText,insertHtmlAtCurrentSelection,buildEditableHtmlTable,getTypeLabelByKey,deleteCard,selectNode,showTooltip,hideTooltip,normalizeLinkKey,extractInternalLinks,workspaceButton,editorContextJump,editorViews}) {
+export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS,updateDetailField,editorToMarkdown,bindRenderedCardLinks,runWysiwygCommand,extractTableRowsFromHtml,extractTableRowsFromPlainText,insertHtmlAtCurrentSelection,buildEditableHtmlTable,getTypeLabelByKey,deleteCard,selectNode,showTooltip,hideTooltip,normalizeLinkKey,extractInternalLinks,workspaceButton,editorContextJump,editorViews}) {
   const lifecycle = new AbortController();
   const signal = lifecycle.signal;
   const node = state.nodeMap.get(nodeId);
@@ -18,8 +20,19 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
 
   const contentInput = root.querySelector('[data-editor-id="detailContentInput"]');
   const contentPreview = root.querySelector('[data-editor-id="detailContentPreview"]');
+  if (node.localPreview) {
+    const notice = document.createElement('small');
+    notice.textContent = '本機唯讀預覽 · 如需修改，請使用匯入編輯區';
+    root.prepend(notice);
+    h1TitleInput.readOnly = true;
+    h1TitleInput.title = '本機唯讀預覽';
+    contentInput.readOnly = true;
+    root.querySelectorAll('.detail-field-input').forEach((el) => { el.disabled = true; });
+    root.querySelectorAll('[data-editor-id="detailDangerZone"], [data-editor-id="bodyUndo"], [data-editor-id="bodyRedo"]')
+      .forEach((el) => { el.hidden = true; });
+  }
   const contentEditorPanel = root.querySelector('[data-editor-id="detailContentEditorPanel"]');
-  let lastEditorHtml=contentPreview?.innerHTML;
+  let lastEditorHtml=snapshot(contentPreview);
   let savedBody=editableBody(raw,displayH1Title),sourceMode=false,composing=false;
   contentInput.value=savedBody;
   const undoStack=[],redoStack=[];
@@ -53,9 +66,9 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
   redoBtn.addEventListener('click',()=>travelHistory(true));
 
   const syncWysiwygToMarkdown = (kind='edit') => {
-    if(signal.aborted||sourceMode||composing)return;
-    if(!contentInput||!contentPreview||contentPreview.innerHTML===lastEditorHtml)return;
-    lastEditorHtml=contentPreview.innerHTML;
+    if(node.localPreview||signal.aborted||sourceMode||composing)return;
+    if(!contentInput||!contentPreview||snapshot(contentPreview)===lastEditorHtml)return;
+    lastEditorHtml=snapshot(contentPreview);
     const markdown=editorToMarkdown(contentPreview);
     if(markdown===savedBody)return;
     rememberBody(kind);savedBody=markdown;contentInput.value=markdown;
@@ -115,23 +128,27 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
     sel.removeAllRanges();
     sel.addRange(savedWysiwygRange);
   };
-  // 點選卡片後，內容區直接處於可編輯狀態；不再區分「編輯／完成」按鈕。
+  // Local previews allow reading attachments without mounting upload or editing actions.
+  const bindImages = node.localPreview
+    ? () => bindPreviewImages(contentPreview, attachments.resolve)
+    : editImages(contentPreview,attachments,escapeHtml,()=>syncWysiwygToMarkdown('image'));
   if (contentPreview) {
     if (contentPreview.querySelector('.empty')) contentPreview.innerHTML = '<p></p>';
-    contentPreview.setAttribute('contenteditable','true');
+    contentPreview.setAttribute('contenteditable', node.localPreview ? 'false' : 'true');
+    if (node.localPreview) bindImages();
     contentPreview.classList.add('wysiwyg-editing');
     bindRenderedCardLinks(contentPreview);
     bindEditorWebLinks(contentPreview);
-    lastEditorHtml=contentPreview.innerHTML;
+    lastEditorHtml=snapshot(contentPreview);
   }
   const modeBtn=root.querySelector('[data-editor-id="markdownMode"]');
   function saveSource(kind='edit'){
-    if(!sourceMode||signal.aborted||composing||contentInput.value===savedBody)return;
+    if(node.localPreview||!sourceMode||signal.aborted||composing||contentInput.value===savedBody)return;
     rememberBody(kind);savedBody=contentInput.value;updateDetailField(currentNodeId,'content',savedBody);
   }
   function loadRich(){
     contentPreview.innerHTML=renderMarkdown(savedBody)||'<p></p>';
-    bindRenderedCardLinks(contentPreview);lastEditorHtml=contentPreview.innerHTML;
+    bindImages();bindRenderedCardLinks(contentPreview);lastEditorHtml=snapshot(contentPreview);
   }
   modeBtn.addEventListener('click',()=>{
     if(sourceMode){saveSource();sourceMode=false;contentInput.hidden=true;contentPreview.hidden=false;loadRich();modeBtn.textContent='Markdown 原始碼';}
@@ -182,7 +199,7 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
     document.body.append(dialog);draw();dialog.showModal();input.focus();
   }
   contentPreview.addEventListener('keydown',e=>{
-    if(e.isComposing||composing)return;
+    if(node.localPreview||e.isComposing||composing)return;
     const sel=window.getSelection();
     if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='p'){
       e.preventDefault();e.stopPropagation();openEditorCommands();
@@ -198,20 +215,6 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
     const text = data.getData('text/plain');
     const rows = extractTableRowsFromHtml(html);
     const tableRows = rows.length ? rows : extractTableRowsFromPlainText(text);
-    const image = [...(data.items||[])].find(item=>/^image\/(png|jpeg|gif|webp)$/.test(item.type))?.getAsFile();
-    if(image && !html){
-      e.preventDefault();
-      if(image.size>512000){alert('圖片超過 500 KB，請先縮小或使用圖片網址。');return;}
-      const sel=window.getSelection(),range=sel?.rangeCount?sel.getRangeAt(0).cloneRange():null;
-      const reader=new FileReader();
-      reader.onload=()=>{
-        if(!contentPreview.isConnected||!range||!contentPreview.contains(range.commonAncestorContainer))return;
-        contentPreview.focus();sel.removeAllRanges();sel.addRange(range);
-        insertHtmlAtCurrentSelection('<img alt="剪貼簿圖片" src="'+escapeAttr(String(reader.result))+'">');
-        syncWysiwygToMarkdown();
-      };
-      reader.readAsDataURL(image);return;
-    }
     if (!tableRows.length && !html) return;
     e.preventDefault();
     if(tableRows.length) insertHtmlAtCurrentSelection(buildEditableHtmlTable(tableRows));
@@ -227,7 +230,11 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
           if(!safe)el.removeAttribute(attr.name);
         }
       }
-      insertHtmlAtCurrentSelection(doc.body.innerHTML);
+      for(const img of doc.querySelectorAll('img[src]')){
+        const src=img.getAttribute('src');
+        img.outerHTML=attachmentHTML(src,img.alt,escapeHtml);
+      }
+      insertHtmlAtCurrentSelection(doc.body.innerHTML);bindImages();
     }
     syncWysiwygToMarkdown();
     hideFloatingToolbar();
@@ -373,9 +380,11 @@ export function mountCardEditor(nodeId,root,{state,getTypeKeyByLabel,parseMetaVa
     link.className = 'internal-card-link';
     link.setAttribute('role', 'button');
     link.setAttribute('tabindex', '0');
-    link.setAttribute('data-target', title);
+    link.setAttribute('data-target', card.id);
+    link.dataset.mdSource = cardReference(card.id, title);
     link.setAttribute('contenteditable', 'false');
     link.textContent = `[${title}]`;
+    link.dataset.renderedText = link.textContent;
     const space = document.createTextNode('\u00a0');
     mentionRange.insertNode(space);
     mentionRange.insertNode(link);

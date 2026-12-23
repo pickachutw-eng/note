@@ -1,3 +1,6 @@
+import { bindExchange } from './exchange/controller.js';
+import { createAttachments } from './data/attachments.js';
+import { bindImages, menu } from './ui/attachments.js';
 import { createCardFields, escapeRegExp } from './core/card-fields.js';
 import { createGraphController } from './graph/controller.js';
 import { createSpatialGroups } from './graph/groups.js';
@@ -73,6 +76,8 @@ const {
   readLayout,
   saveLayout,
   layoutRadius,
+  updateGraphGeometry,
+  layoutDomain,
   arrangeLocalGraph,
   restoreGraphLayout,
   computeGroup,
@@ -102,14 +107,16 @@ const {
   session,
   updateDetailField: (...args) => updateDetailField(...args),
   cardGroupPaths: (...args) => cardGroupPaths(...args),
+  parseMetaValue,
   scheduleDetailContentHeightAdjust,
   canSync: (...args) => canSync(...args),
-  renderSpatialGroups: (...args) => renderSpatialGroups(...args),
+  prepareGroups: (...args) => prepareGroups(...args),
   selectNode,
   getWorkspaceController,
   renderCardPreview,
 });
-const { cardGroupPaths, renderSpatialGroups } = createSpatialGroups({
+const { cardGroupPaths, writeGroupPaths, prepareGroups, refreshPreviewGroup } = createSpatialGroups({
+  getVisiblePreviewId: () => els.detailPanel.hidden ? null : getWorkspaceController().previewId,
   parseMetaValue,
   session,
   updateDetailField: (...args) => updateDetailField(...args),
@@ -117,6 +124,8 @@ const { cardGroupPaths, renderSpatialGroups } = createSpatialGroups({
   scheduleFirebaseCardSave: (...args) => scheduleFirebaseCardSave(...args),
   renderGraph,
   layoutRadius,
+  updateGraphGeometry,
+  layoutDomain,
   saveLayout,
 });
 const { pendingCardSaves, queueCardSave, refreshSaveStatus, scheduleFirebaseCardSave, initSaveStatus } =
@@ -178,6 +187,7 @@ const { createCardAtGraphPoint, rebuildLinkState, updateDetailField, deleteCard 
   parseMetaValue,
   setMetaValue,
   cardGroupPaths,
+  writeGroupPaths,
   setBodyContent,
   extractTitle,
   renderGraph,
@@ -274,6 +284,7 @@ function getWorkspaceController() {
     createWindowManager,
     mountCardEditor,
     renderPreviewView,
+    refreshPreviewGroup,
     renderWorkspaceView,
     getLayoutStorageKey: () => session.layoutStorageKey,
     getMetadataSync: () => session.metadataSync,
@@ -316,7 +327,21 @@ function renderDetail(...args) {
   return getWorkspaceController().renderDetail(...args);
 }
 
+const attachments = createAttachments({
+  canEdit: () =>
+    session.firebaseLibraryLoaded &&
+    !session.syncSuspended &&
+    !session.syncBusy &&
+    !session.recoveryBusy &&
+    session.layoutStorageKey === session.firebaseLayoutKey,
+  account: () => session.authController?.user,
+  db: getFirebaseDatabase,
+  storage: () => window.firebase.storage(),
+  bucket: FIREBASE_CONFIG.storageBucket,
+});
 function bindRenderedCardLinks(root) {
+  if (root.matches('.map-preview-body'))
+    bindImages(root, attachments.resolve, (el) => menu(el, attachments.resolve, undefined, undefined, attachments.diagnose));
   return bindCardLinks(root, { resolveInternalCardTarget, selectNode, els, showTooltip, hideTooltip });
 }
 
@@ -336,6 +361,7 @@ function insertHtmlAtCurrentSelection(html) {
 }
 function mountCardEditor(nodeId, root) {
   return mountEditorController(nodeId, root, {
+    attachments,
     state,
     getTypeKeyByLabel,
     parseMetaValue,
@@ -449,6 +475,7 @@ function closeSidebar() {
 }
 initGraph();
 bindEvents();
+bindExchange({ session, cardGroupPaths, attachments, getFirebaseDatabase, pendingCardSaves, loadFirebaseCards, normalizeFirebaseCards });
 initSaveStatus();
 initRecoveryDialog();
 initWorkspace();
