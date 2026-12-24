@@ -1,17 +1,13 @@
 import { mountGroups } from './group-picker.js';
 import { previewMap } from './ai-map.js';
 import { editDraft, promote, targetFor, types, values, pools, candidatePool, homePool, transitionCandidate, sharedTrashEntries, trashCandidate, restoreSharedTrash, purgeSharedTrash } from '../data/ai-inbox.js';
-import { compareWrite } from '../card-recovery.js?v=2.2.0';
+import { compareWrite } from '../card-recovery.js?v=2.2.1';
 import { importMeta } from '../data/candidate-source.js';
 import { editableBody } from '../markdown-editor.js?v=1.3.7';
 import { normalizeLinkKey } from '../core/card-index.js';
 import { list as metaList } from '../exchange/schema.js';
+import { relationsFor, relationLimit, reasonLimit, adoptedLinks, withRelationBody } from '../data/relationship-review.js';
 
-const split = (s) =>
-  s
-    .split(/[,，\n]/)
-    .map((x) => x.trim())
-    .filter(Boolean);
 export function bindInbox({
   layoutRadius,
   cardGroupPaths,
@@ -45,7 +41,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.2.0';
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.2.1';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -64,7 +60,7 @@ export function bindInbox({
   });
   frame.connectInbox = (editor) => {
     const doc = frame.contentDocument;
-    let draftGroups = [];
+    let draftGroups = [], draftRelations = [], relationReadonly = false, alreadyMaterialized = false;
     const ui = Object.fromEntries([...doc.querySelectorAll('[data-id]')].map((x) => [x.dataset.id, x]));
     ui.editor = doc.getElementById('editor');
     const tabs = [...doc.querySelectorAll('#cloudPools [data-pool]')];
@@ -108,7 +104,7 @@ export function bindInbox({
         const n = liveOfficial(r, id);
         return [id, { ...r, title: n.title, content: editableBody(n.rawContent, n.title),
           type: state.typeConfig[n.type]?.label || n.type || r.type,
-          suggestedGroups: cardGroupPaths(n), suggestedLinks: n.links }];
+          suggestedGroups: cardGroupPaths(n), suggestedLinks: n.links, suggestedRelations: undefined, relationReview: undefined }];
       }));
     }
     function updateTabs() {
@@ -160,26 +156,139 @@ export function bindInbox({
       focusNode(id);
       selectNode(id);
     };
+    function resolveRelation(id) {
+      const node = state.nodeMap.get(id);
+      const pending = Object.entries(rows).find(([,r]) => {
+        try { return waiting(r) && importMeta(r)?.id === id; } catch { return false; }
+      });
+      return {node, pending:pending?.[1]};
+    }
+    function currentRelations() {
+      return draftRelations.map(r => {
+        const {node,pending} = resolveRelation(r.id);
+        return {...r, title:String(node?.title || pending?.title || r.title || r.id).replace(/[\r\n]+/g,' ').slice(0,200)};
+      });
+    }
+    function relationSummary() {
+      const selected = adoptedLinks(draftRelations).length;
+      const missingReasons = draftRelations.filter(r=>r.mode==='body' && !r.reason?.trim()).length;
+      ui.relationSummary.textContent = draftRelations.length
+        ? (alreadyMaterialized ? '正式卡片的關聯 ' + draftRelations.length + ' 筆' :
+          '已採納 ' + selected + ' / ' + draftRelations.length + (missingReasons ? ' · ' + missingReasons + ' 項待填理由' : ' · 納入正文會附上關聯理由'))
+        : '尚無建議關聯';
+      ui.relationSummary.classList.toggle('issue', !!missingReasons);
+    }
     function relations() {
       ui.relations.replaceChildren();
       ui.related.hidden = true;
-      for (const id of new Set(split(ui.links.value).slice(0, 32))) {
-        const node = state.nodeMap.get(id);
-        const pending = Object.entries(rows).find(([,r]) => {
-          try { return waiting(r) && importMeta(r)?.id === id; } catch { return false; }
-        });
+      ui.relationAdd.hidden = relationReadonly;
+      ui.relationHeading.textContent = alreadyMaterialized ? '卡片連結' : '建議關聯';
+      relationSummary();
+      for (const r of draftRelations) {
+        const {node,pending} = resolveRelation(r.id);
+        const title = node?.title || pending?.title || r.title || r.id;
+        const item = doc.createElement('section');
+        item.className = 'relation-item';
+        item.dataset.relationId = r.id;
+        const top = doc.createElement('div');
+        top.className = 'relation-top';
+        const check = doc.createElement('input');
+        check.type = 'checkbox';
+        check.className = 'relation-check';
+        check.checked = r.mode !== 'none';
+        check.disabled = relationReadonly;
+        check.setAttribute('aria-label', '採納關聯 ' + title);
         const chip = doc.createElement('button');
-        chip.textContent = '↗ ' + (node?.title || (pending ? pending[1].title + '（備選）' : '找不到 ' + id));
+        chip.className = 'relation-card';
+        chip.textContent = title + (pending && !node ? '（備選）' : !node && !pending ? '（找不到）' : '');
         chip.disabled = !node && !pending;
-        chip.title = id;
-        chip.onclick = () => {
-          ui.related.hidden = false;
-          ui.related.open = true;
-          ui.related.querySelector('summary').textContent = node?.title || pending[1].title;
-          ui.related.querySelector('div').textContent = node?.content ?? pending[1].content;
+        chip.title = r.id;
+        chip.onclick = () => openRelated(r.id);
+        if (!alreadyMaterialized) top.append(check);
+        top.append(chip);
+        const original = values(current?.suggestedLinks).includes(r.id) ||
+          Object.values(current?.suggestedRelations || {}).some(p => p?.id === r.id);
+        if (!relationReadonly && !original) {
+          const remove = doc.createElement('button');
+          remove.className = 'relation-remove';
+          remove.textContent = '×';
+          remove.setAttribute('aria-label', '移除關聯 ' + title);
+          remove.onclick = () => { draftRelations = draftRelations.filter(x=>x.id !== r.id); relations(); changed(); };
+          top.append(remove);
+        }
+        item.append(top);
+        let reason;
+        const reasonState = () => {
+          if (!reason || relationReadonly) return;
+          const required = r.mode === 'body';
+          reason.placeholder = required ? '請補充理由才能納入正文' : '未提供關聯理由，可補充';
+          reason.setAttribute('aria-invalid', String(required && !r.reason?.trim()));
         };
-        ui.relations.append(chip);
+        if (!alreadyMaterialized) {
+          reason = doc.createElement(relationReadonly ? 'p' : 'textarea');
+          reason.className = 'relation-reason';
+          if (relationReadonly) reason.textContent = r.reason || '未提供關聯理由';
+          else {
+            reason.rows = 2; reason.maxLength = reasonLimit;
+            reason.value = r.reason || '';
+            reason.setAttribute('aria-label', '關聯理由 ' + title);
+            reason.oninput = () => {
+              r.reason = reason.value.replace(/[\r\n]+/g,' ');
+              if (reason.value !== r.reason) reason.value = r.reason;
+              reasonState(); relationSummary();
+            };
+            reasonState();
+          }
+          item.append(reason);
+        }
+        const mode = doc.createElement('select');
+        mode.className = 'relation-mode';
+        mode.setAttribute('aria-label','採納方式 ' + title);
+        mode.add(new Option('僅建立連線','link'));
+        mode.add(new Option('納入正文＋連線','body'));
+        mode.value = r.mode === 'body' ? 'body' : 'link';
+        mode.disabled = relationReadonly || !check.checked;
+        if (!alreadyMaterialized && !relationReadonly) item.append(mode);
+        check.onchange = () => {
+          r.mode = check.checked ? mode.value : 'none';
+          mode.disabled = !check.checked;
+          reasonState(); relationSummary(); changed();
+        };
+        mode.onchange = () => { if (check.checked) { r.mode = mode.value; reasonState(); relationSummary(); changed(); } };
+        if (relationReadonly && !alreadyMaterialized) {
+          const caption = doc.createElement('small');
+          caption.textContent = r.mode === 'none' ? '未採納' : r.mode === 'body' ? '已採納 · 納入正文' : '已採納 · 建立連線';
+          item.append(caption);
+        }
+        ui.relations.append(item);
       }
+    }
+    function openRelated(key) {
+      const exact = state.nodeMap.get(key);
+      const same = state.nodes.filter(n=>normalizeLinkKey(n.title) === normalizeLinkKey(key));
+      const {node,pending} = resolveRelation(exact?.id || (same.length === 1 ? same[0].id : key));
+      if (!node && !pending) return;
+      ui.related.hidden = false;
+      ui.related.open = true;
+      ui.related.querySelector('summary').textContent = node?.title || pending?.title;
+      ui.related.querySelector('div').textContent = node?.content ?? pending?.content ?? '';
+      ui.related.scrollIntoView({block:'nearest'});
+    }
+    function addRelation() {
+      if (relationReadonly) return;
+      const key = ui.links.value.trim();
+      if (!key) return;
+      const sameTitle = state.nodes.filter(n => normalizeLinkKey(n.title) === normalizeLinkKey(key));
+      const node = state.nodeMap.get(key) || (sameTitle.length === 1 ? sameTitle[0] : null);
+      if (!node) return tell('請選擇存在的正式卡片；同名卡請使用 ID。');
+      const existing = draftRelations.find(r=>r.id === node.id);
+      if (existing) existing.mode = existing.mode === 'body' ? 'body' : 'link';
+      else {
+        if (draftRelations.length >= relationLimit) return tell('建議關聯最多 32 筆。');
+        draftRelations.push({id:node.id,title:node.title,mode:'link'});
+      }
+      ui.links.value = '';
+      relations(); changed();
     }
     function duplicates() {
       const name = normalizeLinkKey(ui.title.value);
@@ -289,7 +398,7 @@ export function bindInbox({
         body: r.content,
         model: r.model,
         type: r.type || types[0],
-        links: values(r.suggestedLinks).join(', '),
+        links: '',
 
         merge: '',
       })) {
@@ -297,6 +406,19 @@ export function bindInbox({
         ui[key].disabled = readonly;
       }
       draftGroups = values(r.suggestedGroups);
+      relationReadonly = readonly;
+      alreadyMaterialized = done || (deleted && r.record?.kind !== 'candidate');
+      // The accepted pool reads the live official card, not a second generated copy.
+      try {
+        draftRelations = relationsFor(alreadyMaterialized
+          ? {...r, provider:'正式卡片', suggestedRelations:undefined, relationReview:undefined}
+          : r);
+      } catch (e) {
+        // Never silently discard malformed review metadata on save.
+        draftRelations = [];
+        relationReadonly = true;
+        tell('關聯資料無法解析，請重新整理或修復後再儲存：' + e.message);
+      }
       mountGroups(ui.groups, {
         catalog: frame.groupCatalog, readonly,
         read: () => draftGroups,
@@ -383,6 +505,7 @@ export function bindInbox({
       if (!editor.active && !editor.enter()) return;
       updateTabs();
       doc.getElementById('ai-targets').replaceChildren(...state.nodes.map((n) => new Option(n.title, n.id)));
+      doc.getElementById('relation-targets').replaceChildren(...state.nodes.map(n=>new Option(n.title,n.id)));
       refresh();
     }
     function localNav(section) {
@@ -423,16 +546,18 @@ export function bindInbox({
       if (!editor.active || ui.body.disabled) return;
       dirty = true;
       tell('尚未儲存備選修改');
-      if (!ui.mapView.hidden) ui.map.click();
+      if (!ui.mapView.hidden) drawMap();
+      else if (!ui.rendered.hidden && !alreadyMaterialized) renderPreview();
     };
     ui.editor.addEventListener('input', changed);
     ui.properties.addEventListener('input', changed);
-    ui.links.oninput = relations;
+    ui.links.addEventListener('input',event=>event.stopPropagation());
+    ui.links.onkeydown = event=>{ if(event.key === 'Enter') {event.preventDefault();addRelation();} };
+    ui.addLink.onclick = addRelation;
     ui.title.addEventListener('input', () => {
       if (editor.active) duplicates();
     });
-    ui.merge.oninput = () =>
-      (ui.accept.textContent = ui.merge.value.trim() ? '合併至正式卡' : '收錄至大地圖');
+    ui.merge.oninput = () => { ui.accept.textContent = ui.merge.value.trim() ? '合併至正式卡' : '收錄至大地圖'; };
     ui.body.onpaste = (e) => {
       if (!editor.active || ui.body.disabled) return;
       const md = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
@@ -445,42 +570,50 @@ export function bindInbox({
       changed();
       duplicates();
     };
+    function drawMap() {
+      previewMap(
+        ui.mapView.querySelector('svg'),
+        state,
+        {
+          id: selected,
+          title: ui.title.value,
+          links: adoptedLinks(draftRelations),
+          proposals: draftRelations.map(r=>r.id),
+          groups: draftGroups,
+          content: ui.body.value,
+          merge: ui.merge.value.trim(),
+          type: Object.keys(state.typeConfig).find((k) => state.typeConfig[k].label === ui.type.value),
+        },
+        { layoutRadius, cardGroupPaths },
+      );
+    }
     ui.map.onclick = () => {
       ui.mapView.hidden = !ui.mapView.hidden;
       ui.map.textContent = ui.mapView.hidden ? '關聯預覽' : '返回正文';
-      if (!ui.mapView.hidden) {
-        previewMap(
-          ui.mapView.querySelector('svg'),
-          state,
-          {
-            id: selected,
-            title: ui.title.value,
-            links: split(ui.links.value),
-            groups: draftGroups,
-            content: ui.body.value,
-            merge: ui.merge.value.trim(),
-            type: Object.keys(state.typeConfig).find((k) => state.typeConfig[k].label === ui.type.value),
-          },
-          { layoutRadius, cardGroupPaths },
-        );
-      }
+      if (!ui.mapView.hidden) drawMap();
       ui.body.hidden = !ui.mapView.hidden;
       ui.rendered.hidden = true;
       ui.preview.textContent = '預覽';
     };
+    function renderPreview() {
+      const content = alreadyMaterialized ? ui.body.value : withRelationBody(ui.body.value, currentRelations(), ui.merge.value.trim());
+      ui.rendered.innerHTML = renderMarkdown(content);
+      editor.bindImages?.(ui.rendered, resolveAttachment);
+      for (const link of ui.rendered.querySelectorAll('.internal-card-link')) {
+        link.onclick = () => openRelated(link.dataset.target);
+        link.onkeydown = event=>{ if (event.key === 'Enter') openRelated(link.dataset.target); };
+      }
+      for (const a of ui.rendered.querySelectorAll('a')) {
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      }
+    }
     const preview = (force = false) => {
       if (!ui.mapView.hidden) ui.map.click();
       ui.body.hidden = force || !ui.body.hidden;
       ui.rendered.hidden = !ui.body.hidden;
       ui.preview.textContent = ui.body.hidden ? '編輯' : '預覽';
-      if (ui.body.hidden) {
-        ui.rendered.innerHTML = renderMarkdown(ui.body.value);
-        editor.bindImages?.(ui.rendered, resolveAttachment);
-        for (const a of ui.rendered.querySelectorAll('a')) {
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-        }
-      }
+      if (ui.body.hidden) renderPreview();
     };
     const ready = () => editor.active && panel.open && !busy && !frame.inert && active() &&
       !session.syncBusy && !session.syncSuspended && !session.recoveryBusy && !pendingCardSaves.size;
@@ -488,10 +621,11 @@ export function bindInbox({
       return editDraft(input, previous, user);
     }
     function editorDraft(user) {
+      if (relationReadonly) throw Error('關聯資料無法安全儲存。');
       return edit({
         title: ui.title.value.trim(), content: ui.body.value, type: ui.type.value,
         model: ui.model.value, conversationUrl: current?.conversationUrl,
-        suggestedGroups: draftGroups, suggestedLinks: split(ui.links.value),
+        suggestedGroups: draftGroups, relationReview: currentRelations(),
       }, current, user);
     }
     async function changeRow(db, id, expected, action, user, draft) {

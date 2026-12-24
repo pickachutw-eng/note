@@ -11,6 +11,8 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths }) 
       .map((k) => aliases.get(normalizeLinkKey(k)))
       .filter(Boolean),
   );
+  const proposed = new Set((draft.proposals || [])
+    .map(k=>aliases.get(normalizeLinkKey(k))).filter(Boolean));
   const placed = state.nodes
     .filter((n) => Number.isFinite(n.x) && Number.isFinite(n.y))
     .map((n) => ({ ...n }));
@@ -23,7 +25,7 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths }) 
       linkDistance: state.force.linkDistance,
       groupPaths: (n) => (n === center ? draft.groups : cardGroupPaths(n)),
     });
-  const links = placed.filter((n) => ids.has(n.id) && n !== target);
+  const links = placed.filter((n) => (ids.has(n.id) || proposed.has(n.id)) && n !== target);
   const zoom = Math.min(
     1,
     ...links.map((n) => Math.min(215 / Math.abs(n.x - center.x), 95 / Math.abs(n.y - center.y))),
@@ -47,8 +49,10 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths }) 
       .attr('y1', 135)
       .attr('x2', x(node))
       .attr('y2', y(node))
-      .attr('stroke', '#80abe2')
-      .attr('stroke-dasharray', '4 3');
+      .attr('stroke', ids.has(node.id) ? '#80abe2' : '#748096')
+      .attr('stroke-width', ids.has(node.id) ? 1.8 : 1)
+      .attr('stroke-dasharray', ids.has(node.id) ? null : '4 4')
+      .attr('data-adopted', String(ids.has(node.id)));
   }
   for (const node of [...links, center]) {
     const label = node === center && !target ? draft.title || '備選卡' : node.title;
