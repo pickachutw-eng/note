@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-const dataURL = text => 'data:text/javascript;base64,' + Buffer.from(text).toString('base64');
-const elasticURL = dataURL(readFileSync(new URL('../assets/js/graph/elastic-layout.js',import.meta.url),'utf8'));
-const source = readFileSync(new URL('../assets/js/graph/structural-layout.js',import.meta.url),'utf8').replace("'./elastic-layout.js'",JSON.stringify(elasticURL));
-const { settleStructure, assignMissingPositions, createLayoutUndo } = await import(dataURL(source));
-const {createElasticDrag} = await import(elasticURL);
+import {createElasticDrag} from '../assets/js/graph/elastic-layout.js';
+import {settleStructure,assignMissingPositions,createLayoutUndo} from '../assets/js/graph/structural-layout.js';
 const node=(id,x,y,neighbors=[],type='concept',groups=[],domain='')=>({id,x,y,type,neighbors:new Set(neighbors),incoming:[],groups,domain});
 const radius=n=>n.type==='source'?10:20, groupPaths=n=>n.groups, domainFor=n=>n.domain;
 const a=node('a',0,0,['b']),b=node('b',300,0,['a'],'source'),c=node('c',900,0);
@@ -26,8 +22,8 @@ assert.equal(assignMissingPositions({nodes:ns,radius,groupPaths,domainFor}).leng
 const r=node('r',0,0,[],'concept',['g'],'d'),g=node('g',200,0,[],'concept',['g'],'d'),d=node('d',400,0,[],'concept',['e'],'d'),u=node('u',650,0);
 const s=createElasticDrag({nodes:[r,g,d,u],roots:[r],radius,groupPaths,domainFor});
 s.translate(100,0);for(let i=0;i<30;i++)s.step();
-assert.ok(g.x>200&&d.x>400&&g.x-200>d.x-400);assert.equal(u.x,650);
-console.log('PASS: symmetric link pull, bounded edit, affinity, zero-distance collision, saved anchors, initial placement, group/domain drag');
+assert.ok(g.x>200&&d.x===400);assert.equal(u.x,650);
+console.log('PASS: symmetric link pull, bounded edit, affinity, zero-distance collision, saved anchors, initial placement, group drag ignores legacy domains');
 const journal=createLayoutUndo(), j=node('j',10,20), other=node('other',40,20);
 journal.capture('library',[j,other],n=>n===j?[0,0]:[30,20]);assert.ok(journal.available('library'));assert.equal(journal.restore('other',new Map()).length,0);
 other.x=99;assert.deepEqual(journal.restore('library',new Map([[j.id,j],[other.id,other]])),[j]);

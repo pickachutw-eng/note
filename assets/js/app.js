@@ -1,3 +1,4 @@
+import { bindInbox } from './ui/ai-inbox.js';
 import { bindExchange } from './exchange/controller.js';
 import { createAttachments } from './data/attachments.js';
 import { bindImages, menu } from './ui/attachments.js';
@@ -14,7 +15,7 @@ import { createWorkspaceController } from './ui/workspace-controller.js';
 import { state } from './state.js';
 import { els } from './dom.js';
 import { createRenderCache, editableBody, editorToMarkdown, safeDecode } from './markdown-editor.js?v=1.3.7';
-import { sharedWorkspace } from './workspace-sync.js?v=1.4.4.1';
+import { sharedWorkspace } from './workspace-sync.js?v=2.0.1';
 import { createWindowManager } from './window-manager.js?v=1.4.4.1';
 import { renderPreviewView, renderWorkspaceView, workspaceButton } from './ui/workspace-view.js';
 import { bindRenderedCardLinks as bindCardLinks } from './ui/card-links.js';
@@ -77,7 +78,6 @@ const {
   saveLayout,
   layoutRadius,
   updateGraphGeometry,
-  layoutDomain,
   arrangeLocalGraph,
   restoreGraphLayout,
   computeGroup,
@@ -125,7 +125,7 @@ const { cardGroupPaths, writeGroupPaths, prepareGroups, refreshPreviewGroup } = 
   renderGraph,
   layoutRadius,
   updateGraphGeometry,
-  layoutDomain,
+  refreshOpenEditors,
   saveLayout,
 });
 const { pendingCardSaves, queueCardSave, refreshSaveStatus, scheduleFirebaseCardSave, initSaveStatus } =
@@ -140,9 +140,10 @@ const { pendingCardSaves, queueCardSave, refreshSaveStatus, scheduleFirebaseCard
     getFirebaseDatabase,
     session,
     recordWorkspaceEdit,
-    openRecoveryDialog: (...args) => openRecoveryDialog(...args),
+    applySavedCard: (...args) => applyRecoveredCard(...args),
+    openRecoveryDialog: (mode) => openRecoveryDialog(mode),
   });
-const { downloadRecoveryJSON, withRecoveryLock, openRecoveryDialog, initRecoveryDialog } =
+const { downloadRecoveryJSON, withRecoveryLock, openRecoveryDialog, initRecoveryDialog, applyRecoveredCard } =
   createRecoveryController({
     session,
     refreshSaveStatus,
@@ -152,7 +153,7 @@ const { downloadRecoveryJSON, withRecoveryLock, openRecoveryDialog, initRecovery
     computeGroup,
     rebuildLinkState: (...args) => rebuildLinkState(...args),
     saveLayout,
-    arrangeLocalGraph,
+    layoutRadius, cardGroupPaths,
     updateGroups,
     applyFiltersAndRender,
     updateStats,
@@ -209,14 +210,12 @@ const {
   canSync,
   rememberGraphView,
   restoreLocalView,
-  renderBookmarks,
   updateSyncStatus,
   applyCloudMetadata,
   initMetadataSync,
 } = createMetadataController({
   session,
   applyFiltersAndRender,
-  closeSidebar,
   readLayout,
   workspaceKey,
   getWorkspaceController,
@@ -250,7 +249,6 @@ const { clearAll, readFilesFromInput, normalizeFirebaseCards, loadFirebaseCards,
     setMetaValue,
     restoreWorkspace,
     restoreLocalView,
-    renderBookmarks,
     updateSyncStatus,
     escapeHtml,
     pickFirstValue,
@@ -259,9 +257,16 @@ const { clearAll, readFilesFromInput, normalizeFirebaseCards, loadFirebaseCards,
     applyCloudMetadata,
     openCardListModal,
   });
+const startInbox = bindInbox({
+  layoutRadius, cardGroupPaths, session, state, pendingCardSaves,
+  getFirebaseDatabase, loadFirebaseCards, path: FIREBASE_CARDS_PATH, trashPath, applyRecoveredCard, downloadRecoveryJSON,
+  renderMarkdown: text => renderMarkdown(text), resolveAttachment: (...args) => attachments.resolve(...args), focusNode, selectNode,
+});
 const { initIntegratedAuth } = createAuthGate({
+  startInbox,
   session,
   pendingCardSaves,
+  refreshSaveStatus,
   initMetadataSync,
   loadFirebaseCards,
 });
@@ -443,7 +448,6 @@ function escapeAttr(str = '') {
 const {
   restoreDetailWidth,
   initColumnResizer,
-  closeSidebar: hideSidebar,
   bindEvents,
 } = createShellController({
   els,
@@ -470,9 +474,6 @@ const {
   resetForceSettings,
   getFirebaseLibraryLoaded: () => session.firebaseLibraryLoaded,
 });
-function closeSidebar() {
-  hideSidebar();
-}
 initGraph();
 bindEvents();
 bindExchange({ session, cardGroupPaths, attachments, getFirebaseDatabase, pendingCardSaves, loadFirebaseCards, normalizeFirebaseCards });

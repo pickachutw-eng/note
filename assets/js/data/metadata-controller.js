@@ -9,15 +9,12 @@ import {
   mergeWorkspace,
   sharedWorkspace,
   createMetadataSync,
-} from '../workspace-sync.js?v=1.4.4.1';
+} from '../workspace-sync.js?v=2.0.1';
 import { els } from '../dom.js';
-import { validKey } from '../card-recovery.js?v=1.3.7';
-import { workspaceButton } from '../ui/workspace-view.js';
 import { hasPosition } from '../graph/graph-model.js';
 export function createMetadataController({
   session,
   applyFiltersAndRender,
-  closeSidebar,
   readLayout,
   workspaceKey,
   getWorkspaceController,
@@ -29,7 +26,6 @@ export function createMetadataController({
 }) {
   const syncPath = String(FIREBASE_CARDS_PATH).replace(/\/+$/, '') + '_sync/v1';
   const localViewKey = () => session.layoutStorageKey + ':view';
-  const bookmarkKey = () => session.layoutStorageKey + ':bookmarks';
   function canSync() {
     return (
       session.firebaseLibraryLoaded &&
@@ -98,86 +94,6 @@ export function createMetadataController({
     if (!applyGraphView(getJSON(localViewKey(), null)))
       state.svg.interrupt().call(state.zoom.transform, d3.zoomIdentity);
   }
-  function localBookmarks() {
-    const raw = getJSON(bookmarkKey(), {}),
-      out = {};
-    for (const [id, b] of Object.entries(raw || {}))
-      if (validKey(id) && b && typeof b.name === 'string' && validView(b.view)) out[id] = b;
-    return out;
-  }
-  function renderBookmarks() {
-    const box = document.getElementById('viewBookmarks');
-    if (!box) return;
-    box.replaceChildren();
-    const entries = Object.entries(localBookmarks()).sort((a, b) =>
-      String(b[1].createdAt || '').localeCompare(String(a[1].createdAt || '')),
-    );
-    if (!entries.length) {
-      const e = document.createElement('span');
-      e.className = 'hint';
-      e.textContent = '尚未儲存視角。';
-      box.append(e);
-    }
-    for (const [id, b] of entries) {
-      const row = document.createElement('div');
-      row.className = 'bookmark-row';
-      row.append(
-        workspaceButton(
-          b.name,
-          () => {
-            if (applyGraphView(b.view)) {
-              rememberGraphView();
-              closeSidebar();
-            }
-          },
-          '跳至 ' + b.name,
-        ),
-        workspaceButton(
-          '×',
-          () => {
-            if (!confirm('刪除視角書籤「' + b.name + '」？')) return;
-            const all = localBookmarks();
-            delete all[id];
-            if (!putJSON(bookmarkKey(), all)) {
-              alert('無法儲存本機書籤。');
-              return;
-            }
-            if (canSync()) {
-              session.metadataSync.stage('bookmarks', id, null);
-              session.metadataSync.commitStages();
-            }
-            renderBookmarks();
-          },
-          '刪除書籤',
-        ),
-      );
-      box.append(row);
-    }
-  }
-  function addViewBookmark() {
-    if (session.syncSuspended || session.syncBusy) return;
-    if (!state.nodes.length) return alert('請先載入卡片庫。');
-    const view = currentGraphView();
-    if (!view) return;
-    const name = prompt(
-      '請輸入視角書籤名稱：',
-      state.nodeMap.get(state.localGraphRootId)?.title || '知識地圖視角',
-    )?.trim();
-    if (!name) return;
-    const id = 'b_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10),
-      all = localBookmarks();
-    const b = { name: name.slice(0, 120), view, createdAt: new Date().toISOString() };
-    all[id] = b;
-    if (!putJSON(bookmarkKey(), all)) {
-      alert('無法儲存本機書籤。');
-      return;
-    }
-    if (canSync()) {
-      session.metadataSync.stage('bookmarks', id, b);
-      session.metadataSync.commitStages();
-    }
-    renderBookmarks();
-  }
   function updateSyncStatus(s = session.metadataSync?.status()) {
     const status = document.getElementById('cloudSyncStatus'),
       toggle = document.getElementById('enableCloudSyncBtn');
@@ -213,7 +129,6 @@ export function createMetadataController({
       positions: Object.fromEntries(readLayout()),
       view: getJSON(localViewKey(), null),
       workspace: getJSON(workspaceKey(), getWorkspaceController().workspace),
-      bookmarks: localBookmarks(),
       sync: session.metadataSync.exportState(),
       createdAt: new Date().toISOString(),
     };
@@ -242,11 +157,6 @@ export function createMetadataController({
         );
       }
       if (data.view?.shared) applyGraphView(data.view.shared);
-      const books = {};
-      for (const [id, b] of Object.entries(data.bookmarks || {}))
-        if (validKey(id) && b && typeof b.name === 'string' && validView(b.view)) books[id] = b;
-      putJSON(bookmarkKey(), books);
-      renderBookmarks();
     } finally {
       session.syncApplying = previous;
     }
@@ -264,7 +174,6 @@ export function createMetadataController({
         windows: getWorkspaceController().windowManager.snapshot(),
       }),
     );
-    for (const [id, b] of Object.entries(localBookmarks())) session.metadataSync.stage('bookmarks', id, b);
     session.metadataSync.commitStages();
   }
   async function runSyncAction(action) {
@@ -303,14 +212,14 @@ export function createMetadataController({
     await runSyncAction(async () => {
       const pulled = await session.metadataSync.pull();
       if (pulled.exists) {
-        if (!confirm('已找到雲端配置。將使用雲端座標、視角、工作區與書籤，並先備份本機配置。是否啟用？'))
+        if (!confirm('已找到雲端配置。將使用雲端座標、視角與工作區，並先備份本機配置。是否啟用？'))
           return;
         backupLocalMetadata();
         applyCloudMetadata(pulled.data);
         session.metadataSync.setEnabled(true);
         session.metadataSync.schedule();
       } else {
-        if (!confirm('雲端尚無配置。是否使用目前的本機座標、視角、工作區及書籤建立同步資料？')) return;
+        if (!confirm('雲端尚無配置。是否使用目前的本機座標、視角與工作區建立同步資料？')) return;
         backupLocalMetadata();
         session.metadataSync.setEnabled(true);
         seedCloudMetadata();
@@ -365,7 +274,6 @@ export function createMetadataController({
             ...getWorkspaceController().workspace,
             windows: getWorkspaceController().windowManager.snapshot(),
           },
-          bookmarks: localBookmarks(),
           sync: session.metadataSync.exportState(),
         };
         downloadRecoveryJSON({ previousBackup: backup, current }, 'card-workspace-backup');
@@ -373,19 +281,16 @@ export function createMetadataController({
         alert(e.message);
       }
     });
-    document.getElementById('addViewBookmarkBtn').addEventListener('click', addViewBookmark);
     window.addEventListener('online', () => {
       if (canSync() && session.metadataSync.status().ready) session.metadataSync.schedule();
     });
     updateSyncStatus();
-    renderBookmarks();
   }
 
   return {
     canSync,
     rememberGraphView,
     restoreLocalView,
-    renderBookmarks,
     updateSyncStatus,
     applyCloudMetadata,
     initMetadataSync,

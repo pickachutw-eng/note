@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-const source = readFileSync(new URL('../assets/js/graph/elastic-layout.js', import.meta.url), 'utf8');
-const { createElasticDrag, cardMass } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+import {createElasticDrag,cardMass} from '../assets/js/graph/elastic-layout.js';
 const n=(id,x,y,type='concept',neighbors=[],incoming=[])=>({id,x,y,type,neighbors:new Set(neighbors),incoming});
 const a=n('a',0,0,'concept',['b']),b=n('b',200,0,'source',['a','c']),c=n('c',350,0,'concept',['b']),d=n('d',600,100);
 let s=createElasticDrag({nodes:[a,b,c,d],roots:[a],radius:()=>10});

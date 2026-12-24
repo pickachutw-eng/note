@@ -32,7 +32,6 @@ export function createLibraryController({
   setMetaValue,
   restoreWorkspace,
   restoreLocalView,
-  renderBookmarks,
   updateSyncStatus,
   escapeHtml,
   pickFirstValue,
@@ -81,6 +80,7 @@ export function createLibraryController({
     session.layoutStorageKey = session.firebaseLayoutKey;
     state.rawCards = [];
     state.nodes = [];
+    state.groupCatalog = null;
     state.links = [];
     state.visibleLinks = [];
     state.activeNodes = [];
@@ -146,7 +146,6 @@ export function createLibraryController({
     parseCards,
     restoreWorkspace,
     restoreLocalView,
-    renderBookmarks,
     updateSyncStatus,
     escapeHtml,
   });
@@ -157,7 +156,7 @@ export function createLibraryController({
     extractTitle,
   });
 
-  async function loadFirebaseCards() {
+  async function loadFirebaseCards({ skipList = false } = {}) {
     if (session.recoveryBusy || session.syncBusy || session.syncSuspended) return;
     if (document.activeElement?.closest('.card-editor-window')) document.activeElement.blur();
     if (pendingCardSaves.size) {
@@ -196,7 +195,6 @@ export function createLibraryController({
       els.detailPanel.innerHTML = `<div class="empty">已從 Firebase Realtime Database 載入 ${files.length} 張卡片。點擊圖上的節點即可在右欄查看內容。</div>`;
       restoreWorkspace();
       restoreLocalView();
-      renderBookmarks();
       if (session.metadataSync?.status().enabled) {
         try {
           const pulled = await session.metadataSync.pull();
@@ -205,7 +203,7 @@ export function createLibraryController({
           console.warn('雲端工作區讀取失敗，使用本機資料', error);
         }
       }
-      if (!getWorkspaceController().workspace.active) openCardListModal();
+      if (!skipList && !getWorkspaceController().workspace.active) openCardListModal();
     } catch (error) {
       console.error('讀取 Firebase 卡片庫失敗：', error);
       const message = error?.message || String(error);
@@ -217,7 +215,6 @@ export function createLibraryController({
       session.syncSuspended = false;
       session.metadataSync?.schedule();
       updateSyncStatus();
-      renderBookmarks();
       btn.disabled = false;
       btn.textContent = oldText;
     }

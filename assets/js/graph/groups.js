@@ -10,9 +10,9 @@ export function createSpatialGroups({
   setMetaValue,
   scheduleFirebaseCardSave,
   renderGraph,
+  refreshOpenEditors,
   layoutRadius,
   updateGraphGeometry,
-  layoutDomain,
   saveLayout,
 }) {
   // Domain and folder are legacy metadata, never implicit group assignments.
@@ -80,8 +80,11 @@ export function createSpatialGroups({
     }
     if (state.currentMode === 'global') drawCurrentGroups?.();
   }
-  function prepareGroups() {
-    finishGroupDrag();
+  // Filters and zoom only change visible buckets. Invalidate the catalog on
+  // membership, palette or recovered-card changes. A load replaces state.nodes.
+  function libraryCatalog() {
+    const previous = state.groupCatalog;
+    if (previous?.nodes === state.nodes && previous.size === state.nodes.length) return previous;
     const index = buildGroupIndex();
     const overrides = palette(index);
     activeOverrides = overrides;
@@ -90,6 +93,15 @@ export function createSpatialGroups({
       if (!colors.has(key)) colors.set(key, groupColor(key, overrides));
       return colors.get(key);
     }
+    state.groupCatalog = {
+      nodes: state.nodes, size: state.nodes.length, index,
+      paths: [...index.keys()], colorFor, overrides,
+    };
+    return state.groupCatalog;
+  }
+  function prepareGroups() {
+    finishGroupDrag();
+    const { index, colorFor } = libraryCatalog();
     // Keep visible members indexed while hovering. Switching previews only
     // updates the group layer, without laying out or rebinding the graph.
     const buckets = new Map();
@@ -122,6 +134,7 @@ export function createSpatialGroups({
   // Carry current overrides onto a new member so it keeps the group color
   // even if the original members leave later. Automatic shades stay derived.
   function writeGroupPaths(node, paths) {
+    state.groupCatalog = null;
     let raw = setMetaValue(node.rawContent || '', 'groups', JSON.stringify(paths));
     const configs = new Map(Object.entries(readGroupConfigs(node)));
     let changed = false;
@@ -148,8 +161,7 @@ export function createSpatialGroups({
     const heading = document.createElement('h3');
     heading.textContent = '群組配色';
     const form = document.createElement('form');
-    const index = buildGroupIndex();
-    const overrides = palette(index);
+    const { index, overrides } = libraryCatalog();
     const scope = document.createElement('select');
     scope.setAttribute('aria-label', '套用群組');
     const parts = path.split('/');
@@ -191,7 +203,7 @@ export function createSpatialGroups({
     const dissolve = button('解散', () => {
       if (scope.value !== path || !confirm('移除群組歸屬，不刪除卡片？')) return;
       for (const n of state.nodes.filter((n) => cardGroupPaths(n).includes(path)))
-        updateDetailField(n.id, 'groups', cardGroupPaths(n).filter((p) => p !== path).join('；'));
+        updateDetailField(n.id, 'groups', cardGroupPaths(n).filter((p) => p !== path));
       dialog.close();
     });
     scope.addEventListener('change', () => { dissolve.hidden = scope.value !== path; });
@@ -216,7 +228,9 @@ export function createSpatialGroups({
         scheduleFirebaseCardSave(n);
       }
       dialog.close();
+      state.groupCatalog = null;
       renderGraph();
+      refreshOpenEditors();
     });
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     document.body.append(dialog);
@@ -297,7 +311,7 @@ export function createSpatialGroups({
             finishGroupDrag();
             const roots = (index.get(d.key)?.primary || []).filter(hasPosition);
             const nodes = [...new Set([...state.activeNodes,...roots])];
-            groupDrag = createElasticDrag({ nodes, roots, radius:layoutRadius, groupPaths:cardGroupPaths, domainFor:layoutDomain });
+            groupDrag = createElasticDrag({ nodes, roots, radius:layoutRadius, groupPaths:cardGroupPaths });
           })
           .on('drag', (event) => {
             if(!groupDrag)return;

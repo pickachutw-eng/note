@@ -1,5 +1,6 @@
+import { assignMissingPositions } from "../graph/structural-layout.js";
 import { suspendDataControls } from '../ui/data-operation.js';
-import { readLocalDrafts, assertKey, compareWrite, validKey, restoreTrash } from '../card-recovery.js?v=1.3.7';
+import { readLocalDrafts, assertKey, compareWrite } from '../card-recovery.js?v=2.1.1';
 import { removeMatchingDraft } from './draft-store.js';
 import { workspaceButton } from '../ui/workspace-view.js';
 import { els } from '../dom.js';
@@ -17,7 +18,7 @@ export function createRecoveryController({
   computeGroup,
   rebuildLinkState,
   saveLayout,
-  arrangeLocalGraph,
+  layoutRadius, cardGroupPaths,
   updateGroups,
   applyFiltersAndRender,
   updateStats,
@@ -65,9 +66,7 @@ export function createRecoveryController({
         .catch((error) => recoveryMessage(error.message || String(error))),
     );
   }
-  let listGeneration = 0;
   function recoveryContent() {
-    listGeneration++;
     const dialog = recoveryDialog();
     dialog.querySelector('[data-recovery-list]').replaceChildren();
     dialog.querySelector('[data-recovery-detail]').replaceChildren();
@@ -108,15 +107,15 @@ export function createRecoveryController({
       addCard(state, node);
     }
     node.group = computeGroup(node);
+    state.groupCatalog = null;
     rebuildLinkState();
     if (!existing) {
+      position ??= payload.noteLayout;
       if (Array.isArray(position) && position.length === 2 && position.every(Number.isFinite)) {
         [node.x, node.y] = position;
         saveLayout([node]);
       } else {
-        node.x = state.width / 2;
-        node.y = state.height / 2;
-        arrangeLocalGraph(node, { isNew: true });
+        assignMissingPositions({nodes:state.nodes, radius:layoutRadius, groupPaths:cardGroupPaths, linkDistance:state.force.linkDistance});
         saveLayout([node]);
       }
     }
@@ -293,84 +292,20 @@ export function createRecoveryController({
       );
     detail.append(restoreActions);
   }
-  async function renderTrashList() {
-    const dialog = recoveryContent(),
-      list = dialog.querySelector('[data-recovery-list]');
-    dialog.querySelector('[data-recovery-title]').textContent = '雲端垃圾桶';
-    const generation = listGeneration;
-    list.textContent = '讀取垃圾桶中…';
-    const db = getFirebaseDatabase(),
-      data = (await db.ref(trashPath).once('value')).val() || {};
-    if (generation !== listGeneration) return;
-    list.replaceChildren();
-    const entries = Object.entries(data)
-      .filter(([id, r]) => validKey(id) && r && validKey(r.originalKey) && r.payload != null && !r.restoredAt)
-      .sort((a, b) => String(b[1].deletedAt || '').localeCompare(String(a[1].deletedAt || '')));
-    list.append(recoveryButton('匯出全部備份', () => downloadRecoveryJSON(data, 'card-trash')));
-    if (!entries.length) {
-      const e = document.createElement('p');
-      e.textContent = '目前沒有待復原的備份。';
-      list.append(e);
-    }
-    for (const [id, record] of entries) {
-      const label = record.payload?.title || record.originalKey;
-      list.append(
-        recoveryButton(
-          label +
-            ' · ' +
-            (record.state === 'deleted'
-              ? '已刪除'
-              : record.state === 'before-draft-restore'
-                ? '草稿復原前備份'
-                : '待確認備份'),
-          () => showTrash(id, record),
-        ),
-      );
-    }
-  }
-  function showTrash(id, record) {
-    const detail = recoveryDialog().querySelector('[data-recovery-detail]');
-    detail.replaceChildren();
-    recoveryCardSummary(detail, '備份內容', record.payload, record.originalKey);
-    const info = document.createElement('p');
-    info.textContent = '備份時間：' + (record.deletedAt || '未知') + '。若原卡已存在，將拒絕復原，不會覆蓋。';
-    detail.append(info);
-    const actions = document.createElement('div');
-    actions.className = 'recovery-actions';
-    actions.append(
-      recoveryButton('匯出備份', () => downloadRecoveryJSON(record, 'card-trash-item')),
-      recoveryButton('復原原卡', async () => {
-        if (!confirm('確定將這張卡片復原至原本的鍵值？不會覆蓋既有卡片。')) return;
-        await withRecoveryLock(async () => {
-          const result = await restoreTrash(getFirebaseDatabase(), FIREBASE_CARDS_PATH, trashPath, id, record);
-          const applied = applyRecoveredCard(result.key, result.payload, result.position);
-          await renderTrashList();
-          recoveryMessage(
-            (applied ? '已復原卡片與原有連結。' : '已復原至雲端，請重新載入 Firebase 卡片庫。') +
-              (result.marked ? '' : ' 備份標記更新失敗，原備份仍保留。'),
-          );
-        });
-      }),
-    );
-    detail.append(actions);
-  }
   function openRecoveryDialog(mode) {
-    const dialog = recoveryDialog();
     if (session.recoveryBusy || session.syncBusy || session.syncSuspended) return;
-    if (!dialog.open) {
-      dialog.showModal();
+    if (mode !== 'drafts') {
+      document.getElementById('aiInbox').openPool('trash');
+      return;
     }
+    const dialog = recoveryDialog();
+    if (!dialog.open) dialog.showModal();
     recoveryMessage('');
-    if (mode === 'drafts') {
-      try {
-        renderDraftList();
-      } catch (error) {
-        recoveryMessage(error.message);
-      }
-    } else
-      renderTrashList().catch((error) =>
-        recoveryMessage('讀取垃圾桶失敗：' + error.message + '。請確認 Firebase 安全規則允許該路徑。'),
-      );
+    try {
+      renderDraftList();
+    } catch (error) {
+      recoveryMessage(error.message);
+    }
   }
   function initRecoveryDialog() {
     const dialog = recoveryDialog();
@@ -382,5 +317,5 @@ export function createRecoveryController({
     });
   }
 
-  return { downloadRecoveryJSON, withRecoveryLock, openRecoveryDialog, initRecoveryDialog };
+  return { downloadRecoveryJSON, withRecoveryLock, openRecoveryDialog, initRecoveryDialog, applyRecoveredCard };
 }

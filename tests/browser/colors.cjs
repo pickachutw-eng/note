@@ -65,7 +65,7 @@ module.exports = async function colors(page) {
     if (color) await dialog.locator('[type=color]').fill(color);
     else await dialog.getByText('恢復自動').click();
     await dialog.getByText('儲存').click();
-    await page.waitForFunction(() => document.body.innerText.includes('無待儲存修改'));
+    await page.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('cardMapDraft:v1:')));
   }
   const groupRect = page.locator('g.spatial-group').filter({hasText:'證成'}).locator('rect');
   assert.equal(await groupRect.getAttribute('fill'), original.three.color + '18');
@@ -93,32 +93,75 @@ module.exports = async function colors(page) {
   assert.deepEqual(await nodes(), original);
 
   const area = await page.locator('#graphSvg').boundingBox();
-  await page.mouse.move(area.x + 35,area.y + 35);
+  const mode = page.locator('.graph-mode-toggle');
+  const toggle = await mode.boundingBox();
+  assert.ok(toggle.x < area.x + 20 && toggle.y < area.y + 20);
+  const blankY = toggle.y + toggle.height + 12;
+  await page.mouse.move(area.x + 35, blankY);
   await page.mouse.down({button:'right'});
-  await page.mouse.move(area.x + 55, area.y + 45);
+  await page.mouse.move(area.x + 55, blankY + 10);
   const mini = await page.evaluate(() => Object.fromEntries(
     [...document.querySelectorAll('.minimap-node')].map((e) => [e.__data__.id,e.getAttribute('fill')])));
   await page.mouse.up({button:'right'});
   for (const [id, row] of Object.entries(original)) assert.equal(mini[id], row.color);
 
   await page.locator('g.node .type-question.node-shape').click();
-  await page.evaluate(() => document.getElementById('graphModeSwitch').click());
+  await mode.locator('label').click();
   await page.waitForFunction(async () => (await import('/assets/js/state.js')).state.currentMode === 'local');
   assert.ok((await frames()).length > 1);
   assert.equal((await nodes()).two.color, original.two.color);
-  await page.evaluate(() => document.getElementById('graphModeSwitch').click());
+  await mode.locator('label').click();
   assert.deepEqual(await frames(), [branch]);
-  await page.locator('[data-editor-id=yamlToggleBtn]').click();
-  const field = page.locator('input[data-field=groups]');
-  await field.fill('科學與技術／人工智慧；思想與知識/知識論');
-  await field.blur();
+  const add = page.locator(".group-add");
+  await add.click();
+  const search = page.locator(".group-search");
+  await search.fill("科學與技術／人工智慧");
+  await search.press("Enter");
+  const beforeOrder = (await nodes()).two.xy;
+  await page.locator(".group-grip").last().dragTo(page.locator(".group-grip").first());
+  assert.deepEqual((await nodes()).two.xy, beforeOrder);
+  await page.waitForFunction(() => window.library.cards.two.groups?.[0] === '科學與技術/人工智慧');
+  assert.equal(await page.locator('.group-tag').first().evaluate(e => e.style.getPropertyValue('--group-color')),original.six.color);
   assert.deepEqual(await frames(), ['科學與技術/人工智慧']);
   assert.deepEqual(await page.locator('g.spatial-group').evaluate(g => g.__data__.members.map(n => n.id).sort()), ['six','two']);
   assert.equal((await nodes()).two.color, original.six.color);
-  await field.fill('');
-  await field.blur();
+  while(await page.locator('.group-remove').count()) await page.locator('.group-remove').first().click();
   assert.deepEqual(await frames(), []);
   assert.equal((await nodes()).two.color, original.five.color);
   await page.waitForFunction(() => window.library.cards.two.rawContent.includes('groups: []'));
   assert.equal(await page.evaluate(() => window.library.cards.two.domain), '舊領域');
+
+  await page.locator('#cardWindowDock .card-window-dock-item').first().click();
+  await page.mouse.click(area.x + 35, blankY, {button:'right'});
+  await page.locator('#newCardFromMapBtn').click();
+  const editor = page.locator('.card-editor-window').filter({has:page.locator('.group-add')}).last();
+  await editor.locator('.group-add').click();
+  await editor.locator('.group-search').fill('新組 / 新卡');
+  await editor.locator('.group-search').press('Enter');
+  await page.waitForFunction(() => Object.values(window.library.cards).some(c => c.groups?.[0] === '新組/新卡'));
+  const created = await page.evaluate(() => Object.values(window.library.cards).find(c => c.groups?.[0] === '新組/新卡'));
+  assert.doesNotMatch(created.rawContent, /^domain:/m);
+  assert.equal(created.domain, undefined);
+  const saved = (await nodes())[created.id];
+  await page.evaluate(() => document.getElementById('loadDemoBtn').click());
+  await page.locator('.group-tag[data-path="新組/新卡"]').waitFor();
+  assert.deepEqual((await nodes())[created.id], saved);
+  assert.equal(await page.locator('.group-tag[data-path="新組/新卡"]').count(),1);
+
+  // A second same-origin window completes a save. Read the actual DB record,
+  // ignoring any other contents in the storage notification.
+  await page.evaluate(async id => {
+    const {FIREBASE_CONFIG,FIREBASE_CARDS_PATH} = await import('/assets/js/config.js');
+    const remote = window.library.cards[id];
+    remote.groups = ['另一視窗'];
+    remote.rawContent = remote.rawContent.replace(/^groups:.*$/m,'groups: ["另一視窗"]');
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const other = frame.contentWindow.localStorage;
+    const key = 'cardMapDraft:v1:'+FIREBASE_CONFIG.databaseURL+'/'+FIREBASE_CARDS_PATH+':uid:test:'+id;
+    other.setItem(key, JSON.stringify({id,groups:['通知內容']}));
+    other.removeItem(key);
+  },created.id);
+  await page.locator('.group-tag[data-path="另一視窗"]').waitFor();
+  assert.deepEqual((await nodes())[created.id].xy,saved.xy);
 };

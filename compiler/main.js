@@ -1,3 +1,4 @@
+import { mountGroups } from '../assets/js/ui/group-picker.js';
 import {
   mediaSummary,
   thumbnails,
@@ -11,18 +12,23 @@ import {
 } from './media.js?v=1.8.40';
 import { restoreRelations, references } from './relations.js';
 import { collect, compile } from './import.js';
+import { bindImages } from '../assets/js/ui/attachments.js';
 import { createMarkdownRenderer } from '../assets/js/ui/markdown-renderer.js';
 import { normalizeTitle } from '../assets/js/core/card-index.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
-import { progress, types } from './progress.js';
+import { progress, types, autoProgress } from './progress.js?v=2.2.0';
 import { suggest } from './suggestions.js';
-import { applyReceipt, inPool, move, poolOf, pools, undoReceipt } from './pools.js';
+import { inPool, move, poolOf, pools, undoReceipt, applyReceipt, queued, restoreLocal } from './pools.js?v=2.2.0';
 import { unpack, pack } from '../assets/js/exchange/archive.js';
+// The local workspace only prepares and repairs files; the cloud inbox is the review library.
+const frame = window.frameElement;
+let reviewing = false, localSection = 'import', initializing = true;
+let candidate,
+  localStatus = '';
 let inputs = new Map();
 let pool = 'edit',
   busy = false;
 const editable = () => pool === 'edit' || pool === 'hold';
-const queued = () => inPool(workspace.cards, 'queue');
 function setPool(next, c) {
   pool = next;
   $('#search').value = '';
@@ -30,44 +36,69 @@ function setPool(next, c) {
   $('#group').value = '';
   refresh();
   select(c || visible()[0]);
+  remember();
 }
 function transfer(cards, next) {
   if (busy || !cards.length) return;
-  if (next === 'trash' && !confirm('將「' + cards[0].title + '」移至本機已刪除區？不會刪除雲端資料。')) return;
+  if (next === 'trash' && !confirm('將「' + cards[0].title + '」移至本機回收桶？不會刪除雲端資料。'))
+    return;
   const current = active;
   move(cards, next);
+  remember();
   refresh();
   select(visible().includes(current) ? current : visible()[0]);
   status('已將 ' + cards.length + ' 張卡片移至' + pools[next] + '。');
 }
 function controls() {
-  const tabs = $('#pools');
-  tabs.replaceChildren();
-  $('#history').replaceChildren();
+  const filter = $('#poolFilter');
+  filter.replaceChildren();
+  const trashView = localSection === 'trash';
   for (const [key, name] of Object.entries(pools)) {
-    const count = inPool(workspace.cards, key).length;
-    if (key === 'done' && !count && pool !== key) continue;
-    const b = button(name + ' ' + count, () => setPool(key));
-    b.classList.toggle('active', key === pool);
-    b.setAttribute('aria-pressed', String(key === pool));
-    (key === 'done' ? $('#history') : tabs).append(b);
+    if (frame && trashView !== (key === 'trash')) continue;
+    filter.add(new Option(name + ' ' + inPool(workspace.cards, key).length, key));
   }
-  $('#sendPanel').hidden = pool !== 'queue';
-  $('#send').disabled = !queued().length || !window.frameElement?.submitCards;
-  $('#scope').textContent = window.frameElement?.submitCards
-    ? '全部 ' + queued().length + ' 張，不受篩選影響。確認後才寫入。'
-    : '請保存進度，由卡片地圖的「匯入編輯區」開啟並繼續整編。';
+  filter.value = pool;
+  filter.hidden = $('#poolLabel').hidden = trashView && !!frame;
+  $('#localPoolTitle').textContent = trashView ? '本機回收桶' : '本機整編';
+  $('#sendPanel').hidden = trashView || pool === 'done';
+  $('#send').disabled = !queued(workspace.cards).length || !frame?.submitCards;
+  $('#scope').textContent = frame?.submitCards
+    ? '只送出待送出狀態的卡片（' + queued(workspace.cards).length + ' 張），不受搜尋篩選影響。'
+    : '請從卡片地圖的卡片庫開啟匯入區，並還原本機備份。';
 }
 function actions(c) {
   const row = $('#actions');
   row.replaceChildren();
+  if (pool === 'trash') {
+    row.append(button('還原至原狀態', () => {
+      if (busy) return;
+      const next = restoreLocal(c);
+      remember();
+      refresh();
+      select(visible()[0]);
+      status('已還原至' + pools[next]);
+    }));
+    const purge = button('永久刪除', () => {
+      if (busy || !confirm('永久刪除這張本機卡片？此操作無法復原，不影響雲端資料。')) return;
+      workspace.cards = workspace.cards.filter(card => card !== c);
+      workspace.purgedIds = [...new Set([...(workspace.purgedIds || []), c.id])];
+      // Do not delete source files or shared attachments.
+      remember();
+      refresh();
+      select(visible()[0]);
+      status('已永久刪除本機工作副本中的卡片。');
+    });
+    purge.classList.add('danger');
+    row.append(purge);
+    return;
+  }
   for (const [next, text] of Object.entries({
-    edit: '退回編輯池',
+    edit: '退回預檢',
     hold: '放入暫存區',
-    queue: '放入待匯入區',
+    queue: '放入待送出',
     trash: '刪除',
   })) {
-    if (next === pool || (!editable() && next !== 'edit')) continue;
+    if (next === pool || pool === 'done' || (!editable() && next !== 'edit' && next !== 'trash')) continue;
     const b = button(text, () => transfer([c], next));
     b.classList.toggle('danger', next === 'trash');
     row.append(b);
@@ -79,7 +110,13 @@ function mode(preview) {
   $('#mode').textContent = preview ? '編輯' : '預覽';
 }
 function openCard(c) {
-  if (poolOf(c) !== pool) setPool(poolOf(c), c);
+  if (poolOf(c) !== pool) {
+    if (poolOf(c) === 'trash' || localSection === 'trash') {
+      localSection = poolOf(c) === 'trash' ? 'trash' : 'import';
+      review?.localNav(localSection);
+    }
+    setPool(poolOf(c), c);
+  }
   else select(c);
 }
 
@@ -101,7 +138,8 @@ const renderer = createMarkdownRenderer({
 let workspace = { cards: [], assets: new Map() },
   active;
 function status(text) {
-  $('footer').textContent = text;
+  localStatus = text;
+  if (!reviewing) $('footer').textContent = text;
 }
 function button(text, fn) {
   const b = document.createElement('button');
@@ -135,7 +173,8 @@ function refresh() {
   const group = $('#group'),
     old = group.value;
   group.replaceChildren(new Option('所有群組', ''));
-  for (const g of new Set(inPool(workspace.cards, pool).flatMap((c) => c.groups))) group.add(new Option(g, g));
+  for (const g of new Set(inPool(workspace.cards, pool).flatMap((c) => c.groups)))
+    group.add(new Option(g, g));
   group.value = old;
   if (group.selectedIndex < 0) group.selectedIndex = 0;
   list();
@@ -172,6 +211,7 @@ function render() {
 }
 function select(c) {
   active = c;
+  remember();
   list();
   $('#empty').hidden = !!c;
   $('#editor').hidden = !c;
@@ -181,13 +221,16 @@ function select(c) {
     ? pools[pool] + '目前沒有符合條件的卡片'
     : '從原始資料開始整編';
   $('#empty p').textContent = workspace.cards.length
-    ? '切換分區、調整篩選，或從編輯池移入卡片。'
-    : '載入 Markdown、資料夾或 ZIP，整編完成後放入待匯入區。';
+    ? '切換整編狀態或調整篩選。'
+    : localSection === 'trash' ? '本機回收桶沒有卡片。' : '載入 Markdown、Heptabase JSON、ZIP、資料夾或圖片，再整編及送出。';
+  if (!c && localSection === 'trash') $('#empty h1').textContent = '本機回收桶沒有卡片';
   if (!c) return;
   actions(c);
   mode(!editable());
   $('#tools').hidden = !editable();
+  for (const btn of $('#tools').querySelectorAll('button')) if (!btn.hasAttribute('data-cloud')) btn.hidden = false;
   $('#title').readOnly = !editable();
+  $('#body').readOnly = !editable();
   $('#title').value = c.title;
   $('#body').value = c.body;
   attributes(c);
@@ -198,18 +241,28 @@ function filter() {
   if (active && results.includes(active)) list();
   else select(results[0]);
 }
+$('#poolFilter').onchange = () => {
+  if (!frame) localSection = $('#poolFilter').value === 'trash' ? 'trash' : 'import';
+  setPool($('#poolFilter').value);
+};
 $('#search').oninput = filter;
 $('#group').onchange = filter;
 $('#mode').onclick = () => {
+  if (reviewing) return review.preview();
   mode(!$('#body').hidden);
   render();
 };
 $('#title').oninput = (e) => {
+  if (reviewing) return;
+  if (!active || !editable()) return;
   active.title = e.target.value;
+  remember();
   list();
 };
 async function load(e) {
-  if (busy) return;
+  if (busy || reviewing || localSection !== 'import') return;
+  await initialProgress;
+  if (busy || reviewing || !scopeValid()) return;
   busy = true;
   document.body.inert = true;
   try {
@@ -218,7 +271,7 @@ async function load(e) {
     $('#files').disabled = $('#folder').disabled = true;
     const next = new Map(inputs);
     for (const [path, file] of await collect(files, window.JSZip)) {
-      if (next.has(path) && !confirm('來源檔案 ' + path + ' 已存在。要取代工作區中的來源副本嗎？')) return;
+      if (next.has(path) && !confirm('來源檔案 ' + path + ' 已存在。要取代來源檔案副本嗎？已整編的卡片內文將保留。')) return;
       next.set(path, file);
     }
     if (next.has('manifest.json') && next.size !== inputs.size && inputs.size)
@@ -241,10 +294,20 @@ async function load(e) {
     }
     if (!result.cards.length) {
       inputs = next;
+      workspace.assets = new Map([...workspace.assets, ...result.assets]);
+      remember();
       status('已讀取檔案，請加入卡片資料');
       return;
     }
-    if (workspace.cards.length && !confirm('從原始檔重新建立工作副本？目前整編修改將被取代。')) return;
+    if (workspace.cards.length || workspace.purgedIds?.length) {
+      const purged = new Set(workspace.purgedIds || []);
+      const oldCards = new Map(workspace.cards.map(c => [c.id, c]));
+      // Add source files and refresh attachment availability without replacing edits.
+      // The same source ID is never silently reset, including queued/deleted cards.
+      result.cards = [...workspace.cards, ...result.cards.filter(c => !oldCards.has(c.id) && !purged.has(c.id))];
+      result.purgedIds = [...purged];
+      result.assets = new Map([...workspace.assets, ...result.assets]);
+    }
     replaceWork(result, next);
     status(
       workspace.cards.length +
@@ -263,6 +326,7 @@ async function load(e) {
     e.target.value = '';
     $('#files').disabled = $('#folder').disabled = false;
   }
+  // Never submit on file selection. The user explicitly moves reviewed cards to the queue.
 }
 $('#files').onchange = $('#folder').onchange = load;
 const history = new WeakMap();
@@ -271,14 +335,24 @@ function stack(c) {
   return history.get(c);
 }
 function changeBody(next, travel = false) {
-  const s = stack(active);
+  const card = reviewing ? candidate : active;
+  if (!card || (!reviewing && !editable())) return;
+  const s = stack(card);
   if (!travel) {
-    s.undo.push(active.body);
+    s.undo.push(card.body);
     if (s.undo.length > 50) s.undo.shift();
     s.redo = [];
   }
-  active.body = next;
+  card.body = next;
   $('#body').value = next;
+  if (reviewing) {
+    if (travel) {
+      mode(false);
+      review.changed();
+    }
+    return;
+  }
+  remember();
   render();
   attributes(active);
   list();
@@ -289,9 +363,11 @@ for (const [label, key, opposite] of [
 ]) {
   $('#tools').append(
     button(label, () => {
-      const s = stack(active);
+      const card = reviewing ? candidate : active;
+      if (!card || $('#body').disabled || $('#body').readOnly) return;
+      const s = stack(card);
       if (!s[key].length) return;
-      s[opposite].push(active.body);
+      s[opposite].push(card.body);
       changeBody(s[key].pop(), true);
     }),
   );
@@ -302,14 +378,15 @@ for (const event of ['paste', 'drop'])
     const files = [...(e.clipboardData || e.dataTransfer).files].filter((f) => f.type.startsWith('image/'));
     if (!files.length) return;
     e.preventDefault();
-    if (!editable() || busy) return;
+    if (reviewing || !editable() || busy) return;
     const c = active,
       body = c.body,
       input = $('#body'),
       at = input.hidden ? body.length : input.selectionStart;
     try {
       const pieces = await Promise.all(files.map((f) => addImage(workspace, f)));
-      if (busy || !editable() || active !== c || body !== c.body) throw Error('正文已變更，請重新插入');
+      if (busy || reviewing || !editable() || active !== c || body !== c.body)
+        throw Error('正文已變更，請重新插入');
       changeBody(body.slice(0, at) + pieces.join('\n') + body.slice(at));
     } catch (e) {
       status(e.message);
@@ -317,25 +394,28 @@ for (const event of ['paste', 'drop'])
   });
 $('#editor').ondragover = (e) => e.preventDefault();
 function issues(c) {
-  return [...(c.importConflict ? ['ID 衝突，未覆蓋雲端卡片'] : []), ...c.issues, ...mediaIssues(workspace, c)];
+  return [
+    ...(c.importConflict ? ['ID 衝突，未覆蓋雲端卡片'] : []),
+    ...c.issues,
+    ...mediaIssues(workspace, c),
+  ];
 }
 function attributes(c) {
   const props = $('#props'),
-    type = document.createElement('select'),
-    groups = document.createElement('input');
+    type = document.createElement('select');
   for (const t of new Set([...types, c.type])) type.add(new Option(t, t));
   type.value = c.type;
-  type.onchange = () => (c.type = type.value);
-  groups.placeholder = '群組，以逗號分隔';
-  groups.value = c.groups.join(', ');
-  groups.onchange = () => {
-    c.groups = groups.value
-      .split(/[,，]/)
-      .map((x) => x.trim())
-      .filter(Boolean);
-    refresh();
-  };
-  type.disabled = groups.disabled = !editable();
+  type.onchange = () => { c.type = type.value; remember(); };
+  mountGroups($('[data-id="groups"]'), {
+    read: () => c.groups,
+    write: paths => { c.groups = paths; remember(); refresh(); },
+    readonly: !editable(),
+    catalog: () => {
+      const library = frame?.groupCatalog?.() || {paths:[]};
+      return {...library, get paths(){return [...library.paths,...workspace.cards.flatMap(card=>card.groups)]}};
+    },
+  });
+  type.disabled = !editable();
   const warning = document.createElement('p');
   warning.className = 'issue';
   warning.textContent = issues(c).join(' · ');
@@ -347,105 +427,165 @@ function attributes(c) {
     document.createElement('br'),
     c.createdAt,
     type,
-    groups,
     warning,
     thumbnails(workspace, c),
   );
 }
 $('#issues').onchange = filter;
-$('#save').onclick = async () => {
-  if (!workspace.cards.length) return;
-  try {
-    if ((await progress()) && !confirm('覆蓋上次保存在此瀏覽器的工作副本？')) return;
-    await progress({ workspace, inputs, id: active?.id, pool });
-    status('已保存至本機 ' + new Date().toLocaleTimeString());
-  } catch (e) {
-    status('保存失敗 ' + e.message);
-  }
-};
-function replaceWork(next, source, id, savedPool) {
+const scope = frame?.importScope?.() || null;
+const recoveryKey = () => scope ? 'candidate-recovery:' + scope : 'autosave:standalone';
+const backupKey = () => 'manual:' + recoveryKey();
+let initFailed = false;
+const scopeValid = () => !initFailed && (!frame || !!scope && frame.importScope?.() === scope);
+const snapshot = () => ({ workspace, inputs, id: active?.id, pool, localSection });
+const autosave = autoProgress({
+  snapshot,
+  write: value => {
+    if (!scopeValid()) throw Error('帳戶已變更，未保存至其他帳戶');
+    return progress(value, recoveryKey());
+  },
+  notify: (state, error) => {
+    $('#localScope').textContent = state === 'pending' ? '本機進度保存中…' :
+      state === 'saved' ? '本機進度已自動保存' : '本機進度保存失敗：' + error.message;
+    $('#localScope').classList.toggle('issue', state === 'error');
+  },
+});
+function remember() { if (!initializing && !reviewing && scopeValid()) autosave.schedule(); }
+function replaceWork(next, source, id, savedPool, section) {
   clearMedia();
   inputs = source;
   workspace = next;
   $('#partial').hidden = !workspace.unknown?.length;
   $('#partial').title = workspace.unknown?.join('、') || '';
-  $('#search').value = '';
-  $('#issues').value = '';
-  $('#group').value = '';
   const selected = workspace.cards.find((c) => c.id === id);
-  setPool(selected ? poolOf(selected) : savedPool || 'edit', selected);
+  const nextPool = selected ? poolOf(selected) : savedPool || 'edit';
+  localSection = section || (nextPool === 'trash' ? 'trash' : 'import');
+  setPool(nextPool, selected);
   status('目前工作區 ' + workspace.cards.length + ' 張');
 }
-$('#resume').onclick = async () => {
+const initialProgress = (async () => {
+  const controls = ['#localTab','#importTab','#folderTab','#files','#folder','#save','#resume','#reset'];
+  for (const selector of controls) $(selector).disabled = true;
   try {
-    const saved = await progress();
-    if (!saved) return status('本機尚無進度');
-    if (!workspace.cards.length || confirm('以本機進度取代目前工作副本？'))
-      replaceWork(saved.workspace, saved.inputs, saved.id, saved.pool);
-  } catch (e) {
-    status(e.message);
+    if (!scopeValid()) return;
+    const saved = await progress(null, recoveryKey()) || (!scope && await progress());
+    if (saved) {
+      // During cloud review the shared editor must not be mutated.
+      if (reviewing) {
+        workspace = saved.workspace;
+        inputs = saved.inputs;
+        active = workspace.cards.find(c => c.id === saved.id);
+        localSection = saved.localSection || (saved.pool === 'trash' ? 'trash' : 'import');
+        pool = saved.pool || 'edit';
+      } else replaceWork(saved.workspace, saved.inputs, saved.id, saved.pool, saved.localSection);
+      $('#localScope').textContent = '已恢復本機進度';
+    }
+  } catch (e) { initFailed = true; $('#localScope').textContent = '無法讀取本機進度，請重新載入：' + e.message; }
+  finally {
+    initializing = false;
+    for (const selector of controls) $(selector).disabled = !scopeValid();
   }
+})();
+$('#save').onclick = async () => {
+  if (busy || reviewing || !scopeValid()) return;
+  await initialProgress;
+  try {
+    await progress(structuredClone(snapshot()), backupKey());
+    autosave.schedule();
+    await autosave.flush();
+    status('已保存本機備份 ' + new Date().toLocaleTimeString());
+  } catch (e) { status('本機備份保存失敗：' + e.message); }
+};
+$('#resume').onclick = async () => {
+  if (busy || reviewing || !scopeValid()) return;
+  await initialProgress;
+  busy = true;
+  try {
+    await autosave.flush();
+    // Explicitly resume the standalone workspace when there is no scoped work,
+    // rather than silently exposing another session's local imports.
+    let saved = await progress(null, backupKey()) || await progress(null, recoveryKey());
+    if (scope && !saved?.workspace.cards.length && !saved?.inputs.size)
+      saved = await progress(null, 'manual:autosave:standalone') || await progress(null, 'autosave:standalone') || await progress();
+    if (!scope && !saved) saved = await progress();
+    if (!saved) return status('本機尚無進度');
+    if (!workspace.cards.length || confirm('以本機進度取代目前工作副本？')) {
+      replaceWork(saved.workspace, saved.inputs, saved.id, saved.pool, saved.localSection);
+      review?.localNav(localSection);
+      remember();
+    }
+  } catch (e) { status(e.message); }
+  finally { busy = false; }
 };
 $('#reset').onclick = () => {
-  if (confirm('清空目前工作副本？未保存的修改將會遺失。'))
+  if (busy || reviewing || !scopeValid()) return;
+  if (confirm('清空目前本機工作副本？這也會更新自動保存的進度；手動備份與雲端資料不受影響。')) {
     replaceWork({ cards: [], assets: new Map() }, new Map());
+    remember();
+  }
 };
-$('#tools').append(
-  button('分析建議', async () => {
-    const c = active,
-      version = JSON.stringify([c.title, c.body, c.groups, c.links, c.type]);
-    try {
-      status('正在本機分析…');
-      const result = await suggest(workspace.cards, c, window.LanguageModel);
-      const current = () =>
-        active === c && version === JSON.stringify([c.title, c.body, c.groups, c.links, c.type]);
-      if (!current()) return status('卡片已變更，請重新分析');
-      const dialog = document.createElement('dialog'),
-        choices = [];
-      const title = (id) => workspace.cards.find((x) => x.id === id)?.title + ' · ' + id;
-      dialog.append(result.mode);
-      function option(label, apply) {
-        const row = document.createElement('p'),
-          box = document.createElement('input');
-        box.type = 'checkbox';
-        box.style.width = 'auto';
-        row.append(box, ' ' + label);
-        dialog.append(row);
-        choices.push(() => {
-          if (box.checked) apply();
-        });
-      }
-      if (result.type && result.type !== c.type) option('類型 ' + result.type, () => (c.type = result.type));
-      for (const group of result.groups)
-        if (!c.groups.includes(group)) option('加入 ' + group, () => c.groups.push(group));
-      for (const id of result.links)
-        if (!c.links.includes(id)) option('連至 ' + title(id), () => c.links.push(id));
-      for (const id of result.duplicates) {
-        const p = document.createElement('p');
-        p.textContent = '可能重複，請核對 ' + title(id);
-        dialog.append(p);
-      }
-      if (!choices.length && !result.duplicates.length) dialog.append(' · 沒有足夠依據提出修改');
-      dialog.append(
-        button('取消', () => dialog.close()),
-        button('套用勾選項目', () => {
-          if (current()) {
-            choices.forEach((fn) => fn());
-            refresh();
-            select(c);
-          }
-          dialog.close();
-        }),
-      );
-      dialog.onclose = () => dialog.remove();
-      document.body.append(dialog);
-      dialog.showModal();
-      status(result.mode);
-    } catch (e) {
-      status('模型無法完成分析，未修改資料。' + e.message);
+window.addEventListener('pagehide', () => { if (autosave.unsaved) void autosave.flush(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && autosave.unsaved) void autosave.flush(); });
+window.addEventListener('beforeunload', e => {
+  if (autosave.unsaved) { void autosave.flush(); e.preventDefault(); e.returnValue = ''; }
+});
+const analysisButton = button('分析建議', async () => {
+  const c = active,
+    version = JSON.stringify([c.title, c.body, c.groups, c.links, c.type]);
+  try {
+    status('正在本機分析…');
+    const result = await suggest(workspace.cards, c, window.LanguageModel);
+    const current = () =>
+      !reviewing && active === c && version === JSON.stringify([c.title, c.body, c.groups, c.links, c.type]);
+    if (!current()) return status('卡片已變更，請重新分析');
+    const dialog = document.createElement('dialog'),
+      choices = [];
+    const title = (id) => workspace.cards.find((x) => x.id === id)?.title + ' · ' + id;
+    dialog.append(result.mode);
+    function option(label, apply) {
+      const row = document.createElement('p'),
+        box = document.createElement('input');
+      box.type = 'checkbox';
+      box.style.width = 'auto';
+      row.append(box, ' ' + label);
+      dialog.append(row);
+      choices.push(() => {
+        if (box.checked) apply();
+      });
     }
-  }),
-);
+    if (result.type && result.type !== c.type) option('類型 ' + result.type, () => (c.type = result.type));
+    for (const group of result.groups)
+      if (!c.groups.includes(group)) option('加入 ' + group, () => c.groups.push(group));
+    for (const id of result.links)
+      if (!c.links.includes(id)) option('連至 ' + title(id), () => c.links.push(id));
+    for (const id of result.duplicates) {
+      const p = document.createElement('p');
+      p.textContent = '可能重複，請核對 ' + title(id);
+      dialog.append(p);
+    }
+    if (!choices.length && !result.duplicates.length) dialog.append(' · 沒有足夠依據提出修改');
+    dialog.append(
+      button('取消', () => dialog.close()),
+      button('套用勾選項目', () => {
+        if (current()) {
+          choices.forEach((fn) => fn());
+          remember();
+          refresh();
+          select(c);
+        }
+        dialog.close();
+      }),
+    );
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    status(result.mode);
+  } catch (e) {
+    status('模型無法完成分析，未修改資料。' + e.message);
+  }
+});
+analysisButton.setAttribute('data-local', '');
+$('#tools').append(analysisButton);
 function prepared(cards) {
   return cards.map((c) => ({ ...c, body: previewBody(c.body) }));
 }
@@ -456,55 +596,149 @@ function reader(w) {
     return typed(w.assets.get(key), key);
   };
 }
-if (window.frameElement?.closeStudio) {
+if (frame?.closeStudio) {
   $('#closeStudio').hidden = false;
   $('#closeStudio').onclick = () => window.frameElement.closeStudio();
 }
 if (window.frameElement?.submitCards) {
   window.frameElement.onBatchUndone = (batchId) => {
     undoReceipt(workspace.cards, batchId);
-    setPool('queue');
-    status('已撤銷匯入，該批本機卡片已退回待匯入區。');
+    if (reviewing) {
+      pool = 'queue';
+      active = inPool(workspace.cards, pool)[0];
+    } else setPool('queue');
+    autosave.schedule();
+    status('已撤銷匯入，該批本機卡片已退回待送出。');
   };
 }
-$('#send').onclick = async () => {
-  const cards = queued();
-  if (!cards.length || busy || pool !== 'queue') return;
-  const frame = window.frameElement;
-  if (!frame?.submitCards) return;
+async function sendToCandidates() {
+  const cards = queued(workspace.cards);
+  if (reviewing || !cards.length || busy || !frame?.submitCards || !scopeValid()) return;
   busy = true;
   document.body.inert = true;
+  let complete = false;
   try {
-    status('正在檢查 ' + cards.length + ' 張卡片及圖片…');
-    const problems = cards.filter((c) => issues(c).length);
-    if (problems.length && !confirm(problems.length + ' 張卡片有異常，仍要繼續預檢？'))
-      return status('已取消，卡片仍留在待匯入區。');
-    if (
-      workspace.unknown?.length &&
-      !confirm(
-        '部分 All-Data.json 未解析。請核對垃圾桶、群組、連線和圖片，確認待匯入區沒有已刪除卡片。繼續預檢？',
-      )
-    )
-      return status('已取消，未匯入');
-    const files = await pack(prepared(structuredClone(cards)), reader(workspace));
+    status('預檢 ' + cards.length + ' 張待送出卡片及圖片…');
+    if (workspace.unknown?.length && !confirm('部分 All-Data.json 未解析，請確認群組、連線及垃圾桶資料。繼續送入匯入區？')) return;
+    // Missing or ambiguous attachments never block unrelated valid cards.
+    const valid = [], failures = [];
+    for (const c of cards) {
+      const errors = mediaIssues(workspace, c).filter(message => !/ https?:\/\//i.test(message));
+      if (errors.length) {
+        failures.push(c.title + '：' + errors.join('、'));
+        continue;
+      }
+      valid.push(c);
+    }
+    if (!valid.length) return status('沒有可送出的卡片。' + failures.slice(0, 3).join('；'));
+    let preparedCards = prepared(structuredClone(valid));
+    let files;
+    try {
+      files = await pack(preparedCards, reader(workspace));
+    } catch {
+      // Isolate any other invalid file; preserve the original work copy.
+      const good = [];
+      for (const c of preparedCards) {
+        try { await pack([c], reader(workspace)); good.push(c); }
+        catch (e) { failures.push(c.title + '：' + e.message); }
+      }
+      if (!good.length) return status(failures.slice(0, 3).join('；'));
+      preparedCards = good;
+      files = await pack(good, reader(workspace));
+    }
+    // Persist the complete work copy before attempting network writes.
+    autosave.schedule();
+    if (!await autosave.flush()) throw Error('無法保存本機工作副本');
     const result = await frame.submitCards(files, status);
-    if (!result) return status('未完成匯入，卡片仍留在待匯入區。');
-    applyReceipt(workspace.cards, result);
-    setPool('queue');
-    status(
-      '新增 ' +
-        result.added.length +
-        ' 張，已存在 ' +
-        result.duplicates.length +
-        ' 張，衝突 ' +
-        result.skipped.length +
-        ' 張。衝突卡片留在待匯入區。',
-    );
+    if (!result) return status('未送出，原始卡片保留在本機。');
+    const done = new Set([...result.added, ...result.duplicates]);
+    applyReceipt(cards, result);
+    failures.push(...result.errors);
+    const message = '已送入匯入區 ' + result.added.length + ' 張，原已存在 ' + result.duplicates.length +
+      ' 張，待處理 ' + (cards.length - done.size) + ' 張。' + (failures.length ? failures.slice(0, 3).join('；') : '');
+    // Preserve unrelated preflight/held/trash cards and the uploaded receipt.
+    complete = cards.every(c => done.has(c.id));
+    setPool(complete ? 'done' : 'queue');
+    autosave.schedule();
+    if (!await autosave.flush()) {
+      complete = false;
+      throw Error('雲端已回覆，但本機進度更新未完成；請重新保存');
+    }
+    status(message);
   } catch (error) {
-    status('未完成匯入：' + error.message);
+    status('未完成送出：' + error.message + '。原始卡片仍保留在本機，可再試。');
   } finally {
     busy = false;
     document.body.inert = false;
   }
-};
+  if (complete) review?.enter({ afterImport: true });
+}
+$('#send').onclick = sendToCandidates;
 refresh();
+
+// Both sources use #title, #body, #preview and the same undo/redo commands.
+// Only the authenticated parent provides cloud operations to this frame.
+const review = frame?.connectInbox?.({
+  enter() {
+    if (busy) return false;
+    if (autosave.unsaved) void autosave.flush();
+    reviewing = true;
+    document.body.classList.add('reviewing');
+    $('#localScope').hidden = true;
+    $('#title').readOnly = $('#body').readOnly = false;
+    $('#body').placeholder = '貼入 Markdown 正文。第一行的 # 標題會自動帶入標題欄。';
+    $('#tools').hidden = false;
+    return true;
+  },
+  bindImages(root, resolve) {
+    bindImages(root, resolve);
+  },
+  reset(body) {
+    candidate = { body };
+    $('article').scrollTop = 0;
+  },
+  leave(section = 'import') {
+    reviewing = false;
+    localSection = section;
+    candidate = null;
+    document.body.classList.remove('reviewing');
+    $('#localScope').hidden = false;
+    $('#body').placeholder = '';
+    $('#partial').hidden = !workspace.unknown?.length;
+    $('#partial').title = workspace.unknown?.join('、') || '';
+    $('#title').disabled = $('#body').disabled = false;
+    $('#title').value = $('#body').value = '';
+    $('#preview').replaceChildren();
+    if (section === 'trash') setPool('trash');
+    else if (pool === 'trash') setPool('edit');
+    else { refresh(); select(active && poolOf(active) === pool ? active : visible()[0]); }
+    status(localStatus);
+  },
+  flush() { if (autosave.unsaved) void autosave.flush(); },
+  get unsaved() { return autosave.unsaved; },
+  get active() {
+    return reviewing;
+  },
+  get busy() {
+    return busy;
+  },
+});
+if (review) {
+  document.body.classList.add('embedded');
+  $('#sources').hidden = false;
+  $('#cloudPools').hidden = false;
+  $('#localVersion').hidden = true;
+  $('#cloudTab').onclick = () => review.enter({ pool: localSection });
+  $('#localTab').onclick = () => { if (!initializing && scopeValid()) review.leave({section: review.pool}); };
+  // Keep click() in the user-activation handler so the picker opens directly.
+  for (const [id, input] of [['importTab', 'files'], ['folderTab', 'folder']])
+    $('#' + id).onclick = () => {
+      if (initializing || !scopeValid()) return status('本機進度尚未就緒，請稍候。');
+      if (review.leave({section: 'import'})) $('#' + input).click();
+    };
+  review.enter();
+} else {
+  $('#localScope').hidden = false;
+  // Offline standalone compiler has the same status filter and local trash.
+
+}

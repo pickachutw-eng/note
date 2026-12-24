@@ -1,0 +1,4 @@
+**
+!assets/js/**
+!ai-service/package*.json
+!ai-service/*.mjs

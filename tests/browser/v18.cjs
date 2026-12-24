@@ -176,20 +176,26 @@ module.exports = async function (page, errors, fixture) {
   await page.goto('http://localhost/index.html');
   await page.locator('#cardListResults tbody tr').first().waitFor();
   assert.deepEqual(loaded, [version, version]);
-  const openStudio = () => page.evaluate(() => document.getElementById('openCompiler').click());
+  const openStudio = async () => {
+    await page.evaluate(() => document.getElementById('aiInbox').click());
+    await page.frameLocator('#studioFrame').locator('[data-pool="import"]').click();
+    await page.frameLocator('#studioFrame').locator('#localTab').click();
+  };
   await page.locator('#closeCardListModalBtn').click();
-  await page.locator('#openSettingsBtn').click();
-  await page.locator('[data-settings-tab="data"]').click();
-  await page.getByRole('button', { name: '匯入編輯區' }).click();
+  await openStudio();
   const studio = page.frameLocator('#studioFrame');
-  const tab = (name) => studio.locator('#pools button, #history button').filter({ hasText: name });
+  const tab = (name) => {
+    const option = studio.locator('#poolFilter option').filter({hasText:name});
+    return {
+      waitFor: async () => option.waitFor({state:'attached'}),
+      click: async () => { await option.waitFor({state:'attached'}); await studio.locator('#poolFilter').selectOption(await option.getAttribute('value')); },
+    };
+  };
   await studio.locator('header #closeStudio').waitFor();
-  assert.deepEqual(await studio.locator('#pools button').allTextContents(), [
-    '編輯池 0',
-    '暫存區 0',
-    '待匯入區 0',
-    '已刪除 0',
+  assert.deepEqual(await studio.locator('#poolFilter option').allTextContents(), [
+    '待預檢 0', '暫存區 0', '待送出 0', '已送匯入區 0',
   ]);
+  assert.equal(await studio.locator('#cloudPools').isVisible(),true);
   const viewport = page.viewportSize();
   for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 820 });
@@ -198,13 +204,13 @@ module.exports = async function (page, errors, fixture) {
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
       if (
         document.documentElement.scrollWidth > innerWidth ||
-        (innerWidth > 1000 && rect('main').top > 90) ||
-        (innerWidth >= 375 && innerWidth <= 540 && rect('main').top > 155) ||
-        rect('#pools').top < header.getBoundingClientRect().bottom ||
-        rect('main').top < rect('#pools').bottom
+        (innerWidth > 1000 && rect('main').top > 150) ||
+        (innerWidth >= 375 && innerWidth <= 540 && rect('main').top > 275) ||
+        rect('#cloudPools').top < header.getBoundingClientRect().bottom ||
+        rect('main').top < rect('#cloudPools').bottom
       )
         throw Error('layout overflow');
-      if (innerWidth > 1000 && rect('#closeStudio').top >= rect('#save').bottom) throw Error('return wrapped');
+
     });
   }
   await page.setViewportSize(viewport);
@@ -214,24 +220,30 @@ module.exports = async function (page, errors, fixture) {
   await action('放入暫存區');
   await tab('暫存區 1').click();
   await action('刪除');
-  await tab('已刪除 1').click();
-  await action('退回編輯池');
-  await tab('編輯池 2').click();
-  await action('放入待匯入區');
-  await tab('待匯入區 1').click();
-  await action('退回編輯池');
-  await tab('編輯池 2').click();
+  await studio.locator('[data-pool="trash"]').click();
+  await studio.locator('#localTab').click();
+  await studio.locator('#localPoolTitle').filter({hasText:'本機回收桶'}).waitFor();
+  await action('還原至原狀態');
+  await studio.locator('[data-pool="import"]').click();
+  await studio.locator('#localTab').click();
+  await tab('暫存區 1').click();
+  await action('退回預檢');
+  await tab('待預檢 2').click();
+  await action('放入待送出');
+  await tab('待送出 1').click();
+  await action('退回預檢');
+  await tab('待預檢 2').click();
   assert.equal(await studio.locator('#batch, #queueVisible').count(), 0);
-  await action('放入待匯入區');
-  await tab('待匯入區 1').waitFor();
-  await action('放入待匯入區');
-  await tab('待匯入區 2').click();
+  await action('放入待送出');
+  await tab('待送出 1').waitFor();
+  await action('放入待送出');
+  await tab('待送出 2').click();
   await studio.locator('#search').fill('整編圖例');
   assert.equal(await studio.locator('nav button').count(), 1);
   await page.evaluate(() => {
     const original = window.confirm;
     window.confirm = (msg) => {
-      if (msg.includes('寫入 Firebase。繼續')) {
+      if (msg.includes('存入雲端匯入區')) {
         window.confirm = original;
         return false;
       }
@@ -239,9 +251,9 @@ module.exports = async function (page, errors, fixture) {
     };
   });
   await studio.locator('#send').click();
-  await studio.locator('footer').filter({ hasText: '未完成匯入' }).waitFor();
+  await studio.locator('footer').filter({ hasText: '未送出' }).waitFor();
   assert.equal(await page.evaluate(() => window.uploads), 0);
-  await tab('待匯入區 2').waitFor();
+  await tab('待送出 2').waitFor();
   await page.evaluate(() => {
     const storage = window.firebase.storage;
     window.firebase.storage = () => {
@@ -252,14 +264,42 @@ module.exports = async function (page, errors, fixture) {
   await studio.locator('#send').click();
   await studio.locator('footer').filter({ hasText: 'storage/unauthorized' }).waitFor();
   assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length), 2);
-  await tab('待匯入區 2').waitFor();
+  await tab('待送出 1').waitFor();
+  // Restore the partially sent workspace from the automatic checkpoint.
+  await studio.locator('#localScope').filter({hasText:'已自動保存'}).waitFor();
+  await page.locator('#studioFrame').evaluate(frame => frame.contentWindow.location.reload());
+  await studio.locator('[data-pool="import"]').click();
+  await studio.locator('#localTab').click();
+  await tab('待送出 1').waitFor();
   await studio.locator('#send').click();
-  await tab('已匯入 2').waitFor();
+  await studio.locator('#cloudTab').getAttribute('aria-pressed');
+  await studio.locator('[data-id="source"]').waitFor();
+  await studio.locator('[data-id="source"]').selectOption('檔案匯入');
+  assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length), 2);
+  assert.equal(await page.evaluate(() => Object.values(window.library.aiCandidates).filter(r=>r.provider==='檔案匯入').length), 2);
+  await studio.locator('[data-id="list"] button').filter({hasText:'整編圖例'}).click();
+  await studio.locator('[data-id="preview"]').click();
+  // Do not resolve the attachment yet: exercise a cold formal-card fallback below.
+  await studio.locator('[data-id="rendered"] .note-image').first().waitFor();
+  await studio.locator('[data-id="batchToggle"]').click();
+  await studio.locator('[data-id="batchAll"]').click();
+  assert.equal(await studio.locator('[data-id="batchAccept"]').isHidden(),true);
+  await studio.locator('[data-id="batchStage"]').click();
+  await studio.locator('footer').filter({hasText:'已移入備選 2 張'}).waitFor();
+  assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length),2);
+  await studio.locator('[data-pool="candidate"]').click();
+  await studio.locator('[data-id="list"] button').filter({hasText:'整編圖例'}).waitFor();
+  await studio.locator('[data-id="batchToggle"]').click();
+  await studio.locator('[data-id="batchAll"]').click();
+  await studio.locator('[data-id="batchAccept"]').click();
+  await page.waitForFunction(() => Object.keys(window.library.cards).length === 4);
+  await studio.locator('footer').filter({hasText:'已收錄 2 張'}).waitFor();
   await studio.locator('#closeStudio').click();
   await page.waitForFunction((id) => window.library.cards[id], id);
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 4);
   assert.equal(await page.evaluate(() => window.uploads), 1);
   assert.deepEqual(await page.evaluate((id) => window.library.cards[id].noteLayout, id), [18, 26]);
+  await page.evaluate(() => document.getElementById('cardListBtn').click());
   await page.locator('#cardListResults tbody tr').filter({ hasText: '整編圖例' }).click();
   const editor = page.locator('[data-editor-id="detailContentPreview"]').first(),
     images = editor.locator('.note-image');
@@ -362,38 +402,56 @@ module.exports = async function (page, errors, fixture) {
   await images.first().click();
   assert.equal(await editor.locator('.image-open').count(), 1);
   await editor.blur();
-  assert.equal(await page.evaluate(() => window.writes.length), 0);
+  assert.equal(await page.evaluate(() => window.writes.length), 2);
   const exported = page.waitForEvent('download');
   await page.evaluate(() => document.getElementById('exportNote').click());
   const roundtrip = await JSZip.loadAsync(fs.readFileSync(await (await exported).path()));
   assert.equal(Object.keys(roundtrip.files).filter((k) => /^assets\/.+/.test(k)).length, 1);
   assert.equal(JSON.parse(await roundtrip.file('metadata/cards.json').async('text')).length, 4);
-  await page.evaluate(() => document.getElementById('restoreNote').click());
-  await openStudio();
-  await page.waitForFunction((id) => !window.library.cards[id], id);
-  await page.waitForFunction(() => document.querySelectorAll('g.node').length === 2);
-  await tab('待匯入區 2').waitFor();
+  // The candidate preview shares the verified attachment resolver with formal cards.
+  await page.evaluate(() => document.getElementById('aiInbox').click());
+  await studio.locator('[data-id="source"]').waitFor();
+  await studio.locator('[data-pool="accepted"]').click();
+  await studio.locator('[data-id="source"]').selectOption('檔案匯入');
+  await studio.locator('[data-id="list"] button').filter({hasText:'整編圖例'}).click();
+  assert.equal(await studio.locator('[data-id="preview"]').isHidden(),true);
+  await studio.locator('[data-id="rendered"] .note-image').first().click();
+  await studio.locator('[data-id="rendered"] img.image-open').waitFor();
   await studio.locator('#closeStudio').click();
   await page.locator('#folderInput').setInputFiles(fixture);
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 1);
   await openStudio();
   await studio.locator('#reset').click();
-  await studio.locator('#files').setInputFiles({
-    name: 'new.md',
-    mimeType: 'text/markdown',
-    buffer: Buffer.from('---\nid: single\n---\n# Single\n\nbody'),
-  });
-  await action('放入待匯入區');
-  await tab('待匯入區 1').click();
+  await studio.locator('#files').setInputFiles([
+    {name:'new.md', mimeType:'text/markdown', buffer:Buffer.from('---\nid: single\n---\n# Single\n\nbody')},
+    {name:'hold.md', mimeType:'text/markdown', buffer:Buffer.from('---\nid: held\n---\n# Held\n\nnot queued')},
+  ]);
+  await studio.locator('nav button').filter({hasText:'Single'}).click();
+  assert.equal(await studio.locator('#send').isDisabled(),true);
+  await action('放入待送出');
   await studio.locator('#send').click();
-  await tab('已匯入 1').waitFor();
-  await studio.locator('#closeStudio').click();
+  await studio.locator('[data-id="source"]').waitFor();
+  assert.equal(await page.evaluate(()=>Object.values(window.library.aiCandidates).some(r=>r.title==='Held')),false);
+  await studio.locator('[data-id="list"] button').filter({hasText:'Single'}).waitFor();
+  assert.equal(await studio.locator('[data-pool="import"]').getAttribute('aria-pressed'), 'true');
+  await studio.locator('[data-id="source"]').selectOption('檔案匯入');
+  await studio.locator('[data-id="list"] button').filter({hasText:'Single'}).click();
+  await studio.locator('[data-id="stage"]').click();
+  await studio.locator('footer').filter({hasText:'已移入備選區'}).waitFor();
+  await studio.locator('[data-pool="candidate"]').click();
+  await studio.locator('[data-id="list"] button').filter({hasText:'Single'}).click();
+  await studio.locator('[data-id="accept"]').click();
   await page.waitForFunction(() => window.library.cards.single);
   assert.equal(await page.evaluate(() => window.library.cards.single.title), 'Single');
-  await page.waitForFunction(() => document.querySelectorAll('g.node').length === 3);
+  await page.waitForFunction(() => document.querySelectorAll('g.node').length === 5);
+  await page.evaluate(() => document.getElementById('cardListBtn').click());
   await page.locator('#cardListResults tbody tr').filter({ hasText: 'Single' }).click();
+  const singleWindow = page.locator('.card-editor-window[aria-label="Single"]');
+  const singleEditor = singleWindow.locator('[data-editor-id="detailContentPreview"]');
+  const singleImages = singleEditor.locator('.note-image');
+  assert.equal(await singleImages.count(), 0);
   const transfer = async (kind) =>
-    editor.evaluate(
+    singleEditor.evaluate(
       (el, { kind, base64 }) => {
         el.focus();
         const range = document.createRange();
@@ -417,22 +475,22 @@ module.exports = async function (page, errors, fixture) {
       { kind, base64: png.toString('base64') },
     );
   await transfer('paste');
-  await images.first().waitFor();
+  await singleImages.first().waitFor();
   await transfer('drop');
-  await images.nth(1).waitFor();
+  await singleImages.nth(1).waitFor();
   assert.equal(await page.evaluate(() => window.uploads), 1);
-  await images.last().click({ button: 'right' });
+  await singleImages.last().click({ button: 'right' });
   await page.getByText('重新命名', { exact: true }).click();
   await page.waitForFunction(() =>
     Array.from(document.querySelectorAll('.note-image')).some((el) => el.textContent === 'renamed.png'),
   );
-  await images.first().click({ button: 'right' });
+  await singleImages.first().click({ button: 'right' });
   await page.getByText('移除引用', { exact: true }).click();
-  assert.equal(await images.count(), 1);
-  await page.locator('[data-editor-id="bodyUndo"]').click();
-  assert.equal(await images.count(), 2);
-  await page.locator('[data-editor-id="bodyRedo"]').click();
-  assert.equal(await images.count(), 1);
+  assert.equal(await singleImages.count(), 1);
+  await singleWindow.locator('[data-editor-id="bodyUndo"]').click();
+  assert.equal(await singleImages.count(), 2);
+  await singleWindow.locator('[data-editor-id="bodyRedo"]').click();
+  assert.equal(await singleImages.count(), 1);
   await page.waitForFunction(() => window.library.cards.single.rawContent.includes('renamed.png'));
   assert.equal(await page.evaluate(() => window.library.cards.single.rawContent.includes('image-open')), false);
   assert.deepEqual(errors, []);

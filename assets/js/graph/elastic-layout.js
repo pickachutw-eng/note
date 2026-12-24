@@ -1,10 +1,11 @@
+import { groupIndex, pulls } from './group-affinity.js';
 // Event-driven, bounded elastic layout. No simulation runs while idle.
 export const ELASTIC_DEFAULTS = Object.freeze({
   maxRelated: 64, maxCollision: 24, depth: 2,
   directPull: 0.44, indirectPull: 0.12,
   stiffness: 0.24, damping: 0.58, settleFrames: 16,
   directLimit: 120, indirectLimit: 48, collisionLimit: 32,
-  groupPull: 0.09, domainPull: 0.035, groupLimit: 28, domainLimit: 12, maxAffinity: 20,
+  groupPull: pulls[3], parentPull: pulls[2], rootPull: pulls[1], groupLimit: 28, parentLimit: 18, rootLimit: 12, maxAffinity: 20,
 });
 
 export function cardMass(node) {
@@ -18,7 +19,7 @@ const clampVector = (x, y, max) => {
   return [x * scale, y * scale];
 };
 
-export function createElasticDrag({ nodes, roots, radius, groupPaths = () => [], domainFor = () => '', config = {} }) {
+export function createElasticDrag({ nodes, roots, radius, groupPaths = () => [], config = {} }) {
   const cfg = { ...ELASTIC_DEFAULTS, ...config };
   const byId = new Map(nodes.filter(n => Number.isFinite(n.x) && Number.isFinite(n.y)).map(n => [n.id, n]));
   const rootIds = new Set(roots.map(n => n.id).filter(id => byId.has(id)));
@@ -47,12 +48,14 @@ export function createElasticDrag({ nodes, roots, radius, groupPaths = () => [],
   // members only, not an entire topic scattered across the map.
   const rootList = [...rootIds].map(id=>byId.get(id));
   const groups = new Set(rootList.flatMap(groupPaths));
-  const domains = new Set(rootList.map(domainFor).filter(Boolean));
-  if (groups.size || domains.size) {
+  if (groups.size) {
+    const index = groupIndex();
+    index.add(null, groups);
     const eligible = [];
     for (const n of byId.values()) {
       if (points.has(n.id)) continue;
-      const depth = groupPaths(n).some(g=>groups.has(g)) ? 4 : domains.has(domainFor(n)) ? 5 : 0;
+      const {rank} = index.closest(groupPaths(n));
+      const depth = rank && 7 - rank;
       if (!depth) continue;
       const distance = rootList.reduce((best,r)=>Math.min(best,Math.hypot(n.x-r.x,n.y-r.y)),Infinity);
       if (distance<=600) eligible.push({n,depth,distance});
@@ -62,18 +65,34 @@ export function createElasticDrag({ nodes, roots, radius, groupPaths = () => [],
   }
   const radii = new Map([...byId].map(([id, node]) => [id, radius(node)]));
   const cellSize = 2*[...radii.values()].reduce((m,r)=>Math.max(m,r),1)+96;
+  // Index stationary nodes once per gesture. Only moved nodes can change cells.
+  const grid = new Map(), cells = new Map();
+  function track(n) {
+    const key = Math.floor(n.x/cellSize)+','+Math.floor(n.y/cellSize);
+    const previous = cells.get(n);
+    if (previous === key) return;
+    if (previous !== undefined) {
+      const bucket = grid.get(previous);
+      bucket.delete(n);
+      if (!bucket.size) grid.delete(previous);
+    }
+    if (!grid.has(key)) grid.set(key,new Set());
+    grid.get(key).add(n);
+    cells.set(n,key);
+  }
+  for (const n of byId.values()) track(n);
   let dx = 0, dy = 0, collisionCount = 0, moved = false;
-  const limit = p => p.depth === 1 ? cfg.directLimit : p.depth === 2 ? cfg.indirectLimit : p.depth === 4 ? cfg.groupLimit : p.depth === 5 ? cfg.domainLimit : cfg.collisionLimit;
+  const limit = p => p.depth === 1 ? cfg.directLimit : p.depth === 2 ? cfg.indirectLimit : p.depth === 4 ? cfg.groupLimit : p.depth === 5 ? cfg.parentLimit : p.depth === 6 ? cfg.rootLimit : cfg.collisionLimit;
   const setBounded = (p, x, y) => {
     const [a,b] = clampVector(x - p.x, y - p.y, limit(p));
-    p.node.x = p.x + a; p.node.y = p.y + b;
+    p.node.x = p.x + a; p.node.y = p.y + b; track(p.node);
   };
   const translate = (x, y) => {
     if (!Number.isFinite(x) || !Number.isFinite(y) || (!x && !y)) return;
     dx += x; dy += y; moved = true;
     for (const id of rootIds) {
       const p = points.get(id);
-      p.node.x = p.x + dx; p.node.y = p.y + dy;
+      p.node.x = p.x + dx; p.node.y = p.y + dy; track(p.node);
     }
   };
   const step = () => {
@@ -81,7 +100,7 @@ export function createElasticDrag({ nodes, roots, radius, groupPaths = () => [],
     const dirty = new Set(rootIds);
     for (const p of points.values()) {
       if (p.depth === 0) continue;
-      const pull = (p.depth === 1 ? cfg.directPull : p.depth === 2 ? cfg.indirectPull : p.depth === 4 ? cfg.groupPull : p.depth === 5 ? cfg.domainPull : 0) / Math.sqrt(p.mass);
+      const pull = (p.depth === 1 ? cfg.directPull : p.depth === 2 ? cfg.indirectPull : p.depth === 4 ? cfg.groupPull : p.depth === 5 ? cfg.parentPull : p.depth === 6 ? cfg.rootPull : 0) / Math.sqrt(p.mass);
       const [tx,ty] = clampVector(dx * pull, dy * pull, limit(p));
       p.vx = (p.vx + (p.x + tx - p.node.x) * cfg.stiffness) * cfg.damping;
       p.vy = (p.vy + (p.y + ty - p.node.y) * cfg.stiffness) * cfg.damping;
@@ -91,8 +110,6 @@ export function createElasticDrag({ nodes, roots, radius, groupPaths = () => [],
 
     // Only nearby actual overlaps may recruit unrelated cards. Bound the number
     // of recruits, and keep hidden/filtered-out cards out of this drag session.
-    const grid = new Map();
-    for(const n of byId.values()) { const k=Math.floor(n.x/cellSize)+','+Math.floor(n.y/cellSize); if(!grid.has(k))grid.set(k,[]);grid.get(k).push(n); }
     for (const p of [...points.values()]) {
       if (p.depth === 3) continue;
       const cx=Math.floor(p.node.x/cellSize),cy=Math.floor(p.node.y/cellSize),near=[];

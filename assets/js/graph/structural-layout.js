@@ -1,3 +1,4 @@
+import { groupIndex, pulls } from './group-affinity.js';
 import { cardMass } from './elastic-layout.js';
 
 const positioned = n => Number.isFinite(n.x) && Number.isFinite(n.y);
@@ -13,7 +14,7 @@ const unique = values => [...new Set(values)];
 const EPS = .001;
 
 // Local edit equilibrium; only an event initiates work, never a background timer.
-export function settleStructure({nodes,root,radius,groupPaths=()=>[],domainFor=()=>'',linkDistance=90,isNew=false,affectedLinks=[],reason='type'}) {
+export function settleStructure({nodes,root,radius,groupPaths=()=>[],linkDistance=90,isNew=false,affectedLinks=[],reason='type'}) {
   if(!positioned(root)) return [];
   const all=nodes.filter(positioned),byId=new Map(all.map(n=>[n.id,n]));
   const seeds=[root.id,...affectedLinks.filter(id=>byId.has(id))];
@@ -32,9 +33,10 @@ export function settleStructure({nodes,root,radius,groupPaths=()=>[],domainFor=(
   };
   for(const [id,d] of depth)if(byId.has(id))add(byId.get(id),d);
   const move=(p,dx,dy)=>{const [x,y]=vector(p.n.x+dx-p.x,p.n.y+dy-p.y,p.limit);p.n.x=p.x+x;p.n.y=p.y+y;};
-  const rootGroups=new Set(groupPaths(root)),domain=domainFor(root);
-  const groupCenter=mean(all.filter(n=>n!==root&&groupPaths(n).some(g=>rootGroups.has(g))));
-  const domainCenter=domain?mean(all.filter(n=>n!==root&&domainFor(n)===domain)):null;
+  const affinityIndex = groupIndex();
+  for (const n of all) if (!depth.has(n.id)) affinityIndex.add(n,groupPaths(n));
+  const {rank,buckets} = affinityIndex.closest(groupPaths(root));
+  const groupCenter = mean(unique(buckets.flatMap(bucket=>[...bucket])));
   const edges=[],seen=new Set();
   for(const p of points.values())for(const id of p.n.neighbors||[]){
     const q=points.get(id);
@@ -61,8 +63,7 @@ export function settleStructure({nodes,root,radius,groupPaths=()=>[],domainFor=(
         const dx=center.x-root.x,dy=center.y-root.y,d=Math.hypot(dx,dy);
         if(d>deadZone){const v=Math.min(strength,(d-deadZone)*.02);move(p,dx/d*v/p.m,dy/d*v/p.m);}
       };
-      pull(groupCenter,reason==='groups'?1.8:.6,linkDistance*1.5);
-      pull(domainCenter,.45,linkDistance*3);
+      pull(groupCenter,pulls[rank]*(reason==='groups'?20:7),linkDistance*(rank===3?1.5:rank===2?2:3));
     }
     // The initial position is a soft anchor; cap per-event drift even if no equilibrium exists.
     for(const p of points.values())move(p,(p.x-p.n.x)*.08,(p.y-p.n.y)*.08);
@@ -93,7 +94,7 @@ export function settleStructure({nodes,root,radius,groupPaths=()=>[],domainFor=(
 
 // Restore coordinates first, then seed only missing cards. Stable sort and deterministic
 // rings avoid overlapping whiteboard origins and avoid disturbing already positioned cards.
-export function assignMissingPositions({nodes,radius,groupPaths=()=>[],domainFor=()=>'',linkDistance=90}) {
+export function assignMissingPositions({nodes,radius,groupPaths=()=>[],linkDistance=90}) {
   const ordered=[...nodes].sort(compare),byId=new Map(ordered.map(n=>[n.id,n]));
   const placed=ordered.filter(positioned),missing=ordered.filter(n=>!positioned(n));
   const changed=[];
@@ -113,13 +114,12 @@ export function assignMissingPositions({nodes,radius,groupPaths=()=>[],domainFor
   };
   let right=placed.length?Math.max(...placed.map(n=>n.x))+step*3:0;
   const top=placed.length?Math.min(...placed.map(n=>n.y)):0;
-  const groupIndex=new Map(),domainIndex=new Map(),clusterCenters=new Map();
-  const index=n=>{for(const g of groupPaths(n)){if(!groupIndex.has(g))groupIndex.set(g,[]);groupIndex.get(g).push(n);}
-    const d=domainFor(n);if(d){if(!domainIndex.has(d))domainIndex.set(d,[]);domainIndex.get(d).push(n);}};
+  const groups=groupIndex(),clusterCenters=new Map();
+  const index=n=>groups.add(n, groupPaths(n));
   for(const n of placed)index(n);
   const reserve=(key,count=1)=>{if(!clusterCenters.has(key)){clusterCenters.set(key,{x:right,y:top});right+=Math.max(6,Math.ceil(Math.sqrt(count))*2+3)*step;}return clusterCenters.get(key);};
   const counts=new Map();
-  const cluster=n=>{const g=groupPaths(n)[0];return g?'g:'+g:domainFor(n)?'d:'+domainFor(n):'';};
+  const cluster=n=>{const g=groupPaths(n)[0];return g?'g:'+g:'';};
   for(const n of missing){const k=cluster(n);if(k)counts.set(k,(counts.get(k)||0)+1);}
   const place=(n,center)=>{
     const a=angle(n.id);
@@ -134,7 +134,7 @@ export function assignMissingPositions({nodes,radius,groupPaths=()=>[],domainFor
     n.x=right; n.y=top; right+=step;insert(n);index(n);changed.push(n);
   };
   const linked=n=>mean(unique(n.neighbors||[]).map(id=>byId.get(id)).filter(p=>p&&positioned(p)),true);
-  const affinity=n=>mean(unique(groupPaths(n).flatMap(g=>groupIndex.get(g)||[])))||mean(domainIndex.get(domainFor(n))||[]);
+  const affinity=n=>mean(unique(groups.closest(groupPaths(n)).buckets.flatMap(bucket=>[...bucket])));
   // Process connected cards by frontier, preferring known neighbors to metadata.
   let pending=missing;
   while(pending.length){

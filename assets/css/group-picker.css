@@ -1,0 +1,107 @@
+.group-tags,
+.group-tag,
+.group-option {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.group-tags {
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 3px 0 7px;
+}
+.group-tag {
+  border: 1px solid var(--group-color);
+  background: color-mix(in srgb, var(--group-color) 18%, transparent);
+  border-radius: 14px;
+  max-width: 100%;
+  overflow: hidden;
+}
+.group-tag:first-child {
+  border-inline-start-width: 5px;
+}
+.group-tags button,
+.group-menu button {
+  border: 0;
+  background: none;
+  color: inherit;
+  padding: 3px 7px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  min-width: 0;
+  width: auto;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.group-tags .group-grip {
+  touch-action: none;
+  cursor: grab;
+}
+.group-tags .group-add {
+  border: 1px dashed currentColor;
+  border-radius: 50%;
+  padding: 3px;
+  width: 27px;
+  height: 27px;
+}
+.group-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 8px;
+  box-sizing: border-box;
+  border: 1px solid #495567;
+  border-radius: 12px;
+  background: #202835;
+  color: #edf2fc;
+  box-shadow: 0 10px 30px #0005;
+  font: 14px/1.5 system-ui;
+}
+.group-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.group-menu .group-search {
+  box-sizing: border-box;
+  width: 100%;
+  background: #151c26;
+  color: inherit;
+  padding: 7px;
+  border: 1px solid #637797;
+  border-radius: 6px;
+  font-size: 16px;
+}
+.group-options {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.group-option.active,
+.group-option:hover,
+.group-tags button:hover {
+  background: #839dbe33;
+}
+.group-option button {
+  min-width: 30px;
+  min-height: 34px;
+}
+.group-option .group-pick {
+  text-align: left;
+  flex: 1;
+}
+.group-pick[aria-pressed='true'] {
+  color: #9de6bf;
+}
+@media (pointer: coarse) {
+  .group-tags button,
+  .group-option button {
+    min-height: 40px;
+    min-width: 36px;
+  }
+}
+.graph-context-menu .group-tags .group-add {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+}

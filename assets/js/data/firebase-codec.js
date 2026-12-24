@@ -33,13 +33,13 @@ export function createController({pickFirstValue,normalizeTitle,extractFirstMark
       const value = (card && typeof card === 'object') ? card : { content: String(card || '') };
       const id = String(pickFirstValue(value, ['id', 'cardId', '_id'], key)).trim() || key;
       const type = normalizeCardTypeForMarkdown(pickFirstValue(value, ['type', 'cardType'], '概念卡'));
-      const domain = String(pickFirstValue(value, ['domain', '領域', 'field', 'category', 'folder'], 'firebase')).trim() || 'firebase';
+      const domain = String(pickFirstValue(value, ['domain', '領域', 'field', 'category', 'folder'], '')).trim();
       const status = String(pickFirstValue(value, ['status', 'state', '確認狀態'], '')).trim();
       const createdAt = String(pickFirstValue(value, ['noteCreatedAt', 'createdAt', 'createdDate', 'date', '生成日期', '筆記生成日期'], '')).trim();
       const raw = String(pickFirstValue(value, ['rawContent', 'markdown', 'md'], '') || '').replace(/\r\n?/g, '\n');
       const body = String(pickFirstValue(value, ['content', 'body', 'text', '正文'], '') || '').replace(/\r\n?/g, '\n');
       const fallbackTitle = normalizeTitle(id) || '未命名卡片';
-      const makeMeta = () => '---\n' + 'id: ' + id + '\n' + 'type: ' + type + '\n' + 'domain: ' + domain + '\n' + 'status: ' + status + '\n' + 'noteCreatedAt: ' + createdAt + '\n' + 'createdAt: ' + createdAt + '\n' + '---\n';
+      const makeMeta = () => '---\n' + 'id: ' + id + '\n' + 'type: ' + type + '\n' + (domain ? 'domain: ' + domain + '\n' : '') + 'status: ' + status + '\n' + 'noteCreatedAt: ' + createdAt + '\n' + 'createdAt: ' + createdAt + '\n' + '---\n';
       const hasH1 = text => !!extractFirstMarkdownH1(text);
       const hasFrontmatter = text => !!splitFrontmatter(text).meta;
       // The editor saves the complete document in rawContent. A heading in
@@ -58,12 +58,12 @@ export function createController({pickFirstValue,normalizeTitle,extractFirstMark
     function normalizeFirebaseCards(data) {
       return normalizeFirebaseDataToList(data).map(({ key, value }) => {
         const card = (value && typeof value === 'object') ? value : { content: String(value || '') };
-        const domain = String(pickFirstValue(card, ['domain', '領域', 'field', 'category', 'folder'], 'firebase')).trim() || 'firebase';
+        const domain = String(pickFirstValue(card, ['domain', '領域', 'field', 'category', 'folder'], '')).trim();
         const content = buildMarkdownFromFirebaseCard(card, key);
         const displayTitle = extractTitle(content, String(pickFirstValue(card, ['id', 'cardId', '_id'], key)).trim() || key);
         return {
           name: `${displayTitle}.md`,
-          webkitRelativePath: `${domain}/${displayTitle}.md`,
+          webkitRelativePath: domain ? `${domain}/${displayTitle}.md` : `${displayTitle}.md`,
           content,
           firebaseKey: key,
           firebaseOriginal: card,

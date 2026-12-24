@@ -1,7 +1,7 @@
 import { createPersistence } from './persistence.js';
 import { FIREBASE_CARDS_PATH } from '../config.js';
 import { state } from '../state.js';
-import { sameRecord, compareWrite } from '../card-recovery.js?v=1.3.7';
+import { sameRecord, compareWrite } from '../card-recovery.js?v=2.1.1';
 import { draftKeys as listDraftKeys, writeDraft } from './draft-store.js';
 import { escapeFirebaseKey } from './firebase.js';
 export function createCardSaves({
@@ -15,6 +15,7 @@ export function createCardSaves({
   getFirebaseDatabase,
   session,
   recordWorkspaceEdit,
+  applySavedCard,
   openRecoveryDialog,
 }) {
   function buildFirebasePayload(node) {
@@ -51,29 +52,28 @@ export function createCardSaves({
     refreshSaveStatus,
     notify: (message) => alert(message),
   });
-  let saveStatusButton,
-    draftBackupWarning = false;
-  function draftKeys() {
-    try {
-      return listDraftKeys(localStorage, session.draftPrefix, session.archiveDraftPrefix);
-    } catch (_) {
-      return [];
-    }
-  }
+  let saveStatusButton;
   function refreshSaveStatus() {
-    if (!saveStatusButton) return;
+    if (!saveStatusButton || !session.authController?.user) return;
     const entries = [...pendingCardSaves.values()];
     const failed = entries.filter((entry) => entry.failed).length;
-    const drafts = draftKeys().length;
-    saveStatusButton.textContent = failed
-      ? '儲存失敗（' + failed + '）· 重試'
-      : entries.length
-        ? '儲存中（' + entries.length + '）'
-        : drafts
-          ? '有本機草稿（' + drafts + '）'
-          : '無待儲存修改';
-    if (draftBackupWarning) saveStatusButton.textContent += ' · 本機備份失敗';
-    saveStatusButton.title = '開啟本機草稿管理及儲存重試';
+    const warnings = [];
+    if (failed) warnings.push('儲存失敗（' + failed + '）· 重試');
+    try {
+      const { draftPrefix, archiveDraftPrefix } = session;
+      // A matching copy is the safety backup of an edit still in the save queue.
+      const drafts = listDraftKeys(localStorage, draftPrefix, archiveDraftPrefix).filter((key) => {
+        if (key.startsWith(archiveDraftPrefix)) return true;
+        const pending = pendingCardSaves.get(key.slice(draftPrefix.length));
+        return !pending || pending.serialized !== localStorage.getItem(key);
+      });
+      if (drafts.length) warnings.push('本機草稿待確認（' + drafts.length + '）');
+    } catch (_) {
+      warnings.push('無法讀取本機草稿');
+    }
+    if (entries.some((entry) => entry.backupFailed)) warnings.push('本機備份失敗');
+    saveStatusButton.hidden = !warnings.length;
+    saveStatusButton.textContent = warnings.join(' · ');
   }
   function scheduleFirebaseCardSave(node, delay = 420) {
     if (!node || node.localPreview || !session.authController?.user ||
@@ -90,19 +90,40 @@ export function createCardSaves({
     try {
       writeDraft(localStorage, session.draftPrefix, session.archiveDraftPrefix, key, serialized, previous);
     } catch (error) {
-      draftBackupWarning = true;
+      entry.backupFailed = true;
       console.warn('本機草稿備份失敗', error);
     }
     if (!entry.running) queueCardSave(key, delay);
     refreshSaveStatus();
   }
+  // A successful save removes the account-scoped draft. Treat other tabs'
+  // storage events only as hints and always verify the card through Firebase.
+  async function refreshRemoteGroups(event) {
+    const prefix = session.draftPrefix;
+    if (event.storageArea !== localStorage || !event.key?.startsWith(prefix) ||
+        event.newValue !== null || !event.oldValue) return;
+    const key = event.key.slice(prefix.length);
+    const ready = () => session.authController?.user && session.firebaseLibraryLoaded &&
+      session.layoutStorageKey === session.firebaseLayoutKey && session.draftPrefix === prefix &&
+      !session.syncBusy && !session.recoveryBusy && !session.syncSuspended &&
+      !pendingCardSaves.has(key) && !localStorage.getItem(event.key);
+    try {
+      if (!ready()) return;
+      const hint = JSON.parse(event.oldValue);
+      const node = state.nodeMap.get(hint.id);
+      if (!node || node.firebaseKey !== key || node.localPreview ||
+          !Array.isArray(hint.groups) || sameRecord(hint.groups, cardGroupPaths(node))) return;
+      const previous = node.firebaseOriginal;
+      const saved = (await getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key).once('value')).val();
+      if (ready() && state.nodeMap.get(node.id) === node && node.firebaseOriginal === previous &&
+          saved?.id === node.id && !sameRecord(previous, saved)) applySavedCard(key, saved);
+    } catch (error) {
+      console.warn('無法同步其他視窗的群組修改', error);
+    }
+  }
   function initSaveStatus() {
-    saveStatusButton = document.createElement('button');
-    saveStatusButton.type = 'button';
-    saveStatusButton.setAttribute('aria-live', 'polite');
-    saveStatusButton.style.cssText =
-      'position:fixed;bottom:12px;right:12px;z-index:1000;padding:6px 10px;font-size:12px;';
-    document.body.appendChild(saveStatusButton);
+    window.addEventListener('storage', refreshRemoteGroups);
+    saveStatusButton = document.getElementById('cardSaveStatus');
     saveStatusButton.addEventListener('click', () => openRecoveryDialog('drafts'));
     document.getElementById('openDraftsBtn')?.addEventListener('click', () => openRecoveryDialog('drafts'));
     document.getElementById('openTrashBtn')?.addEventListener('click', () => openRecoveryDialog('trash'));

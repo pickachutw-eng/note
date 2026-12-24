@@ -1,6 +1,6 @@
 import { FIREBASE_CONFIG } from '../config.js';
 import { createAuthController, migrateLegacyDrafts } from '../auth.js';
-export function createAuthGate({ session, pendingCardSaves, initMetadataSync, loadFirebaseCards }) {
+export function createAuthGate({ session, pendingCardSaves, refreshSaveStatus, initMetadataSync, startInbox, loadFirebaseCards }) {
   const OWNER_EMAIL = 'pickachu.tw@gmail.com';
   const legacyKeys = {
     layout: session.firebaseLayoutKey,
@@ -52,7 +52,6 @@ export function createAuthGate({ session, pendingCardSaves, initMetadataSync, lo
           for (const [oldKey, newKey] of [
             [legacyKeys.layout, session.firebaseLayoutKey],
             [legacyKeys.layout + ':view', session.firebaseLayoutKey + ':view'],
-            [legacyKeys.layout + ':bookmarks', session.firebaseLayoutKey + ':bookmarks'],
             ['cardMapWorkspace:v1:' + legacyKeys.layout, 'cardMapWorkspace:v1:' + session.firebaseLayoutKey],
             ['cardMapWorkspace:v2:' + legacyKeys.layout, 'cardMapWorkspace:v2:' + session.firebaseLayoutKey],
             [legacyKeys.sync, session.syncStorageKey],
@@ -68,6 +67,7 @@ export function createAuthGate({ session, pendingCardSaves, initMetadataSync, lo
           if (conflicts.length) alert('有舊版草稿衝突，原始草稿已保留。');
           if (!isCurrent()) return;
           authorizedOnce = true;
+          refreshSaveStatus();
           initMetadataSync();
           roots.forEach((el) => (el.inert = false));
           gate.hidden = true;
@@ -76,6 +76,7 @@ export function createAuthGate({ session, pendingCardSaves, initMetadataSync, lo
           document.getElementById('authUserEmail').textContent = user.email;
           document.getElementById('authUserUid').textContent = user.uid;
           await loadFirebaseCards();
+          if (isCurrent()) startInbox?.();
           if (!isCurrent()) location.reload();
         },
       });

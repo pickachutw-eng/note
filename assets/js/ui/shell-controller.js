@@ -100,18 +100,46 @@ export function createShellController({els,state,handleResize,scheduleDetailCont
         settingsPages.forEach(page=>page.hidden=page.dataset.settingsPage!==id);
       };
       settingsTabs.forEach(tab=>tab.addEventListener('click',()=>selectSettingsPage(tab.dataset.settingsTab)));
-      const bookmarkMenu=document.getElementById('bookmarkMenu');
-      document.addEventListener('click',e=>{if(bookmarkMenu.open&&!bookmarkMenu.contains(e.target))bookmarkMenu.open=false;});
-      document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(bookmarkMenu.open)bookmarkMenu.open=false;else if(document.body.classList.contains('sidebar-open')&&!document.querySelector('dialog[open]')&&!document.querySelector('.modal.open'))closeSidebar();}});
       els.openSettingsBtn.addEventListener('click', ()=>{
-        bookmarkMenu.open=false;
         document.getElementById('settingsDataSource').textContent=getFirebaseLibraryLoaded()?'Firebase':state.nodes.length?'本機':'尚未載入';
         document.getElementById('settingsSyncSummary').textContent=document.getElementById('cloudSyncStatus').textContent;
         toggleSidebar();
       });
       els.closeSettingsBtn.addEventListener('click', closeSidebar);
       els.sidebarBackdrop.addEventListener('click', closeSidebar);
-      els.topbarSearchBtn.addEventListener('click', performTopbarSearch);
+      const searchForm = els.topbarSearchInput.form;
+      const searchButton = els.topbarSearchBtn;
+      const clearSearch = searchForm.querySelector('[type=reset]');
+      function setSearchOpen(open) {
+        searchForm.hidden = !open;
+        searchButton.setAttribute('aria-expanded', String(open));
+        if (open) {
+          clearSearch.hidden = !state.searchQuery;
+          els.topbarSearchInput.focus();
+          els.topbarSearchInput.select();
+        }
+      }
+      searchButton.addEventListener('click', () => setSearchOpen(searchForm.hidden));
+      searchForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!els.topbarSearchInput.value.trim()) {
+          searchForm.reset();
+          return;
+        }
+        setSearchOpen(false);
+        searchButton.classList.add('has-query');
+        performTopbarSearch();
+      });
+      searchForm.addEventListener('reset', () => {
+        els.searchInput.value = state.searchQuery = '';
+        searchButton.classList.remove('has-query');
+        setSearchOpen(false);
+        searchButton.focus();
+        applyFiltersAndRender();
+      });
+      document.addEventListener('pointerdown', (event) => {
+        if (!searchForm.hidden && !searchButton.parentElement.contains(event.target)) setSearchOpen(false);
+      });
       els.closeSearchModalBtn.addEventListener('click', closeSearchModal);
       els.cardListBtn.addEventListener('click', openCardListModal);
       els.closeCardListModalBtn.addEventListener('click', closeCardListModal);
@@ -126,16 +154,19 @@ export function createShellController({els,state,handleResize,scheduleDetailCont
       els.searchModal.addEventListener('click', (e) => {
         if (e.target === els.searchModal) closeSearchModal();
       });
-      els.topbarSearchInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') performTopbarSearch();
-      });
 
       els.graphModeSwitch?.addEventListener('change', (e) => {
         setGraphMode(e.target.checked ? 'local' : 'global', state.selectedNodeId);
       });
 
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && !e.isComposing) {
+          if (!searchForm.hidden) {
+            e.preventDefault();
+            setSearchOpen(false);
+            searchButton.focus();
+            return;
+          }
           closeSidebar();
           closeSearchModal();
           closeCardListModal();

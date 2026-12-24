@@ -58,3 +58,8 @@ export function groupColor(path, overrides = new Map(), ignoreSelf = false) {
   const branch = root + '/' + parts[1];
   return (!manualRoot && shades.get(branch)) || shade(base, branch);
 }
+
+export function newPath(value) {
+  if (/[;；\r\n]/.test(value) || value.split(/[/／]/).some(s=>!s.trim() || /^\.{1,2}$/.test(s.trim()))) return '';
+  return cleanGroupPath(value);
+}

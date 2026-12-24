@@ -1,7 +1,6 @@
 export function renderEditorMarkup(node,root,{state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS}) {
   const raw = node.rawContent || '';
   const typeKey = node.type || getTypeKeyByLabel(parseMetaValue(raw, 'type'));
-  const domainRaw = cardGroupPaths(node).join('；');
   const timeRaw = parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '';
   const displayH1Title = extractFirstMarkdownH1(raw) || node.title || node.id;
   const bodyHtml = renderMarkdown(editableBody(raw,displayH1Title));
@@ -17,6 +16,7 @@ export function renderEditorMarkup(node,root,{state,getTypeKeyByLabel,parseMetaV
       </div>
     </div>
 
+    <div data-editor-id="groups"></div>
     <div data-editor-id="detailContentCard" class="detail-card" style="margin-top:0;">
       <div data-editor-id="detailContentEditorPanel" class="wysiwyg-toolbar floating" aria-hidden="true">
         <button type="button" class="wysiwyg-btn" data-wysiwyg="formatBlock" data-value="P">段落</button>
@@ -49,7 +49,6 @@ export function renderEditorMarkup(node,root,{state,getTypeKeyByLabel,parseMetaV
     <div data-editor-id="yamlMetaSection" class="meta-grid yaml-meta-grid collapsed" style="grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; margin-top:8px;">
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">ID</div><input value="${escapeAttr(node.id)}" readonly title="ID 固定，不可修改" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.08); background:transparent; color:var(--muted); font-size:12px; outline:none; padding:2px 0; cursor:default;"></div>
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">卡片時間</div><input class="detail-field-input" data-field="noteCreatedAt" value="${escapeAttr(timeRaw)}" placeholder="自行填寫" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:transparent; color:var(--text); font-size:12px; outline:none; padding:2px 0;"></div>
-      <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">群組（第一個決定配色）</div><input class="detail-field-input" data-field="groups" value="${escapeAttr(domainRaw)}" placeholder="例如 政治學/國際關係" title="斜線分層，分號分隔群組。第一個群組決定卡片顏色。" style="width:100%;color:var(--text);background:transparent;border:0;border-bottom:1px solid rgba(255,255,255,0.14);font-size:12px;"></div>
       <div class="meta-box" style="padding:8px 10px;"><div class="k" style="font-size:10px; margin-bottom:2px;">類型</div><select class="detail-field-input" data-field="type" style="width:100%; border:0; border-bottom:1px solid rgba(255,255,255,0.14); background:rgba(20,24,36,0.96); color:var(--text); font-size:12px; outline:none; padding:2px 0;">${buildOptions(DETAIL_TYPE_OPTIONS, typeKey)}</select></div>
     </div>
 
@@ -57,5 +56,5 @@ export function renderEditorMarkup(node,root,{state,getTypeKeyByLabel,parseMetaV
       <button data-editor-id="deleteCardBtn" type="button" class="danger">刪除卡片</button>
     </div>
   `;
-return {raw,typeKey,domainRaw,timeRaw,displayH1Title,bodyHtml,incomingNodes,incomingHtml};
+return {raw,typeKey,timeRaw,displayH1Title,bodyHtml,incomingNodes,incomingHtml};
 }

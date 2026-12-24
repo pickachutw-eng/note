@@ -1,4 +1,4 @@
-import { validKey, sameRecord, compareWrite } from '../card-recovery.js?v=1.3.7';
+import { validKey, sameRecord, compareWrite } from '../card-recovery.js?v=2.1.1';
 import { card, markdown, field } from './schema.js';
 import { layout } from './layout.js';
 export function storedPositions(raw) {

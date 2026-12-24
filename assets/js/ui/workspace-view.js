@@ -29,7 +29,7 @@ export function renderWorkspaceView({workspaceBar,workspaceMenu,workspace,state,
     for(const id of ids.slice(0,15)){const n=state.nodeMap.get(id);if(n)workspaceMenu.append(workspaceButton(n.title,()=>{workspaceMenu.hidden=true;renderCardPreview(id,true);}));}
   }
   const dock=document.getElementById('cardWindowDock');if(!dock)return;dock.replaceChildren();
-  const list=[...(windowManager?.windows.values()||[])],count=document.createElement('span');count.textContent='已開啟 '+list.length+' 張';dock.append(count);
+  const list=[...(windowManager?.windows.values()||[])];
   if(list.length>1)dock.append(workspaceButton('平鋪',()=>windowManager.tile()));
   for(const w of list){
     const n=state.nodeMap.get(w.id);if(!n)continue;

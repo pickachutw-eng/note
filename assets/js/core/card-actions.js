@@ -9,7 +9,7 @@ import {
   updateOutgoingLinks as updateGraphLinks,
 } from './link-engine.js';
 import { renameReferences, normalizeTitle, extractInternalLinks, sourceId, targetId } from './card-index.js';
-import { moveToTrash } from '../card-recovery.js?v=1.3.7';
+import { moveToTrash } from '../card-recovery.js?v=2.1.1';
 import { FIREBASE_CARDS_PATH } from '../config.js';
 import { hasPosition } from '../graph/graph-model.js';
 export function createCardActions({
@@ -185,14 +185,16 @@ export function createCardActions({
       node.rawContent = setMetaValue(node.rawContent || '', 'type', getTypeLabelByKey(node.type));
       arrangeLocalGraph(node, { reason:'type' });
     } else if (field === 'groups') {
-      const paths = [...new Set(rawValue.split(/[；;]/).map(cleanGroupPath).filter(Boolean))];
+      const paths = [...new Set((Array.isArray(value) ? value : rawValue.split(/[；;]/)).map(cleanGroupPath).filter(Boolean))];
       if (
         JSON.stringify(paths) === JSON.stringify(cardGroupPaths(node)) &&
         parseMetaValue(node.rawContent || '', 'groups')
       )
         return;
+      const previous = cardGroupPaths(node);
       node.rawContent = writeGroupPaths(node, paths);
-      arrangeLocalGraph(node, { reason:'groups' });
+      if (paths.length !== previous.length || paths.some(path => !previous.includes(path)))
+        arrangeLocalGraph(node, { reason:'groups' });
       shouldReapplyGraph = true;
     } else if (field === 'content') {
       const previousOutgoingIds = new Set(node.outgoing);
@@ -238,7 +240,8 @@ export function createCardActions({
       renderGraph();
     }
     updateStats();
-    scheduleFirebaseCardSave(node);
+    scheduleFirebaseCardSave(node, field === 'groups' ? 0 : undefined);
+    if (field === 'groups') refreshOpenEditors();
     if (shouldRerenderDetail) renderDetail(node.id);
   }
 
