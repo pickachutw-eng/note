@@ -13,7 +13,7 @@
       --link: rgba(180, 200, 255, 0.66);
       --shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
       --radius: 16px;
-      --dock-height: 54px;
+      --dock-height: 36px;
     }
 
     * { box-sizing: border-box; }
@@ -35,8 +35,8 @@
       height: var(--dock-height);
       display: flex;
       align-items: center;
-      gap: 16px;
-      padding: 0 12px;
+      gap: 12px;
+      padding: 0 10px;
       border-top: 1px solid var(--line);
       background: var(--panel);
       backdrop-filter: blur(12px);
@@ -45,18 +45,31 @@
     .topbar-title h1 {
       margin: 0;
       white-space: nowrap;
-      font-size: 16px;
+      font-size: 14px;
       letter-spacing: 0.02em;
     }
 
     .topbar-actions {
+      --action-size: calc(var(--dock-height) - 8px);
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-shrink: 0;
     }
 
+    #aiInbox {
+      height: var(--action-size);
+      padding: 0 9px;
+      font-size: 12px;
+      border-radius: 8px;
+    }
+
     .topbar-actions .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: var(--action-size);
+      height: var(--action-size);
       min-width: 0;
       padding: 0;
       border-radius: 50%;
@@ -105,18 +118,9 @@
       color: var(--accent);
       border-color: rgba(110,168,255,.6);
     }
-    .topbar-actions svg { width: 19px; height: 19px; pointer-events: none; }
+    .topbar-actions svg { width: 16px; height: 16px; pointer-events: none; }
 
     .search-icon-btn {
-      width: 40px;
-      height: 40px;
-      padding: 0;
-      border-radius: 999px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 15px;
-      line-height: 1;
       background: rgba(255,255,255,0.04);
       color: rgba(255,255,255,0.88);
       border: 1px solid rgba(255,255,255,0.12);
@@ -129,11 +133,7 @@
       transform: translateY(-1px);
     }
 
-    .search-icon-btn svg {
-      width: 16px;
-      height: 16px;
-      stroke-width: 2;
-    }
+    .search-icon-btn svg { stroke-width: 2; }
 
     .app {
       --detail-width: 360px;
@@ -1386,18 +1386,6 @@
 
 
 
-    .gear-btn {
-      width: 40px;
-      height: 40px;
-      padding: 0;
-      border-radius: 999px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 18px;
-      line-height: 1;
-    }
-
     .gear-btn:hover {
       transform: translateY(-1px) rotate(18deg);
     }
@@ -1494,11 +1482,11 @@
   overflow-x: auto;
   scrollbar-width: thin;
   scrollbar-color: #475874 transparent;
-  padding: 3px 0;
+  padding: 1px 0;
   white-space: nowrap;
 }
 .card-window-dock-item{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 0 auto;}
-.card-window-dock button{padding:6px 9px;font-size:12px;flex-shrink:0;}
+.card-window-dock button{height:calc(var(--dock-height) - 12px);padding:0 8px;border-radius:7px;font-size:12px;flex-shrink:0;}
 
 
 /* v1.3.2 visual refinements */
@@ -1538,12 +1526,11 @@
 @media(max-width:650px){.recovery-grid{grid-template-columns:1fr;}.recovery-list{max-height:24vh;}.recovery-detail{max-height:46vh;}}
 
 @media(max-width: 600px) {
+  :root { --dock-height: 40px; }
   .topbar { gap: 7px; padding: 0 7px; }
   .topbar-title h1 { font-size: 13px; }
   .topbar-title small { display:block; }
   .topbar-actions { gap: 5px; }
-  .topbar-actions .icon-btn { width: 36px; height: 36px; }
-  #aiInbox { padding: 9px 8px; }
   .card-window-dock-item { max-width: 100%; }
   .card-window-layer { left: 4px; right: 4px; }
   .card-editor-window { background: #141b2d; }

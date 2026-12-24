@@ -156,11 +156,13 @@ async function run() {
     const input = page.locator('#topbarSearchInput');
     for (const width of [1280, 768, 375, 320]) {
       await page.setViewportSize({ width, height: 720 });
+      const dock = await page.locator('footer.topbar').boundingBox();
+      assert.ok(dock.height <= 40 && dock.y + dock.height === 720);
       const items = [tab, page.locator('#aiInbox'), search, page.locator('#openSettingsBtn')];
       let edge = 0;
       for (const item of items) {
         const box = await item.boundingBox();
-        assert.ok(box.width > 0 && box.x >= edge && box.y > 660 && box.x + box.width <= width);
+        assert.ok(box.width > 0 && box.x >= edge && box.y >= dock.y && box.y + box.height <= 720 && box.x + box.width <= width);
         edge = box.x + box.width;
       }
       assert.ok((await page.locator('#graphSvg').boundingBox()).y < 20);
