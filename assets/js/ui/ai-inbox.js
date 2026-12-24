@@ -1,8 +1,10 @@
 import { previewMap } from './ai-map.js';
-import { editDraft, promote, targetFor, types, values } from '../data/ai-inbox.js';
-import { compareWrite } from '../card-recovery.js?v=1.3.7';
+import { editDraft, promote, targetFor, types, values, pools, candidatePool, homePool, transitionCandidate, sharedTrashEntries, trashCandidate, restoreSharedTrash, purgeSharedTrash } from '../data/ai-inbox.js';
+import { compareWrite } from '../card-recovery.js?v=2.1.1';
 import { importMeta } from '../data/candidate-source.js';
+import { editableBody } from '../markdown-editor.js?v=1.3.7';
 import { normalizeLinkKey } from '../core/card-index.js';
+import { list as metaList } from '../exchange/schema.js';
 
 const split = (s) =>
   s
@@ -19,6 +21,9 @@ export function bindInbox({
   getFirebaseDatabase,
   loadFirebaseCards,
   path,
+  trashPath,
+  applyRecoveredCard,
+  downloadRecoveryJSON,
   renderMarkdown,
   resolveAttachment,
   focusNode,
@@ -28,7 +33,7 @@ export function bindInbox({
   const panel = document.getElementById('aiReview');
   const frame = document.getElementById('studioFrame');
   const waiting = (r) => ['pending', 'promoting'].includes(r.status);
-  let review;
+  let review, desiredPool = 'ai';
   frame.importScope = () => session.authController?.user?.uid;
   function receive(snap) {
     const rows = Object.fromEntries(Object.entries(snap.val() || {}).filter(([, v]) => v));
@@ -36,11 +41,13 @@ export function bindInbox({
     button.querySelector('span').textContent = count;
     review?.receive(rows, count);
   }
-  button.onclick = () => {
-    panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.1.0';
-    else review?.enter();
+  button.openPool = (pool = desiredPool) => {
+    desiredPool = pool;
+    if (!panel.open) panel.showModal();
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.1.1';
+    else review?.enter({ pool });
   };
+  button.onclick = () => button.openPool();
   const canClose = () => !frame.inert && (!review || review.leave());
   frame.closeStudio = () => {
     if (canClose()) panel.close();
@@ -58,8 +65,8 @@ export function bindInbox({
     const doc = frame.contentDocument;
     const ui = Object.fromEntries([...doc.querySelectorAll('[data-id]')].map((x) => [x.dataset.id, x]));
     ui.editor = doc.getElementById('editor');
-    const cloudCount = doc.querySelector('#cloudTab span');
-    cloudCount.textContent = button.querySelector('span').textContent;
+    const tabs = [...doc.querySelectorAll('#cloudPools [data-pool]')];
+    let pool = desiredPool, trashRows = {};
     ui.kind.add(new Option('全部類型', ''));
     for (const name of types) {
       ui.kind.add(new Option(name, name));
@@ -78,10 +85,61 @@ export function bindInbox({
       session.authController?.user &&
       session.firebaseLibraryLoaded &&
       session.layoutStorageKey === session.firebaseLayoutKey;
-    const error = (e) =>
-      tell(
-        /permission/i.test(e.message) ? '無法存取備選庫，請確認 Firebase 的 aiCandidates 規則。' : e.message,
-      );
+    const error = (e) => tell(/permission/i.test(e.message || e.code || '') ?
+      '無法存取卡片庫，請確認 Firebase 的 aiCandidates／垃圾桶規則已更新。' : e.message);
+    const liveOfficial = (r, candidateId) => {
+      const node = state.nodeMap.get(r.promotion?.id);
+      return node && node.firebaseKey === r.promotion?.key &&
+        metaList(node.rawContent || '', 'noteCandidates').includes(candidateId) ? node : null;
+    };
+    function views() {
+      if (pool === 'trash') return Object.fromEntries(sharedTrashEntries(trashRows).map(([id, record]) => {
+        const v = record.payload;
+        const title = v.title || String(v.rawContent || '').match(/^#\s+(.+)$/m)?.[1] || record.originalKey;
+        return [id, { ...v, title, content: v.rawContent ? editableBody(v.rawContent, title) : v.content || '',
+          type: v.type || '', provider: record.kind === 'candidate' ? v.provider : '正式卡片',
+          updatedAt: Date.parse(record.deletedAt) || 0, record }];
+      }));
+      return Object.fromEntries(Object.entries(rows).filter(([id, r]) => candidatePool(r) === pool &&
+        (pool !== 'accepted' || liveOfficial(r, id))).map(([id, r]) => {
+        if (pool !== 'accepted') return [id, r];
+        const n = liveOfficial(r, id);
+        return [id, { ...r, title: n.title, content: editableBody(n.rawContent, n.title),
+          type: state.typeConfig[n.type]?.label || n.type || r.type,
+          suggestedGroups: cardGroupPaths(n), suggestedLinks: n.links, domain: layoutDomain(n) || r.domain }];
+      }));
+    }
+    function updateTabs() {
+      for (const tab of tabs) {
+        const name = tab.dataset.pool;
+        tab.setAttribute('aria-pressed', String(name === pool));
+        const count = tab.querySelector('span');
+        if (count) count.textContent = Object.values(rows).filter(r => candidatePool(r) === name).length;
+      }
+      ui.poolTitle.textContent = pools[pool];
+      ui.new.hidden = pool !== 'candidate';
+      ui.exportTrash.hidden = pool !== 'trash';
+      doc.getElementById('importTab').hidden = pool !== 'import';
+      ui.batchToggle.hidden = pool === 'accepted';
+    }
+    function actionsFor(r) {
+      if (!r) return [];
+      if (pool === 'trash') return ['restore','purge'];
+      if (pool === 'archived') return ['restore','delete'];
+      if (pool === 'accepted') return [];
+      if (r.status === 'promoting') return ['accept'];
+      return pool === 'candidate' ? ['accept','archive','delete'] : ['stage','archive','delete'];
+    }
+    function switchPool(next) {
+      if (!Object.hasOwn(pools, next) || !discard()) return false;
+      pool = desiredPool = next;
+      batch.clear(); batchMode = false;
+      selected = current = null; dirty = false;
+      ui.query.value = ui.source.value = ui.kind.value = '';
+      updateTabs();
+      return true;
+    }
+    for (const tab of tabs) tab.onclick = () => enter({pool:tab.dataset.pool});
     const viewCard = (id) => {
       dirty = false;
       editor.leave();
@@ -119,10 +177,9 @@ export function bindInbox({
     function list() {
       ui.list.replaceChildren();
       const q = ui.query.value.trim().toLowerCase();
-      const items = Object.entries(rows)
+      const items = Object.entries(views())
         .filter(
           ([, r]) =>
-            (ui.status.value === 'pending' ? waiting(r) : r.status === ui.status.value) &&
             (!ui.source.value || ui.source.value === r.provider) &&
             (!ui.kind.value || ui.kind.value === r.type) &&
             (r.title + ' ' + r.content + ' ' + (r.importMeta || '')).toLowerCase().includes(q),
@@ -140,7 +197,7 @@ export function bindInbox({
         item.onclick = () => {
           if (discard()) show(id);
         };
-        if (batchMode && waiting(r)) {
+        if (batchMode && actionsFor(r).length) {
           const row = doc.createElement('div');
           row.className = 'candidate-batch-row';
           const check = doc.createElement('input');
@@ -155,47 +212,55 @@ export function bindInbox({
           ui.list.append(row);
         } else ui.list.append(item);
       }
-      if (!items.length) ui.list.textContent = '沒有符合的備選卡片';
+      if (!items.length) ui.list.textContent = '沒有符合的卡片';
       batchControls();
       return items;
     }
+    const batchActions = { stage: 'batchStage', accept: 'batchAccept', archive: 'batchArchive', delete: 'batchDelete', restore: 'batchRestore', purge: 'batchPurge' };
+    const batchLabels = {stage:'移入備選',accept:'收錄',archive:'封存',delete:'刪除',restore:'還原',purge:'永久刪除'};
     function batchControls() {
-      ui.batchToggle.textContent = batchMode ? '取消批次' : '批次';
-      ui.batchAll.hidden = ui.batchAccept.hidden = !batchMode;
-      ui.batchAccept.textContent = '收錄所選 ' + batch.size;
-      ui.batchAccept.disabled = !batch.size || busy;
+      ui.batchToggle.textContent = batchMode ? '取消多選' : '多選';
+      ui.batchAll.hidden = !batchMode;
+      const visible = views();
+      const allowed = Object.values(visible).flatMap(actionsFor);
+      for (const [action, key] of Object.entries(batchActions)) {
+        ui[key].hidden = !batchMode || !allowed.includes(action);
+        ui[key].textContent = batchLabels[action] + ' ' + batch.size;
+        ui[key].disabled = !batch.size || busy || [...batch].some(id => !actionsFor(visible[id]).includes(action));
+      }
     }
     ui.batchToggle.onclick = () => {
-      if (busy) return;
+      if (busy || pool === 'accepted') return;
       batchMode = !batchMode;
       batch.clear();
       list();
     };
     ui.batchAll.onclick = () => {
-      for (const [id, row] of list()) if (waiting(row)) batch.add(id);
+      for (const [id, row] of list()) if (actionsFor(row).length) batch.add(id);
       list();
     };
     function show(id) {
       selected = id;
-      current = id && Object.hasOwn(rows, id) ? rows[id] : null;
+      const shown = id && views()[id];
+      current = pool === 'trash' ? shown || null : id && rows[id] || null;
       dirty = false;
       tell('');
       list();
-      editor.reset(current?.content || '');
+      editor.reset(shown?.content || '');
       ui.properties.hidden = id === null;
       ui.empty.hidden = id !== null;
       ui.editor.hidden = id === null;
       if (id === null) return;
-      const r = current || {},
+      const r = shown || {},
         locked = r.status === 'promoting',
         done = r.status === 'accepted',
-        archived = r.status === 'archived';
+        archived = pool === 'archived', deleted = pool === 'trash', readonly = done || locked || archived || deleted;
       ui.byline.textContent = current
         ? [
             r.provider,
             r.model,
-            new Date(r.createdAt).toLocaleString('zh-TW'),
-            '第 ' + r.revision + ' 版',
+            deleted ? pools[r.record.kind === 'candidate' ? candidatePool(r.record.payload) : 'accepted'] + ' · ' + new Date(r.updatedAt).toLocaleString('zh-TW') : new Date(r.createdAt).toLocaleString('zh-TW'),
+            r.revision ? '第 ' + r.revision + ' 版' : '',
             r.reviewed ? '已人工編修' : '',
             r.conversationUrl,
           ]
@@ -217,7 +282,7 @@ export function bindInbox({
         merge: '',
       })) {
         ui[key].value = v || '';
-        ui[key].disabled = done || locked || archived;
+        ui[key].disabled = readonly;
       }
       ui.mapView.hidden = true;
       ui.map.textContent = '關聯預覽';
@@ -225,24 +290,28 @@ export function bindInbox({
       ui.body.hidden = false;
       ui.preview.textContent = '預覽';
       ui.controls.hidden = done;
+      ui.map.hidden = deleted || done;
       ui.open.hidden = !done;
-      ui.open.onclick = () =>
-        state.nodeMap.has(r.promotion?.id)
-          ? viewCard(r.promotion.id)
-          : tell('找不到這張正式卡，請確認是否已移至垃圾桶。');
-      ui.archive.hidden = !current || locked;
-      ui.archive.textContent = archived ? '移回待審閱' : '封存';
-      ui.save.hidden = locked || archived;
-      ui.merge.hidden = locked || archived || !current;
-      ui.accept.hidden = !current || archived;
+      ui.open.onclick = () => liveOfficial(r, id) ? viewCard(r.promotion.id) : tell('正式卡片已不存在。');
+      const actions = actionsFor(current);
+      ui.stage.hidden = !actions.includes('stage');
+      ui.delete.hidden = !actions.includes('delete');
+      ui.archive.hidden = !actions.includes('archive');
+      ui.save.hidden = readonly;
+      ui.restore.hidden = !actions.includes('restore');
+      ui.restore.textContent = archived ? '解除封存' : '還原至原區';
+      ui.purge.hidden = !actions.includes('purge');
+      ui.exportItem.hidden = !deleted;
+      ui.merge.hidden = locked || readonly || !current || pool !== 'candidate';
+      ui.accept.hidden = !actions.includes('accept') || pool !== 'candidate';
       ui.accept.textContent = locked ? '繼續收錄' : '收錄至大地圖';
       relations();
-      duplicates();
+      if (readonly) ui.duplicates.textContent = ''; else duplicates();
     }
     function refreshList() {
       const prev = ui.source.value;
       ui.source.replaceChildren(new Option('所有來源', ''));
-      for (const v of new Set(Object.values(rows).map((x) => x.provider))) ui.source.add(new Option(v, v));
+      for (const v of new Set(Object.values(views()).map((x) => x.provider).filter(Boolean))) ui.source.add(new Option(v, v));
       ui.source.value = prev;
       if (ui.source.selectedIndex < 0) ui.source.value = '';
 
@@ -250,12 +319,12 @@ export function bindInbox({
     }
     function update(next, count) {
       rows = next;
-      for (const id of batch) if (!rows[id] || !waiting(rows[id])) batch.delete(id);
-      cloudCount.textContent = count;
+      for (const id of batch) if (!views()[id] || !actionsFor(views()[id]).length) batch.delete(id);
+      updateTabs();
       if (!panel.open || !editor.active || !active()) return;
       refreshList();
       if (!busy && !dirty && selected !== '')
-        show(selected && Object.hasOwn(rows, selected) ? selected : (list()[0]?.[0] ?? null));
+        show(selected && Object.hasOwn(views(), selected) ? selected : (list()[0]?.[0] ?? null));
     }
     function filter() {
       if (!dirty && !busy) show(list()[0]?.[0] ?? null);
@@ -265,26 +334,30 @@ export function bindInbox({
     async function refresh() {
       if (!discard()) return;
       const ticket = ++request;
-      rows = {};
+      rows = {}; trashRows = {};
       show(null);
       ui.new.disabled = true;
-      if (!active()) return tell('備選庫需要 Firebase 卡片庫。未登入時可在匯入檔案頁離線預檢。');
-      tell('讀取備選卡片中…');
+      if (!active()) return tell('卡片庫需要 Firebase 卡片庫。未登入時可在匯入檔案頁離線預檢。');
+      tell('讀取卡片中…');
       try {
-        const snap = await getFirebaseDatabase().ref('aiCandidates').once('value');
-        if (ticket === request) receive(snap);
+        const db = getFirebaseDatabase();
+        const snap = await db.ref('aiCandidates').once('value');
+        const trash = pool === 'trash' ? (await db.ref(trashPath).once('value')).val() || {} : {};
+        if (ticket === request) {
+          trashRows = trash;
+          receive(snap);
+        }
       } catch (e) {
         if (ticket === request) error(e);
       } finally {
         if (ticket === request) ui.new.disabled = false;
       }
     }
-    function enter({ afterImport = false } = {}) {
-      if (!panel.open || editor.active || frame.inert || !editor.enter()) return;
-      if (afterImport) {
-        ui.status.value = 'pending';
-        ui.query.value = ui.kind.value = ui.source.value = '';
-      }
+    function enter({ afterImport = false, pool: next = desiredPool } = {}) {
+      if (!panel.open || frame.inert || editor.busy) return;
+      if (afterImport) next = 'import';
+      if (!switchPool(next)) return;
+      if (!editor.active && !editor.enter()) return;
       doc.getElementById('ai-targets').replaceChildren(...state.nodes.map((n) => new Option(n.title, n.id)));
       refresh();
     }
@@ -301,16 +374,18 @@ export function bindInbox({
       return true;
     }
     ui.refresh.onclick = refresh;
+    ui.exportTrash.onclick = () => downloadRecoveryJSON(trashRows, 'card-trash');
+    ui.exportItem.onclick = () => current?.record && downloadRecoveryJSON(current.record, 'card-trash-item');
     ui.new.onclick = () => {
-      if (discard()) {
+      if (pool === 'candidate' && discard()) {
         show('');
         ui.body.focus();
       }
     };
     ui.query.oninput = filter;
-    ui.status.onchange = ui.kind.onchange = ui.source.onchange = filter;
+    ui.kind.onchange = ui.source.onchange = filter;
     const changed = () => {
-      if (!editor.active) return;
+      if (!editor.active || ui.body.disabled) return;
       dirty = true;
       tell('尚未儲存備選修改');
       if (!ui.mapView.hidden) ui.map.click();
@@ -324,7 +399,7 @@ export function bindInbox({
     ui.merge.oninput = () =>
       (ui.accept.textContent = ui.merge.value.trim() ? '合併至正式卡' : '收錄至大地圖');
     ui.body.onpaste = (e) => {
-      if (!editor.active) return;
+      if (!editor.active || ui.body.disabled) return;
       const md = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
       const m = md.match(/^#\s+([^\n]+)\n+([\s\S]*)$/);
       if (!m || ui.title.value || ui.body.value) return;
@@ -373,135 +448,132 @@ export function bindInbox({
         }
       }
     };
+    const ready = () => editor.active && panel.open && !busy && !frame.inert && active() &&
+      !session.syncBusy && !session.syncSuspended && !session.recoveryBusy && !pendingCardSaves.size;
+    function edit(input, previous, user) {
+      return editDraft(input, previous, user);
+    }
+    function editorDraft(user) {
+      return edit({
+        title: ui.title.value.trim(), content: ui.body.value, type: ui.type.value,
+        domain: ui.domain.value.trim(), model: ui.model.value, conversationUrl: current?.conversationUrl,
+        suggestedGroups: split(ui.groups.value), suggestedLinks: split(ui.links.value),
+      }, current, user);
+    }
+    async function changeRow(db, id, expected, action, user, draft) {
+      if (session.authController?.user?.uid !== user.uid) throw Error('帳戶已變更');
+      if (!actionsFor(expected).includes(action)) throw Error('此分區不支援該操作。');
+      if (pool === 'trash') {
+        const record = expected.record;
+        if (action === 'purge') return purgeSharedTrash(db, trashPath, id, record);
+        const result = await restoreSharedTrash(db, path, trashPath, id, record);
+        if (record.kind !== 'candidate') {
+          if (!applyRecoveredCard(result.key, result.payload, result.position)) await loadFirebaseCards({skipList:true});
+        }
+        return result;
+      }
+      if (action === 'delete') return trashCandidate(db, trashPath, id, expected);
+      if (action === 'restore') action = 'unarchive';
+      const next = transitionCandidate(expected, draft || (action === 'unarchive' ? expected : edit(expected, expected, user)), action);
+      return compareWrite(db.ref('aiCandidates/' + id), expected, next);
+    }
     async function submit(action) {
-      if (!editor.active || !panel.open || busy || frame.inert) return;
-      if (
-        !active() ||
-        session.syncBusy ||
-        session.syncSuspended ||
-        session.recoveryBusy ||
-        pendingCardSaves.size
-      )
-        return tell('請先完成正式卡片儲存並確認雲端已載入。');
-      const db = getFirebaseDatabase(),
-        user = session.authController.user;
-      const ref = selected ? db.ref('aiCandidates/' + selected) : db.ref('aiCandidates').push();
-      busy = true;
-      frame.inert = true;
-      tell('儲存中…');
+      if (!ready()) return tell('請先完成正式卡片儲存並確認雲端已載入。');
+      const isNew = selected === '';
+      if (action === 'save' ? (isNew ? pool !== 'candidate' : current?.status !== 'pending') : !actionsFor(current).includes(action)) return;
+      if (['delete','purge','restore'].includes(action) && dirty) return tell('請先儲存或放棄目前編修。');
+      if (action === 'delete' && !confirm('將這張卡片移至共用回收桶？')) return;
+      if (action === 'purge' && !confirm('永久刪除這份回收桶紀錄？無法復原。共用圖片不會刪除。')) return;
+      if (action === 'restore' && pool === 'trash' && !confirm('將卡片還原至原本的分區？不覆蓋既有資料。')) return;
+      const db = getFirebaseDatabase(), user = session.authController.user;
+      busy = true; frame.inert = true; tell('處理中…');
       try {
         const locked = current?.status === 'promoting';
-        const draft = locked
-          ? current
-          : editDraft(
-              {
-                title: ui.title.value.trim(),
-                content: ui.body.value,
-                type: ui.type.value,
-                domain: ui.domain.value.trim(),
-                model: ui.model.value,
-                conversationUrl: current?.conversationUrl,
-                suggestedGroups: split(ui.groups.value),
-                suggestedLinks: split(ui.links.value),
-              },
-              current,
-              user,
-            );
         if (action === 'accept') {
+          if (pool !== 'candidate' || candidatePool(current) !== 'candidate') throw Error('請先移入備選區。');
+          const draft = locked ? current : editorDraft(user);
           const p = current.promotion;
-          const target =
-            locked && (!p.merge || !state.nodeMap.has(p.id))
-              ? { key: p.key, id: p.id, before: null }
-              : targetFor(state.nodeMap, locked ? p.id : ui.merge.value.trim(), new Date(), draft);
+          const target = locked && (!p.merge || !state.nodeMap.has(p.id)) ? { key:p.key, id:p.id, before:null } :
+            targetFor(state.nodeMap, locked ? p.id : ui.merge.value.trim(), new Date(), draft);
           if (!locked) {
-            const missing = values(draft.suggestedLinks).filter((id) => !state.nodeMap.has(id));
+            const missing = values(draft.suggestedLinks).filter(id => !state.nodeMap.has(id));
             if (missing.length && !importMeta(draft)) throw Error('請修正不存在的連結 ' + missing.join('、'));
-            const prompt = target.before
-              ? '將正文附加到「' + state.nodeMap.get(target.id).title + '」，保留原卡標題與類型？'
-              : '將「' + draft.title + '」收錄為正式卡片？';
+            const prompt = target.before ?
+              '將正文附加到「' + state.nodeMap.get(target.id).title + '」，保留原卡標題與類型？' :
+              '將「' + draft.title + '」收錄為正式卡片？';
             if (!confirm((ui.duplicates.textContent && !target.before ? '已有同名卡片。' : '') + prompt +
-              (missing.length ? ' 尚未收錄的來源連結會保留原始 ID。' : ''))) {
-              tell('');
-              return;
-            }
+              (missing.length ? ' 尚未收錄的來源連結會保留原始 ID。' : ''))) { tell(''); return; }
           }
-          const snapshot = await db.ref(path + '/cards').once('value');
-          if (snapshot.val() != null) throw Error('舊版巢狀卡片庫不支援直接收錄。');
-          const id = await promote({ db, path, candidateId: selected, expected: current, draft, target });
+          if ((await db.ref(path + '/cards').once('value')).val() != null) throw Error('舊版巢狀卡片庫不支援直接收錄。');
+          const id = await promote({db,path,candidateId:selected,expected:current,draft,target});
           dirty = false;
-          await loadFirebaseCards({ skipList: true });
-          await readRows();
-          if (!session.firebaseLibraryLoaded || !state.nodeMap.has(id)) {
-            show(null);
-            tell('已收錄，請重新載入正式卡片庫。');
-            return;
-          }
-          viewCard(id);
+          await loadFirebaseCards({skipList:true}); await readRows();
+          if (session.firebaseLibraryLoaded && state.nodeMap.has(id)) viewCard(id);
+          else { show(null); tell('已收錄，請重新載入正式卡片庫。'); }
           return;
         }
-        if (action === 'archive' && current.status !== 'archived') draft.status = 'archived';
-        await compareWrite(ref, current, draft);
-        dirty = false;
-        await readRows();
         if (action === 'save') {
-          ui.query.value = ui.source.value = ui.kind.value = '';
-          ui.status.value = 'pending';
-          show(ref.key);
-          tell('已儲存備選，尚未加入大地圖。');
-        } else show(list()[0]?.[0] ?? null);
-      } catch (e) {
-        error(e);
-        if (action === 'accept') tell(ui.message.textContent + ' 可重新整理備選庫查看收錄狀態。');
-      } finally {
-        busy = false;
-        frame.inert = false;
-      }
+          const ref = selected ? db.ref('aiCandidates/' + selected) : db.ref('aiCandidates').push();
+          await compareWrite(ref, current, editorDraft(user));
+          dirty = false;
+          await readRows(); show(ref.key); tell('已儲存，尚未加入大地圖。');
+        } else {
+          const draft = ['stage','archive'].includes(action) ? editorDraft(user) : undefined;
+          const result = await changeRow(db, selected, current, action, user, draft);
+          dirty = false;
+          await readRows(); show(list()[0]?.[0] ?? null);
+          tell({stage:'已移入備選區。',archive:'已封存。',delete:'已移至回收桶。',restore:'已還原。',purge:'已永久刪除紀錄。'}[action] + (result?.marked === false ? ' 備份標記更新失敗，原備份仍保留。' : ''));
+        }
+      } catch (e) { error(e); if (action === 'accept') tell(ui.message.textContent + ' 可重新整理查看收錄狀態。'); }
+      finally {busy=false; frame.inert=false; batchControls();}
     }
-
-    ui.batchAccept.onclick = async () => {
-      if (!editor.active || !panel.open || busy || frame.inert || !batch.size) return;
-      if (dirty) return tell('請先儲存或放棄目前編修，再批次收錄。');
-      if (!active() || session.syncBusy || session.syncSuspended || session.recoveryBusy || pendingCardSaves.size)
-        return tell('請先完成正式卡片儲存並確認雲端已載入。');
-      const chosen = [...batch].map(id => [id, rows[id]]).filter(([,r]) => r && waiting(r));
-      if (!chosen.length || !confirm('確定收錄勾選的 ' + chosen.length + ' 張備選卡？同 ID 衝突及未解析的 AI 連結將略過，已匯入的原始連結會保留；不會自動合併。')) return;
-      const db = getFirebaseDatabase(), user = session.authController.user;
-      const nodes = new Map(state.nodeMap);
+    async function batchAction(action) {
+      if (!ready() || !batch.size) return;
+      if (dirty) return tell('請先儲存或放棄目前編修，再進行批次操作。');
+      const view = views();
+      const chosen = [...batch].map(id => [id, view[id]]).filter(([,r]) => r);
+      if (!chosen.length || chosen.some(([,r]) => !actionsFor(r).includes(action))) return tell('所選分區不支援該操作。');
+      const prompt = action === 'accept' ? '確定收錄？同 ID 衝突及未解析的 AI 連結將略過，不會自動合併。' :
+        action === 'purge' ? '永久刪除後無法復原，共用圖片不會刪除。確定？' : '確定進行批次操作？';
+      if (!confirm(batchLabels[action] + ' ' + chosen.length + ' 張。' + prompt)) return;
+      const db = getFirebaseDatabase(), user = session.authController.user, nodes = new Map(state.nodeMap);
+      let done = 0, unmarked = 0;
       const failed = [];
-      let done = 0;
-      busy = true;
-      frame.inert = true;
+      busy=true; frame.inert=true;
       try {
-        if ((await db.ref(path + '/cards').once('value')).val() != null) throw Error('舊版巢狀卡片庫不支援直接收錄。');
+        if (action === 'accept' && (await db.ref(path + '/cards').once('value')).val() != null) throw Error('舊版巢狀卡片庫不支援直接收錄。');
         for (const [id, expected] of chosen) {
           if (session.authController?.user?.uid !== user.uid) throw Error('帳戶已變更');
-          tell('正在收錄 ' + (done + failed.length + 1) + ' / ' + chosen.length + '…');
+          tell('正在' + batchLabels[action] + ' ' + (done + failed.length + 1) + ' / ' + chosen.length + '…');
           try {
-            const locked = expected.status === 'promoting';
-            const draft = locked ? expected : editDraft(expected, expected, user);
-            const p = expected.promotion;
-            if (locked && p.merge) throw Error('合併中的卡片請單張繼續');
-            const target = locked ? {key:p.key, id:p.id, before:null} : targetFor(nodes, '', new Date(), draft);
-            if (!importMeta(draft) && values(draft.suggestedLinks).some(k => !nodes.has(k)))
-              throw Error('包含未解析連結');
-            const official = await promote({db, path, candidateId:id, expected, draft, target});
-            nodes.set(official, {id:official, firebaseKey:target.key});
-            batch.delete(id);
-            done++;
+            if (action === 'accept') {
+              if (pool !== 'candidate' || candidatePool(expected) !== 'candidate') throw Error('請先移入備選區。');
+              const locked = expected.status === 'promoting', draft = locked ? expected : edit(expected,expected,user);
+              const p = expected.promotion;
+              if (locked && p.merge) throw Error('合併中的卡片請單張繼續');
+              const target = locked ? {key:p.key,id:p.id,before:null} : targetFor(nodes,'',new Date(),draft);
+              if (!importMeta(draft) && values(draft.suggestedLinks).some(k => !nodes.has(k))) throw Error('包含未解析連結');
+              const official = await promote({db,path,candidateId:id,expected,draft,target});
+              nodes.set(official,{id:official,firebaseKey:target.key});
+            } else {
+              const result = await changeRow(db,id,expected,action,user);
+              if (result?.marked === false) unmarked++;
+            }
+            batch.delete(id); done++;
           } catch(e) { failed.push(expected.title + '：' + e.message); }
         }
-        if (done) await loadFirebaseCards({skipList:true});
-        await readRows();
-        ui.status.value = 'pending';
-        show(list()[0]?.[0] ?? null);
-        tell('已收錄 ' + done + ' 張，未完成 ' + failed.length + ' 張。' + failed.slice(0, 3).join('；'));
-      } catch(e) { error(e); }
-      finally { busy = false; frame.inert = false; batchControls(); }
-    };
-    async function readRows() {
-      receive(await getFirebaseDatabase().ref('aiCandidates').once('value'));
+        if (action === 'accept' && done) await loadFirebaseCards({skipList:true});
+        await readRows(); show(list()[0]?.[0] ?? null);
+        tell('已' + batchLabels[action] + ' ' + done + ' 張，未完成 ' + failed.length + ' 張。' + failed.slice(0,3).join('；') + (unmarked ? ' 有 ' + unmarked + ' 份備份標記更新失敗，仍保留。' : ''));
+      } catch(e) { error(e); } finally {busy=false; frame.inert=false; batchControls();}
     }
-    for (const a of ['save', 'archive', 'accept']) ui[a].onclick = () => submit(a);
+    async function readRows() {
+      const db = getFirebaseDatabase();
+      if (pool === 'trash') trashRows = (await db.ref(trashPath).once('value')).val() || {};
+      receive(await db.ref('aiCandidates').once('value'));
+    }
+    for (const action of ['save','stage','archive','accept','delete','restore','purge']) ui[action].onclick = () => submit(action);
+    for (const [action,key] of Object.entries(batchActions)) ui[key].onclick = () => batchAction(action);
     review = { enter, leave, receive: update, preview, changed, unsaved: () => busy || dirty || editor.busy };
     return review;
   };

@@ -6,22 +6,23 @@
     http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'none'; img-src data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
   />
-  <title>備選 · 匯入整編</title>
-  <link rel="stylesheet" href="compiler/style.css?v=2.1.0" />
-  <link rel="stylesheet" href="assets/css/attachments.css?v=2.1.0" />
+  <title>卡片庫 · 匯入整編</title>
+  <link rel="stylesheet" href="compiler/style.css?v=2.1.1" />
+  <link rel="stylesheet" href="assets/css/attachments.css?v=2.1.1" />
   <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.1.0" />
+  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.1.1" />
   <header>
-    <strong>備選</strong>
-    <div id="sources" role="group" aria-label="備選來源" hidden>
-      <button id="cloudTab" aria-pressed="false">備選庫 <span></span></button>
-      <button id="importTab" aria-pressed="true">匯入檔案</button>
+    <strong>卡片庫</strong>
+    <div id="sources" hidden>
+      <button id="cloudTab" aria-pressed="false">返回匯入區</button>
+      <button id="importTab" aria-pressed="false">匯入檔案</button>
     </div>
-    <small id="localVersion">本機整編 · v2.1.0</small>
+    <small id="localVersion">本機整編 · v2.1.1</small>
     <div class="cloud-tools" data-cloud>
       <button data-id="new">＋ 新卡片</button>
       <button data-id="refresh">重新整理</button>
+      <button data-id="exportTrash" hidden>匯出全部備份</button>
     </div>
     <div class="file-actions">
       <label>載入檔案<input id="files" hidden type="file" multiple /></label>
@@ -31,32 +32,44 @@
     </div>
     <button id="closeStudio" hidden>返回卡片地圖</button>
   </header>
-  <div id="pools" role="group" aria-label="卡片分區"></div>
+  <div id="cloudPools" role="group" aria-label="卡片庫分區" hidden>
+    <div class="pool-group">
+      <button data-pool="ai">AI 建議 <span></span></button>
+      <button data-pool="import">匯入區 <span></span></button>
+      <button data-pool="candidate">備選區 <span></span></button>
+    </div>
+    <div class="pool-group history-pools">
+      <button data-pool="accepted">已收錄區</button>
+      <button data-pool="archived">封存區</button>
+      <button data-pool="trash">回收桶</button>
+    </div>
+  </div>
+  <div id="pools" role="group" aria-label="本機預檢分區"></div>
   <div id="partial" role="alert" hidden>
     部分 All-Data.json 未解析。請核對垃圾桶、群組、連線、座標與圖片後再匯入。
   </div>
   <main>
     <aside data-cloud>
-      <h2>篩選備選卡</h2>
-      <input data-id="query" type="search" placeholder="搜尋標題或正文" aria-label="搜尋備選" />
-      <select data-id="status" aria-label="狀態">
-        <option value="pending">待審閱</option>
-        <option value="accepted">已收錄</option>
-        <option value="archived">已封存</option>
-      </select>
+      <h2 data-id="poolTitle">AI 建議</h2>
+      <input data-id="query" type="search" placeholder="搜尋標題或正文" aria-label="搜尋卡片" />
       <select data-id="source" aria-label="來源"></select>
       <select data-id="kind" aria-label="篩選類型"></select>
       <div class="batch-tools">
-        <button data-id="batchToggle">批次</button>
-        <button data-id="batchAll" hidden>勾選目前列表</button>
+        <button data-id="batchToggle">多選</button>
+        <button data-id="batchAll" hidden>全選目前列表</button>
+        <button data-id="batchStage" hidden>移入備選</button>
         <button data-id="batchAccept" class="primary" hidden>收錄所選</button>
+        <button data-id="batchArchive" hidden>封存</button>
+        <button data-id="batchDelete" class="danger" hidden>刪除</button>
+        <button data-id="batchRestore" hidden>還原</button>
+        <button data-id="batchPurge" class="danger" hidden>永久刪除</button>
       </div>
       <div data-id="list"></div>
     </aside>
     <aside data-local>
       <div id="history"></div>
       <div id="sendPanel" hidden>
-        <button id="send">整批送入備選庫</button>
+        <button id="send">整批送入匯入區</button>
         <small id="scope"></small>
       </div>
       <h2>篩選卡片</h2>
@@ -75,12 +88,12 @@
     </aside>
     <article>
       <section data-cloud data-id="empty" hidden>
-        <h1>目前沒有符合條件的備選卡</h1>
-        <p>可新增卡片、匯入檔案，或接收 AI 投稿。</p>
+        <h1>目前沒有符合條件的卡片</h1>
+        <p></p>
       </section>
       <section data-local id="empty">
         <h1>從原始資料開始整編</h1>
-        <p>選取 Markdown 卡片，或載入整個匯出資料夾。<br />檔案預檢後可送入雲端備選庫。</p>
+        <p>選取 Markdown 卡片，或載入整個匯出資料夾。<br />檔案預檢後可送入雲端匯入區。</p>
       </section>
       <section id="editor" hidden>
         <div data-id="byline" data-cloud></div>
@@ -98,8 +111,13 @@
         <div data-cloud>
           <div data-id="duplicates" class="issue"></div>
           <div data-id="controls">
+            <button data-id="delete" class="danger">刪除</button>
             <button data-id="archive">封存</button>
-            <button data-id="save">儲存備選</button>
+            <button data-id="save">儲存</button>
+            <button data-id="stage" class="primary">移入備選</button>
+            <button data-id="restore" hidden>還原</button>
+            <button data-id="exportItem" hidden>匯出備份</button>
+            <button data-id="purge" class="danger" hidden>永久刪除</button>
             <input
               data-id="merge"
               list="ai-targets"
@@ -138,5 +156,5 @@
     </aside>
   </main>
   <footer data-id="message" role="status">尚未載入資料</footer>
-  <script type="module" src="compiler/main.js?v=2.1.0"></script>
+  <script type="module" src="compiler/main.js?v=2.1.1"></script>
 </html>

@@ -1,5 +1,5 @@
 import { compressImport } from './compress.js';
-import { sameRecord } from '../card-recovery.js?v=1.3.7';
+import { sameRecord } from '../card-recovery.js?v=2.1.1';
 import { card } from './schema.js';
 import { exportZip, unpack } from './archive.js';
 import { rollback, storedPositions } from './plan.js';
@@ -105,11 +105,12 @@ export function bindExchange({
           report('壓縮圖片 ' + i + ' / ' + total + '…');
         });
         guard();
-        if (!confirm('將 ' + w.cards.length + ' 張卡片存入雲端備選庫？已授權的 AI 可讀取其文字；圖片仍由本人帳戶管理。相同來源 ID 不會覆蓋既有備選卡。' + savings(new Set(w.assets.keys()))))
+        if (!confirm('將 ' + w.cards.length + ' 張卡片存入雲端匯入區？已授權的 AI 可讀取其文字；圖片仍由本人帳戶管理。相同來源 ID 不會覆蓋既有備選卡。' + savings(new Set(w.assets.keys()))))
           return;
-        stage = '寫入雲端備選';
+        stage = '寫入雲端匯入區';
         receipt = await importCandidates({
           db: getFirebaseDatabase(), workspace: w, user, digests, guard, report,
+          trashPath: String(FIREBASE_CARDS_PATH).replace(/\/+$/, '') + '_trash',
           upload: (blob) => attachments.put(blob),
         });
         // Reload the authenticated map only if currently showing a local map. Never write a formal card here.

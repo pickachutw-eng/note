@@ -1,4 +1,4 @@
-import { assertKey, compareWrite, sameRecord } from '../card-recovery.js?v=1.3.7';
+import { assertKey, compareWrite, sameRecord, moveToTrash, restoreTrash, validKey } from '../card-recovery.js?v=2.1.1';
 import { makeTimestampId } from './firebase.js';
 import { importMeta } from './candidate-source.js';
 import { field, list, sha256, markdown } from '../exchange/schema.js';
@@ -10,6 +10,46 @@ export const types = ['概念卡', '資料卡', '問題卡', '判斷卡'];
 export const values = (v) => Object.values(v || {}).filter((x) => typeof x === 'string' && x.trim());
 const unique = (xs) => [...new Set(xs.filter(Boolean))];
 const bounded = (v, n) => typeof v === 'string' && v.length <= n && !/[\r\n]/.test(v);
+
+export const pools = { ai: 'AI 建議', import: '匯入區', candidate: '備選區', accepted: '已收錄區', archived: '封存區', trash: '回收桶' };
+export const homePool = row => row?.pool === 'candidate' || row?.provider === '手動貼入' ? 'candidate' :
+  row?.importMeta || row?.provider === '檔案匯入' ? 'import' : 'ai';
+// Legacy rows need no bulk rewrite: infer their original pool from provenance.
+export function candidatePool(row) {
+  if (!row) return null;
+  if (row.status === 'accepted') return 'accepted';
+  if (row.status === 'archived') return 'archived';
+  if (row.status === 'promoting') return 'candidate'; // resume pre-upgrade reservations
+  return row.status === 'pending' ? homePool(row) : null;
+}
+export function transitionCandidate(expected, draft, action) {
+  if (!expected || !['pending', 'archived'].includes(expected.status)) throw Error('此卡片目前不可移動。');
+  const from = candidatePool(expected);
+  if (action === 'stage' && ['ai', 'import'].includes(from))
+    return { ...draft, pool: 'candidate', status: 'pending', reviewed: true };
+  if (action === 'archive' && expected.status === 'pending')
+    return { ...draft, status: 'archived', reviewed: true };
+  if (action === 'unarchive' && expected.status === 'archived')
+    return { ...expected, status: 'pending', reviewed: true, revision: expected.revision + 1, updatedAt: Date.now() };
+  throw Error('此分區不支援該操作。');
+}
+export function sharedTrashEntries(data) {
+  return Object.entries(data || {}).filter(([id, record]) =>
+    validKey(id) && record && validKey(record.originalKey) && record.payload != null && !record.restoredAt
+  ).sort((a,b) => String(b[1].deletedAt || '').localeCompare(String(a[1].deletedAt || '')));
+}
+export function trashCandidate(db, trashPath, id, expected) {
+  if (!expected || !['pending', 'archived'].includes(expected.status)) throw Error('此卡片目前不可刪除。');
+  return moveToTrash(db, 'aiCandidates', trashPath, id, expected, null, 'candidate');
+}
+export function restoreSharedTrash(db, cardsPath, trashPath, id, expected) {
+  return restoreTrash(db, expected.kind === 'candidate' ? 'aiCandidates' : cardsPath, trashPath, id, expected);
+}
+export async function purgeSharedTrash(db, trashPath, id, expected) {
+  if (!expected || expected.restoredAt || expected.payload == null) throw Error('垃圾桶紀錄已變更。');
+  await compareWrite(db.ref(trashPath + '/' + assertKey(id)), expected, null);
+}
+
 
 export function editDraft(input, previous, user) {
   const { title, content, type, domain = '', model = '', conversationUrl = '' } = input;
@@ -128,6 +168,8 @@ export async function promote({ db, path, candidateId, expected, draft, target }
   const ref = db.ref('aiCandidates/' + assertKey(candidateId));
   let locked = expected;
   if (expected.status === 'pending') {
+    if (candidatePool(expected) !== 'candidate') throw Error('請先將卡片移入備選區，再正式收錄。');
+    if (candidatePool(draft) !== 'candidate') throw Error('備選狀態已變更。');
     const promotion = {
       key: target.key,
       id: target.id,
@@ -148,7 +190,7 @@ export async function promote({ db, path, candidateId, expected, draft, target }
     ) {
       // The target changed before our write. Never overwrite the newer version.
       const { promotion, ...pending } = locked;
-      await compareWrite(ref, locked, { ...pending, status: 'pending' });
+      await compareWrite(ref, locked, { ...pending, status: 'pending', pool: 'candidate' });
       throw Error('正式卡片有變動，已保留備選內容。請重載卡片庫再試。');
     }
     await compareWrite(official, current, materialize(locked, candidateId, target));

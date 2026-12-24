@@ -267,9 +267,7 @@ footer:empty {
     margin: 0;
     min-width: 0;
   }
-  .reviewing [data-id='status'] {
-    grid-column: 1/-1;
-  }
+
 }
 @media (max-width: 540px) {
   header {
@@ -325,3 +323,34 @@ footer:empty {
 .candidate-batch-row input {width:auto; margin:14px 0 0; accent-color:var(--accent)}
 .candidate-batch-row button {flex:1; min-width:0}
 [data-id='importInfo'] {font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin-bottom:9px}
+
+
+/* Six mutually exclusive cloud pools; overflow scrolls instead of wrapping the tabs. */
+#cloudPools {
+  display:flex; align-items:center; gap:12px; padding:7px 16px;
+  border-bottom:1px solid var(--edge); background:#141f34; overflow-x:auto;
+  scrollbar-width:thin;
+}
+#cloudPools[hidden], #sources[hidden], #sources [hidden], .cloud-tools [hidden],
+[data-id='controls'] [hidden], .batch-tools [hidden] {display:none!important}
+.pool-group {display:flex; align-items:center; gap:4px; flex-shrink:0}
+.history-pools {padding-left:12px; border-left:1px solid var(--edge)}
+#cloudPools button {white-space:nowrap; border-color:transparent; color:var(--muted); padding:5px 9px; background:transparent}
+#cloudPools button[aria-pressed='true'] {color:#eaf3ff; background:#70acff28; border-color:#70acff66}
+#cloudPools span {font-size:11px; margin-left:4px; font-variant-numeric:tabular-nums; color:#9fcaff}
+body:not(.reviewing) #importTab {display:none}
+.reviewing #cloudTab {display:none}
+[data-id='poolTitle'] {letter-spacing:0; font-size:14px}
+.batch-tools {grid-column:1/-1}
+[data-id='list'] {min-height:0}
+[data-id='controls'] .primary {margin-left:auto}
+@media (max-width:820px) {
+ #cloudPools {padding:5px 10px; gap:6px}
+ .history-pools {padding-left:6px}
+ #cloudPools button {font-size:13px; padding:4px 7px}
+ .reviewing main {height:auto}
+ .reviewing aside:first-child {grid-template-columns:1fr 1fr}
+ .reviewing [data-id='controls'] .primary {margin-left:0}
+}
+
+body:not(.reviewing) #cloudPools {display:none!important}

@@ -1,4 +1,4 @@
-import { compareWrite } from '../card-recovery.js?v=1.3.7';
+import { compareWrite } from '../card-recovery.js?v=2.1.1';
 import { splitFrontmatter } from '../markdown-editor.js?v=1.3.7';
 import { field, imageRefs, sha256 } from '../exchange/schema.js';
 import { layout } from '../exchange/layout.js';
@@ -37,14 +37,18 @@ export function importedDraft(c, user, digest, position) {
 }
 // At most one candidate per owner and source ID. A repeated import never edits
 // a reviewed, archived or accepted candidate, even from another device.
-export async function importCandidates({db, workspace, user, digests, upload, guard, report = () => {}}) {
+export async function importCandidates({db, workspace, user, digests, upload, guard, trashPath, report = () => {}}) {
   const result = { added: [], duplicates: [], skipped: [], errors: [] };
   const positions = layout(workspace.cards);
+  const recycled = new Set(trashPath ? Object.values((await db.ref(trashPath).once('value')).val() || {})
+    .filter(r => r?.kind === 'candidate' && !r.restoredAt).map(r => r.originalKey) : []);
+  guard();
   const prepared = [];
   for (const c of workspace.cards) {
     try {
       const digest = digests.get(c.id);
       const key = await importId(user.uid, c.id);
+      if (recycled.has(key)) throw Error('原始卡片在回收桶，請先還原或永久刪除。');
       const draft = importedDraft(c, user, digest, positions.get(c.id));
       const ref = db.ref('aiCandidates/' + key);
       prepared.push({c, ref, draft});
@@ -57,7 +61,7 @@ export async function importCandidates({db, workspace, user, digests, upload, gu
   for (let i = 0; i < prepared.length; i++) {
     const {c, ref, draft} = prepared[i];
     guard();
-    report('同步備選 ' + (i + 1) + ' / ' + prepared.length + '…');
+    report('同步匯入區 ' + (i + 1) + ' / ' + prepared.length + '…');
     try {
       const old = (await ref.once('value')).val();
       if (old) {

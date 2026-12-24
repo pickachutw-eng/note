@@ -25,7 +25,7 @@ async function test() {
     // and permission checks use this throwaway database.
     const { firebaseStore } = await import('../../ai-service/firebase.mjs');
     const { toolsFor } = await import('../../ai-service/tools.mjs');
-    const { editDraft, promote, targetFor } = await import('../../assets/js/data/ai-inbox.js');
+    const { editDraft, promote, targetFor, transitionCandidate, trashCandidate, restoreSharedTrash, purgeSharedTrash } = await import('../../assets/js/data/ai-inbox.js');
     const { createMockUserToken } = require('@firebase/util');
     const client = { uid: 'a', provider: 'ChatGPT' };
     const store = firebaseStore(
@@ -50,14 +50,20 @@ async function test() {
     const old = await store.get(id);
     await tools.update_candidate.execute({ ...input, revision: 1, content: 'changed' });
     await assert.rejects(store.put(id, { ...old.data, revision: 3 }, old.etag));
-    const expected = (await owner.ref('aiCandidates/' + id).once('value')).val();
+    let expected = (await owner.ref('aiCandidates/' + id).once('value')).val();
     const draft = editDraft({ ...expected, content: 'accepted text' }, expected, { uid: 'owner' });
+    await assert.rejects(promote({db:owner,path:'cards',candidateId:id,expected,draft,target:targetFor(new Map())}), /移入備選區/);
+    await assertFails(owner.ref('aiCandidates/' + id).update({status:'promoting'}));
+    await assertFails(a.ref('aiCandidates/' + id).update({pool:'candidate', revision: expected.revision + 1}));
+    const staged = transitionCandidate(expected, draft, 'stage');
+    await owner.ref('aiCandidates/' + id).set(staged);
+    expected = (await owner.ref('aiCandidates/' + id).once('value')).val();
     const key = await promote({
       db: owner,
       path: 'cards',
       candidateId: id,
       expected,
-      draft,
+      draft: editDraft(expected, expected, {uid:'owner'}),
       target: targetFor(new Map()),
     });
     assert.equal((await b.ref('cards/' + key + '/content').once('value')).val(), 'accepted text');
@@ -99,7 +105,21 @@ async function test() {
     assert.equal((await b.ref(path + '/importMeta').once('value')).val(), '{"id":"original"}');
     await assertFails(b.ref(path).update({ importMeta: 'overwrite' }));
     await assertFails(a.ref(path).update({ revision: 3, content: 'overwrite' }));
-    await owner.ref(path).update({ status: 'accepted', promotion: { id: '1' } });
+    await assertFails(owner.ref(path).update({status:'accepted'}));
+    const archived = transitionCandidate((await owner.ref(path).once('value')).val(), {...row,reviewed:true,importMeta:'{"id":"original"}',revision:3}, 'archive');
+    await owner.ref(path).set(archived);
+    const moved = await trashCandidate(owner, 'cards_trash', 'test', (await owner.ref(path).once('value')).val());
+    const backupRef = owner.ref('cards_trash/'+moved.id);
+    let backup = (await backupRef.once('value')).val();
+    assert.equal(backup.kind,'candidate');
+    assert.equal((await owner.ref(path).once('value')).val(),null);
+    await assertFails(a.ref('cards_trash/'+moved.id).once('value'));
+    await restoreSharedTrash(owner,'cards','cards_trash',moved.id,backup);
+    assert.equal((await owner.ref(path+'/status').once('value')).val(),'archived');
+    const again = await trashCandidate(owner, 'cards_trash', 'test', (await owner.ref(path).once('value')).val());
+    backup = (await owner.ref('cards_trash/'+again.id).once('value')).val();
+    await purgeSharedTrash(owner,'cards_trash',again.id,backup);
+    assert.equal((await owner.ref('cards_trash/'+again.id).once('value')).val(),null);
     // A genuine file import is visible to authorized AI, but only the owner
     // may create its import metadata and promote it to the original card ID.
     const { importCandidates, importId, sourceDigest } = await import('../../assets/js/data/candidate-import.js');
@@ -119,9 +139,13 @@ async function test() {
     await assertFails(a.ref('aiCandidates/' + importedKey).update({ importMeta: '{}', revision: 2 }));
     await assertFails(owner.ref('aiCandidates/' + importedKey).update({ importMeta: 'x'.repeat(100001) }));
     assert.deepEqual((await importCandidates(args)).duplicates, [imported.id]);
+    await assert.rejects(promote({db:owner,path:'cards',candidateId:importedKey,expected:importedRow,draft:importedRow,target:targetFor(new Map(),'',new Date(),importedRow)}),/移入備選區/);
+    const importedStaged = transitionCandidate(importedRow, editDraft(importedRow, importedRow, {uid:'owner'}), 'stage');
+    await importedRef.set(importedStaged);
+    const importedReady = (await importedRef.once('value')).val();
     await promote({
-      db: owner, path: 'cards', candidateId: importedKey, expected: importedRow,
-      draft: editDraft(importedRow, importedRow, { uid: 'owner' }),
+      db: owner, path: 'cards', candidateId: importedKey, expected: importedReady,
+      draft: editDraft(importedReady, importedReady, { uid: 'owner' }),
       target: targetFor(new Map(), '', new Date(), importedRow),
     });
     const official = (await b.ref('cards/' + imported.id).once('value')).val();

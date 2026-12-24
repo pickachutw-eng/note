@@ -1,7 +1,7 @@
 import { createPersistence } from './persistence.js';
 import { FIREBASE_CARDS_PATH } from '../config.js';
 import { state } from '../state.js';
-import { sameRecord, compareWrite } from '../card-recovery.js?v=1.3.7';
+import { sameRecord, compareWrite } from '../card-recovery.js?v=2.1.1';
 import { draftKeys as listDraftKeys, writeDraft } from './draft-store.js';
 import { escapeFirebaseKey } from './firebase.js';
 export function createCardSaves({

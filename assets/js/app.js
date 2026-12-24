@@ -141,9 +141,9 @@ const { pendingCardSaves, queueCardSave, refreshSaveStatus, scheduleFirebaseCard
     getFirebaseDatabase,
     session,
     recordWorkspaceEdit,
-    openRecoveryDialog: (...args) => openRecoveryDialog(...args),
+    openRecoveryDialog: (mode) => openRecoveryDialog(mode),
   });
-const { downloadRecoveryJSON, withRecoveryLock, openRecoveryDialog, initRecoveryDialog } =
+const { downloadRecoveryJSON, withRecoveryLock, openRecoveryDialog, initRecoveryDialog, applyRecoveredCard } =
   createRecoveryController({
     session,
     refreshSaveStatus,
@@ -259,7 +259,7 @@ const { clearAll, readFilesFromInput, normalizeFirebaseCards, loadFirebaseCards,
   });
 const startInbox = bindInbox({
   layoutRadius, cardGroupPaths, layoutDomain, session, state, pendingCardSaves,
-  getFirebaseDatabase, loadFirebaseCards, path: FIREBASE_CARDS_PATH,
+  getFirebaseDatabase, loadFirebaseCards, path: FIREBASE_CARDS_PATH, trashPath, applyRecoveredCard, downloadRecoveryJSON,
   renderMarkdown: text => renderMarkdown(text), resolveAttachment: (...args) => attachments.resolve(...args), focusNode, selectNode,
 });
 const { initIntegratedAuth } = createAuthGate({

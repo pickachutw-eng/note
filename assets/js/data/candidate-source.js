@@ -1,4 +1,4 @@
-import { validKey } from '../card-recovery.js?v=1.3.7';
+import { validKey } from '../card-recovery.js?v=2.1.1';
 export function assertSourceId(id) {
   if (!validKey(id) || ['cards', '__proto__', 'constructor', 'prototype'].includes(id.toLowerCase()) ||
       new TextEncoder().encode(id).length > 768)

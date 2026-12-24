@@ -9,7 +9,7 @@ import {
   updateOutgoingLinks as updateGraphLinks,
 } from './link-engine.js';
 import { renameReferences, normalizeTitle, extractInternalLinks, sourceId, targetId } from './card-index.js';
-import { moveToTrash } from '../card-recovery.js?v=1.3.7';
+import { moveToTrash } from '../card-recovery.js?v=2.1.1';
 import { FIREBASE_CARDS_PATH } from '../config.js';
 import { hasPosition } from '../graph/graph-model.js';
 export function createCardActions({

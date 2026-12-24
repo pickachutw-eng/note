@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { card, field, list, sha256 } from '../assets/js/exchange/schema.js';
 import { importCandidates, importId, sourceDigest, importedDraft } from '../assets/js/data/candidate-import.js';
 import { importMeta } from '../assets/js/data/candidate-source.js';
-import { editDraft, targetFor, materialize, promote } from '../assets/js/data/ai-inbox.js';
+import { editDraft, targetFor, materialize, promote, transitionCandidate, candidatePool } from '../assets/js/data/ai-inbox.js';
 const user = { uid: 'owner' };
 function fixture() {
   const records = new Map();
@@ -37,7 +37,12 @@ test('file imports share the candidate path; promotion preserves original ID, la
   const target = targetFor(new Map(),'',new Date(),draft);
   assert.equal(target.id,'original');
   assert.throws(() => targetFor(new Map([['ORIGINAL',{id:'ORIGINAL'}]]),'',new Date(),draft));
-  assert.equal(await promote({db,path:'cards',candidateId:id,expected:row,draft,target}), 'original');
+  assert.equal(candidatePool(row), 'import');
+  await assert.rejects(promote({db,path:'cards',candidateId:id,expected:row,draft,target}), /移入備選區/);
+  assert.equal(records.size, 1);
+  const staged = transitionCandidate(row, draft, 'stage');
+  records.set(key, staged);
+  assert.equal(await promote({db,path:'cards',candidateId:id,expected:staged,draft:editDraft(staged, staged, user),target}), 'original');
   const official = records.get('cards/original');
   assert.equal(official.content,'編修完成');
   assert.equal(official.noteCreatedAt,'2001-01-01');

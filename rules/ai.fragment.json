@@ -17,7 +17,7 @@
       "updatedAt"
     ],
     "$id": {
-      ".write": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString() && newData.exists() && newData.child('authorUid').val() == auth.uid && newData.child('provider').val() == root.child('aiClients').child(auth.uid).val() && newData.child('status').val() == 'pending' && !newData.hasChild('promotion') && !newData.hasChild('reviewed') && ((!data.exists() && newData.child('revision').val() == 1) || (data.child('authorUid').val() == auth.uid && data.child('status').val() == 'pending' && !data.hasChild('reviewed') && data.child('createdAt').val() == newData.child('createdAt').val() && newData.child('revision').val() == data.child('revision').val() + 1)))",
+      ".write": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString() && newData.exists() && newData.child('authorUid').val() == auth.uid && newData.child('provider').val() == root.child('aiClients').child(auth.uid).val() && newData.child('status').val() == 'pending' && !newData.hasChild('promotion') && !newData.hasChild('reviewed') && !newData.hasChild('pool') && ((!data.exists() && newData.child('revision').val() == 1) || (data.child('authorUid').val() == auth.uid && data.child('status').val() == 'pending' && !data.hasChild('reviewed') && !data.hasChild('pool') && data.child('createdAt').val() == newData.child('createdAt').val() && newData.child('revision').val() == data.child('revision').val() + 1)))",
       ".validate": "newData.hasChildren(['title','content','type','authorUid','provider','status','createdAt','updatedAt','revision'])",
       "title": {
         ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 200"
@@ -35,7 +35,7 @@
         ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
       },
       "status": {
-        ".validate": "newData.val().matches(/^(pending|promoting|accepted|archived)$/)"
+        ".validate": "newData.val().matches(/^(pending|promoting|accepted|archived)$/) && (newData.val() != 'promoting' || data.val() == 'promoting' || (data.val() == 'pending' && (data.parent().child('pool').val() == 'candidate' || data.parent().child('provider').val() == '手動貼入'))) && (newData.val() != 'accepted' || data.val() == 'promoting' || data.val() == 'accepted')"
       },
       "revision": {
         ".validate": "newData.isNumber() && newData.val() > 0"
@@ -78,7 +78,14 @@
       },
       "$other": {
         ".validate": false
+      },
+      "pool": {
+        ".validate": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true && newData.val() == 'candidate'"
       }
     }
+  },
+  "cards_trash": {
+    ".read": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true",
+    ".write": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true"
   }
 }

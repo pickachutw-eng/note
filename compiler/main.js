@@ -17,7 +17,7 @@ import { normalizeTitle } from '../assets/js/core/card-index.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
 import { progress, types } from './progress.js';
 import { suggest } from './suggestions.js';
-import { inPool, move, poolOf, pools, undoReceipt } from './pools.js';
+import { inPool, move, poolOf, pools, undoReceipt } from './pools.js?v=2.1.1';
 import { unpack, pack } from '../assets/js/exchange/archive.js';
 // The local workspace only prepares and repairs files; the cloud inbox is the review library.
 const frame = window.frameElement;
@@ -61,8 +61,8 @@ function controls() {
   $('#sendPanel').hidden = pool === 'done' || pool === 'trash';
   $('#send').disabled = !workspace.cards.some(c => ['edit','hold','queue'].includes(poolOf(c))) || !frame?.submitCards;
   $('#scope').textContent = window.frameElement?.submitCards
-    ? '所有尚未送出的卡片，不受篩選影響。確認後存入雲端備選，不會加入大地圖。'
-    : '請保存進度，由卡片地圖的「備選 → 匯入檔案」開啟並繼續整編。';
+    ? '所有尚未送出的卡片，不受篩選影響。確認後存入雲端匯入區，不會加入大地圖。'
+    : '請保存進度，由卡片地圖的「卡片庫 → 匯入區 → 匯入檔案」開啟並繼續整編。';
 }
 function actions(c) {
   const row = $('#actions');
@@ -190,7 +190,7 @@ function select(c) {
     : '從原始資料開始整編';
   $('#empty p').textContent = workspace.cards.length
     ? '切換分區、調整篩選，或從編輯池移入卡片。'
-    : '載入 Markdown、資料夾或 ZIP，預檢後送入雲端備選庫。';
+    : '載入 Markdown、資料夾或 ZIP，預檢後送入雲端匯入區。';
   if (!c) return;
   actions(c);
   mode(!editable());
@@ -557,7 +557,7 @@ async function sendToCandidates() {
       else { move([c], 'edit'); if (skipped.has(c.id)) c.importConflict = true; }
     }
     failures.push(...result.errors);
-    const message = '已送入備選 ' + result.added.length + ' 張，原已存在 ' + result.duplicates.length +
+    const message = '已送入匯入區 ' + result.added.length + ' 張，原已存在 ' + result.duplicates.length +
       ' 張，待處理 ' + (cards.length - done.size) + ' 張。' + (failures.length ? failures.slice(0, 3).join('；') : '');
     if (cards.every(c => done.has(c.id))) {
       await saveRecovery(key, true);
@@ -586,6 +586,7 @@ const review = frame?.connectInbox?.({
     if (busy) return false;
     reviewing = true;
     document.body.classList.add('reviewing');
+    $('#cloudTab').hidden = true;
     $('#cloudTab').setAttribute('aria-pressed', 'true');
     $('#importTab').setAttribute('aria-pressed', 'false');
     $('#title').readOnly = false;
@@ -604,6 +605,7 @@ const review = frame?.connectInbox?.({
     reviewing = false;
     candidate = null;
     document.body.classList.remove('reviewing');
+    $('#cloudTab').hidden = false;
     $('#cloudTab').setAttribute('aria-pressed', 'false');
     $('#importTab').setAttribute('aria-pressed', 'true');
     $('#body').placeholder = '';
@@ -623,8 +625,9 @@ const review = frame?.connectInbox?.({
 });
 if (review) {
   $('#sources').hidden = false;
+  $('#cloudPools').hidden = false;
   $('#localVersion').hidden = true;
-  $('#cloudTab').onclick = review.enter;
-  $('#importTab').onclick = review.leave;
+  $('#cloudTab').onclick = () => review.enter({ pool: 'import' });
+  $('#importTab').onclick = () => review.leave({ preflight: true });
   review.enter();
 }

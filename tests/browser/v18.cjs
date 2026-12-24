@@ -178,6 +178,7 @@ module.exports = async function (page, errors, fixture) {
   assert.deepEqual(loaded, [version, version]);
   const openStudio = async () => {
     await page.evaluate(() => document.getElementById('aiInbox').click());
+    await page.frameLocator('#studioFrame').locator('[data-pool="import"]').click();
     await page.frameLocator('#studioFrame').locator('#importTab').click();
   };
   await page.locator('#closeCardListModalBtn').click();
@@ -232,7 +233,7 @@ module.exports = async function (page, errors, fixture) {
   await page.evaluate(() => {
     const original = window.confirm;
     window.confirm = (msg) => {
-      if (msg.includes('存入雲端備選庫')) {
+      if (msg.includes('存入雲端匯入區')) {
         window.confirm = original;
         return false;
       }
@@ -269,6 +270,14 @@ module.exports = async function (page, errors, fixture) {
   await studio.locator('[data-id="preview"]').click();
   // Do not resolve the attachment yet: exercise a cold formal-card fallback below.
   await studio.locator('[data-id="rendered"] .note-image').first().waitFor();
+  await studio.locator('[data-id="batchToggle"]').click();
+  await studio.locator('[data-id="batchAll"]').click();
+  assert.equal(await studio.locator('[data-id="batchAccept"]').isHidden(),true);
+  await studio.locator('[data-id="batchStage"]').click();
+  await studio.locator('footer').filter({hasText:'已移入備選 2 張'}).waitFor();
+  assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length),2);
+  await studio.locator('[data-pool="candidate"]').click();
+  await studio.locator('[data-id="list"] button').filter({hasText:'整編圖例'}).waitFor();
   await studio.locator('[data-id="batchToggle"]').click();
   await studio.locator('[data-id="batchAll"]').click();
   await studio.locator('[data-id="batchAccept"]').click();
@@ -391,7 +400,7 @@ module.exports = async function (page, errors, fixture) {
   // The candidate preview shares the verified attachment resolver with formal cards.
   await page.evaluate(() => document.getElementById('aiInbox').click());
   await studio.locator('[data-id="source"]').waitFor();
-  await studio.locator('[data-id="status"]').selectOption('accepted');
+  await studio.locator('[data-pool="accepted"]').click();
   await studio.locator('[data-id="source"]').selectOption('檔案匯入');
   await studio.locator('[data-id="list"] button').filter({hasText:'整編圖例'}).click();
   await studio.locator('[data-id="preview"]').click();
@@ -409,8 +418,12 @@ module.exports = async function (page, errors, fixture) {
   });
   await studio.locator('[data-id="source"]').waitFor();
   await studio.locator('[data-id="list"] button').filter({hasText:'Single'}).waitFor();
-  assert.equal(await studio.locator('[data-id="status"]').inputValue(), 'pending');
+  assert.equal(await studio.locator('[data-pool="import"]').getAttribute('aria-pressed'), 'true');
   await studio.locator('[data-id="source"]').selectOption('檔案匯入');
+  await studio.locator('[data-id="list"] button').filter({hasText:'Single'}).click();
+  await studio.locator('[data-id="stage"]').click();
+  await studio.locator('footer').filter({hasText:'已移入備選區'}).waitFor();
+  await studio.locator('[data-pool="candidate"]').click();
   await studio.locator('[data-id="list"] button').filter({hasText:'Single'}).click();
   await studio.locator('[data-id="accept"]').click();
   await page.waitForFunction(() => window.library.cards.single);

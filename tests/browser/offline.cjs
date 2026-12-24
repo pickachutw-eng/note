@@ -59,6 +59,7 @@ async function run() {
         attachments: {},
       };
       window.writes = [];
+      let nextKey = 0;
       function ref(path) {
         const [collection, ...parts] = path.split('/');
         const key = parts.join('/');
@@ -67,7 +68,7 @@ async function run() {
         return {
           key,
           once: async () => ({ val: () => structuredClone(key ? (values[key] ?? null) : values) }),
-          push: () => ref(path + '/backup'),
+          push: () => ref(path + '/backup' + (++nextKey === 1 ? '' : '-' + nextKey)),
           set: async (value) => {
             values[key] = structuredClone(value);
           },
@@ -81,7 +82,7 @@ async function run() {
             const next = fn(values[key] ?? null);
             if (next !== undefined) {
               if (next === null) {
-                if (!records.cards_trash.backup) throw Error('Missing backup');
+                if (collection !== 'cards_trash' && !Object.values(records.cards_trash).some(r => r.originalKey === key)) throw Error('Missing backup');
                 delete values[key];
               } else values[key] = structuredClone(next);
               if (collection === 'cards') window.writes.push(next);
@@ -231,10 +232,12 @@ async function run() {
     await page.locator('[data-editor-id="deleteCardBtn"]').evaluate((el) => el.click());
     await page.waitForFunction(() => window.writes.length === 2);
     await page.evaluate(() => document.getElementById('openTrashBtn').click());
-    await page.locator('[data-recovery-list] button').filter({ hasText: '已刪除' }).click();
-    await page.getByText('復原原卡', { exact: true }).click();
-    await page.locator('[data-recovery-status]').filter({ hasText: '已復原卡片' }).waitFor();
-    await close.click();
+    const trashStudio = page.frameLocator('#studioFrame');
+    await trashStudio.locator('[data-pool="trash"][aria-pressed="true"]').waitFor();
+    await trashStudio.locator('[data-id="list"] button').filter({hasText:'正式卡片'}).click();
+    await trashStudio.locator('[data-id="restore"]').click();
+    await trashStudio.locator('footer').filter({hasText:'已還原'}).waitFor();
+    await trashStudio.locator('#closeStudio').click();
     assert.equal(await page.evaluate(() => window.writes[2].rawContent === window.writes[0].rawContent), true);
     const download = page.waitForEvent('download');
     await page.evaluate(() => document.getElementById('exportFirebaseZipBtn').click());
