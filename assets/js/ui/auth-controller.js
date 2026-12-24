@@ -52,7 +52,6 @@ export function createAuthGate({ session, pendingCardSaves, initMetadataSync, st
           for (const [oldKey, newKey] of [
             [legacyKeys.layout, session.firebaseLayoutKey],
             [legacyKeys.layout + ':view', session.firebaseLayoutKey + ':view'],
-            [legacyKeys.layout + ':bookmarks', session.firebaseLayoutKey + ':bookmarks'],
             ['cardMapWorkspace:v1:' + legacyKeys.layout, 'cardMapWorkspace:v1:' + session.firebaseLayoutKey],
             ['cardMapWorkspace:v2:' + legacyKeys.layout, 'cardMapWorkspace:v2:' + session.firebaseLayoutKey],
             [legacyKeys.sync, session.syncStorageKey],

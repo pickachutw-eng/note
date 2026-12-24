@@ -32,7 +32,6 @@ export function createLibraryController({
   setMetaValue,
   restoreWorkspace,
   restoreLocalView,
-  renderBookmarks,
   updateSyncStatus,
   escapeHtml,
   pickFirstValue,
@@ -146,7 +145,6 @@ export function createLibraryController({
     parseCards,
     restoreWorkspace,
     restoreLocalView,
-    renderBookmarks,
     updateSyncStatus,
     escapeHtml,
   });
@@ -196,7 +194,6 @@ export function createLibraryController({
       els.detailPanel.innerHTML = `<div class="empty">已從 Firebase Realtime Database 載入 ${files.length} 張卡片。點擊圖上的節點即可在右欄查看內容。</div>`;
       restoreWorkspace();
       restoreLocalView();
-      renderBookmarks();
       if (session.metadataSync?.status().enabled) {
         try {
           const pulled = await session.metadataSync.pull();
@@ -217,7 +214,6 @@ export function createLibraryController({
       session.syncSuspended = false;
       session.metadataSync?.schedule();
       updateSyncStatus();
-      renderBookmarks();
       btn.disabled = false;
       btn.textContent = oldText;
     }

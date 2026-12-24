@@ -42,19 +42,8 @@ export function bindExchange({
   loadFirebaseCards,
   normalizeFirebaseCards,
 }) {
-  const studio = document.getElementById('importStudio');
+  const studio = document.getElementById('aiReview');
   const frame = document.getElementById('studioFrame');
-  document.getElementById('openCompiler').onclick = () => {
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=1.8.40';
-    document.getElementById('closeSettingsBtn').click();
-    studio.showModal();
-  };
-  studio.oncancel = (e) => {
-    if (frame.inert) e.preventDefault();
-  };
-  frame.closeStudio = () => {
-    if (!frame.inert) studio.close();
-  };
   async function run(fn, fail = (message) => alert('資料交換未完成：' + message), importProgress) {
     if (session.syncBusy || session.syncSuspended || session.recoveryBusy)
       return fail('正在同步或復原資料，請稍後再試');
@@ -98,7 +87,7 @@ export function bindExchange({
   }
   // Only the embedded same-origin editor receives this capability. Never send credentials.
   frame.submitCards = async (files, report = () => {}) => {
-    if (!studio.open || frame.inert) throw Error('請從正式系統開啟匯入編輯區');
+    if (!studio.open || frame.inert) throw Error('請從備選開啟匯入整編');
     let receipt,
       stage = '確認匯入條件';
     function progress(step) {

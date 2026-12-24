@@ -100,11 +100,7 @@ export function createShellController({els,state,handleResize,scheduleDetailCont
         settingsPages.forEach(page=>page.hidden=page.dataset.settingsPage!==id);
       };
       settingsTabs.forEach(tab=>tab.addEventListener('click',()=>selectSettingsPage(tab.dataset.settingsTab)));
-      const bookmarkMenu=document.getElementById('bookmarkMenu');
-      document.addEventListener('click',e=>{if(bookmarkMenu.open&&!bookmarkMenu.contains(e.target))bookmarkMenu.open=false;});
-      document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(bookmarkMenu.open)bookmarkMenu.open=false;else if(document.body.classList.contains('sidebar-open')&&!document.querySelector('dialog[open]')&&!document.querySelector('.modal.open'))closeSidebar();}});
       els.openSettingsBtn.addEventListener('click', ()=>{
-        bookmarkMenu.open=false;
         document.getElementById('settingsDataSource').textContent=getFirebaseLibraryLoaded()?'Firebase':state.nodes.length?'本機':'尚未載入';
         document.getElementById('settingsSyncSummary').textContent=document.getElementById('cloudSyncStatus').textContent;
         toggleSidebar();

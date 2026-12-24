@@ -18,6 +18,11 @@ import { progress, types } from './progress.js';
 import { suggest } from './suggestions.js';
 import { applyReceipt, inPool, move, poolOf, pools, undoReceipt } from './pools.js';
 import { unpack, pack } from '../assets/js/exchange/archive.js';
+// AI submissions stay outside the local import pools, progress and ZIP exports.
+const frame = window.frameElement;
+let reviewing = false;
+let candidate,
+  localStatus = '';
 let inputs = new Map();
 let pool = 'edit',
   busy = false;
@@ -33,7 +38,8 @@ function setPool(next, c) {
 }
 function transfer(cards, next) {
   if (busy || !cards.length) return;
-  if (next === 'trash' && !confirm('將「' + cards[0].title + '」移至本機已刪除區？不會刪除雲端資料。')) return;
+  if (next === 'trash' && !confirm('將「' + cards[0].title + '」移至本機已刪除區？不會刪除雲端資料。'))
+    return;
   const current = active;
   move(cards, next);
   refresh();
@@ -56,7 +62,7 @@ function controls() {
   $('#send').disabled = !queued().length || !window.frameElement?.submitCards;
   $('#scope').textContent = window.frameElement?.submitCards
     ? '全部 ' + queued().length + ' 張，不受篩選影響。確認後才寫入。'
-    : '請保存進度，由卡片地圖的「匯入編輯區」開啟並繼續整編。';
+    : '請保存進度，由卡片地圖的「備選 → 匯入整編」開啟並繼續整編。';
 }
 function actions(c) {
   const row = $('#actions');
@@ -101,7 +107,8 @@ const renderer = createMarkdownRenderer({
 let workspace = { cards: [], assets: new Map() },
   active;
 function status(text) {
-  $('footer').textContent = text;
+  localStatus = text;
+  if (!reviewing) $('footer').textContent = text;
 }
 function button(text, fn) {
   const b = document.createElement('button');
@@ -135,7 +142,8 @@ function refresh() {
   const group = $('#group'),
     old = group.value;
   group.replaceChildren(new Option('所有群組', ''));
-  for (const g of new Set(inPool(workspace.cards, pool).flatMap((c) => c.groups))) group.add(new Option(g, g));
+  for (const g of new Set(inPool(workspace.cards, pool).flatMap((c) => c.groups)))
+    group.add(new Option(g, g));
   group.value = old;
   if (group.selectedIndex < 0) group.selectedIndex = 0;
   list();
@@ -201,15 +209,17 @@ function filter() {
 $('#search').oninput = filter;
 $('#group').onchange = filter;
 $('#mode').onclick = () => {
+  if (reviewing) return review.preview();
   mode(!$('#body').hidden);
   render();
 };
 $('#title').oninput = (e) => {
+  if (reviewing) return;
   active.title = e.target.value;
   list();
 };
 async function load(e) {
-  if (busy) return;
+  if (busy || reviewing) return;
   busy = true;
   document.body.inert = true;
   try {
@@ -271,14 +281,23 @@ function stack(c) {
   return history.get(c);
 }
 function changeBody(next, travel = false) {
-  const s = stack(active);
+  const card = reviewing ? candidate : active;
+  if (!card) return;
+  const s = stack(card);
   if (!travel) {
-    s.undo.push(active.body);
+    s.undo.push(card.body);
     if (s.undo.length > 50) s.undo.shift();
     s.redo = [];
   }
-  active.body = next;
+  card.body = next;
   $('#body').value = next;
+  if (reviewing) {
+    if (travel) {
+      mode(false);
+      review.changed();
+    }
+    return;
+  }
   render();
   attributes(active);
   list();
@@ -289,9 +308,11 @@ for (const [label, key, opposite] of [
 ]) {
   $('#tools').append(
     button(label, () => {
-      const s = stack(active);
+      const card = reviewing ? candidate : active;
+      if (!card || $('#body').disabled) return;
+      const s = stack(card);
       if (!s[key].length) return;
-      s[opposite].push(active.body);
+      s[opposite].push(card.body);
       changeBody(s[key].pop(), true);
     }),
   );
@@ -302,14 +323,15 @@ for (const event of ['paste', 'drop'])
     const files = [...(e.clipboardData || e.dataTransfer).files].filter((f) => f.type.startsWith('image/'));
     if (!files.length) return;
     e.preventDefault();
-    if (!editable() || busy) return;
+    if (reviewing || !editable() || busy) return;
     const c = active,
       body = c.body,
       input = $('#body'),
       at = input.hidden ? body.length : input.selectionStart;
     try {
       const pieces = await Promise.all(files.map((f) => addImage(workspace, f)));
-      if (busy || !editable() || active !== c || body !== c.body) throw Error('正文已變更，請重新插入');
+      if (busy || reviewing || !editable() || active !== c || body !== c.body)
+        throw Error('正文已變更，請重新插入');
       changeBody(body.slice(0, at) + pieces.join('\n') + body.slice(at));
     } catch (e) {
       status(e.message);
@@ -317,7 +339,11 @@ for (const event of ['paste', 'drop'])
   });
 $('#editor').ondragover = (e) => e.preventDefault();
 function issues(c) {
-  return [...(c.importConflict ? ['ID 衝突，未覆蓋雲端卡片'] : []), ...c.issues, ...mediaIssues(workspace, c)];
+  return [
+    ...(c.importConflict ? ['ID 衝突，未覆蓋雲端卡片'] : []),
+    ...c.issues,
+    ...mediaIssues(workspace, c),
+  ];
 }
 function attributes(c) {
   const props = $('#props'),
@@ -377,6 +403,8 @@ function replaceWork(next, source, id, savedPool) {
   status('目前工作區 ' + workspace.cards.length + ' 張');
 }
 $('#resume').onclick = async () => {
+  if (busy || reviewing) return;
+  busy = true;
   try {
     const saved = await progress();
     if (!saved) return status('本機尚無進度');
@@ -384,68 +412,70 @@ $('#resume').onclick = async () => {
       replaceWork(saved.workspace, saved.inputs, saved.id, saved.pool);
   } catch (e) {
     status(e.message);
+  } finally {
+    busy = false;
   }
 };
 $('#reset').onclick = () => {
   if (confirm('清空目前工作副本？未保存的修改將會遺失。'))
     replaceWork({ cards: [], assets: new Map() }, new Map());
 };
-$('#tools').append(
-  button('分析建議', async () => {
-    const c = active,
-      version = JSON.stringify([c.title, c.body, c.groups, c.links, c.type]);
-    try {
-      status('正在本機分析…');
-      const result = await suggest(workspace.cards, c, window.LanguageModel);
-      const current = () =>
-        active === c && version === JSON.stringify([c.title, c.body, c.groups, c.links, c.type]);
-      if (!current()) return status('卡片已變更，請重新分析');
-      const dialog = document.createElement('dialog'),
-        choices = [];
-      const title = (id) => workspace.cards.find((x) => x.id === id)?.title + ' · ' + id;
-      dialog.append(result.mode);
-      function option(label, apply) {
-        const row = document.createElement('p'),
-          box = document.createElement('input');
-        box.type = 'checkbox';
-        box.style.width = 'auto';
-        row.append(box, ' ' + label);
-        dialog.append(row);
-        choices.push(() => {
-          if (box.checked) apply();
-        });
-      }
-      if (result.type && result.type !== c.type) option('類型 ' + result.type, () => (c.type = result.type));
-      for (const group of result.groups)
-        if (!c.groups.includes(group)) option('加入 ' + group, () => c.groups.push(group));
-      for (const id of result.links)
-        if (!c.links.includes(id)) option('連至 ' + title(id), () => c.links.push(id));
-      for (const id of result.duplicates) {
-        const p = document.createElement('p');
-        p.textContent = '可能重複，請核對 ' + title(id);
-        dialog.append(p);
-      }
-      if (!choices.length && !result.duplicates.length) dialog.append(' · 沒有足夠依據提出修改');
-      dialog.append(
-        button('取消', () => dialog.close()),
-        button('套用勾選項目', () => {
-          if (current()) {
-            choices.forEach((fn) => fn());
-            refresh();
-            select(c);
-          }
-          dialog.close();
-        }),
-      );
-      dialog.onclose = () => dialog.remove();
-      document.body.append(dialog);
-      dialog.showModal();
-      status(result.mode);
-    } catch (e) {
-      status('模型無法完成分析，未修改資料。' + e.message);
+const analysisButton = button('分析建議', async () => {
+  const c = active,
+    version = JSON.stringify([c.title, c.body, c.groups, c.links, c.type]);
+  try {
+    status('正在本機分析…');
+    const result = await suggest(workspace.cards, c, window.LanguageModel);
+    const current = () =>
+      !reviewing && active === c && version === JSON.stringify([c.title, c.body, c.groups, c.links, c.type]);
+    if (!current()) return status('卡片已變更，請重新分析');
+    const dialog = document.createElement('dialog'),
+      choices = [];
+    const title = (id) => workspace.cards.find((x) => x.id === id)?.title + ' · ' + id;
+    dialog.append(result.mode);
+    function option(label, apply) {
+      const row = document.createElement('p'),
+        box = document.createElement('input');
+      box.type = 'checkbox';
+      box.style.width = 'auto';
+      row.append(box, ' ' + label);
+      dialog.append(row);
+      choices.push(() => {
+        if (box.checked) apply();
+      });
     }
-  }),
-);
+    if (result.type && result.type !== c.type) option('類型 ' + result.type, () => (c.type = result.type));
+    for (const group of result.groups)
+      if (!c.groups.includes(group)) option('加入 ' + group, () => c.groups.push(group));
+    for (const id of result.links)
+      if (!c.links.includes(id)) option('連至 ' + title(id), () => c.links.push(id));
+    for (const id of result.duplicates) {
+      const p = document.createElement('p');
+      p.textContent = '可能重複，請核對 ' + title(id);
+      dialog.append(p);
+    }
+    if (!choices.length && !result.duplicates.length) dialog.append(' · 沒有足夠依據提出修改');
+    dialog.append(
+      button('取消', () => dialog.close()),
+      button('套用勾選項目', () => {
+        if (current()) {
+          choices.forEach((fn) => fn());
+          refresh();
+          select(c);
+        }
+        dialog.close();
+      }),
+    );
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    status(result.mode);
+  } catch (e) {
+    status('模型無法完成分析，未修改資料。' + e.message);
+  }
+});
+analysisButton.setAttribute('data-local', '');
+$('#tools').append(analysisButton);
 function prepared(cards) {
   return cards.map((c) => ({ ...c, body: previewBody(c.body) }));
 }
@@ -456,21 +486,23 @@ function reader(w) {
     return typed(w.assets.get(key), key);
   };
 }
-if (window.frameElement?.closeStudio) {
+if (frame?.closeStudio) {
   $('#closeStudio').hidden = false;
   $('#closeStudio').onclick = () => window.frameElement.closeStudio();
 }
 if (window.frameElement?.submitCards) {
   window.frameElement.onBatchUndone = (batchId) => {
     undoReceipt(workspace.cards, batchId);
-    setPool('queue');
+    if (reviewing) {
+      pool = 'queue';
+      active = inPool(workspace.cards, pool)[0];
+    } else setPool('queue');
     status('已撤銷匯入，該批本機卡片已退回待匯入區。');
   };
 }
 $('#send').onclick = async () => {
   const cards = queued();
-  if (!cards.length || busy || pool !== 'queue') return;
-  const frame = window.frameElement;
+  if (reviewing || !cards.length || busy || pool !== 'queue') return;
   if (!frame?.submitCards) return;
   busy = true;
   document.body.inert = true;
@@ -508,3 +540,50 @@ $('#send').onclick = async () => {
   }
 };
 refresh();
+
+// Both sources use #title, #body, #preview and the same undo/redo commands.
+// Only the authenticated parent provides cloud operations to this frame.
+const review = frame?.connectInbox?.({
+  enter() {
+    if (busy) return false;
+    reviewing = true;
+    document.body.classList.add('reviewing');
+    $('#cloudTab').setAttribute('aria-pressed', 'true');
+    $('#importTab').setAttribute('aria-pressed', 'false');
+    $('#title').readOnly = false;
+    $('#body').placeholder = '貼入 Markdown 正文。第一行的 # 標題會自動帶入標題欄。';
+    $('#tools').hidden = false;
+    return true;
+  },
+  reset(body) {
+    candidate = { body };
+    $('article').scrollTop = 0;
+  },
+  leave() {
+    reviewing = false;
+    candidate = null;
+    document.body.classList.remove('reviewing');
+    $('#cloudTab').setAttribute('aria-pressed', 'false');
+    $('#importTab').setAttribute('aria-pressed', 'true');
+    $('#body').placeholder = '';
+    $('#title').disabled = $('#body').disabled = false;
+    $('#title').value = $('#body').value = '';
+    $('#preview').replaceChildren();
+    refresh();
+    select(active);
+    status(localStatus);
+  },
+  get active() {
+    return reviewing;
+  },
+  get busy() {
+    return busy;
+  },
+});
+if (review) {
+  $('#sources').hidden = false;
+  $('#localVersion').hidden = true;
+  $('#cloudTab').onclick = review.enter;
+  $('#importTab').onclick = review.leave;
+  review.enter();
+}

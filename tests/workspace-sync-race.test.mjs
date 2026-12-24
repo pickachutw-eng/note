@@ -45,3 +45,17 @@ test('transaction rejects remote change after preliminary read',async()=>{
   assert.deepEqual(s.snapshot().positions.a,[3,4]);
  } finally {s.setEnabled(false);}
 });
+
+test('retired bookmarks are ignored without modifying existing cloud records',async()=>{
+  const f=fixture(),s=f.sync;
+  f.remote().bookmarks={old:JSON.stringify({name:'old'})};
+  s.setEnabled(true);
+  try {
+    const {data}=await s.pull();
+    assert.equal('bookmarks' in data,false);
+    assert.equal(s.stage('bookmarks','old',null),false);
+    s.stage('positions','a',[4,5]);
+    await s.flush();
+    assert.equal(f.remote().bookmarks.old,JSON.stringify({name:'old'}));
+  } finally {s.setEnabled(false)}
+});

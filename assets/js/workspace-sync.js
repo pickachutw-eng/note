@@ -1,6 +1,6 @@
 // Sync metadata only, never card bodies. Each leaf is a JSON string so Firebase's
 // null/empty-array normalization cannot change the compare-and-swap representation.
-const sections=['positions','view','workspace','bookmarks'];
+const sections=['positions','view','workspace'];
 const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 const keyOK=k=>typeof k==='string'&&k.length>0&&!/[.#$\[\]\/\u0000-\u001f\u007f]/.test(k)&&!['__proto__','constructor','prototype'].includes(k);
 const encode=v=>v===null?null:JSON.stringify(v);

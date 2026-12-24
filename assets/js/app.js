@@ -15,7 +15,7 @@ import { createWorkspaceController } from './ui/workspace-controller.js';
 import { state } from './state.js';
 import { els } from './dom.js';
 import { createRenderCache, editableBody, editorToMarkdown, safeDecode } from './markdown-editor.js?v=1.3.7';
-import { sharedWorkspace } from './workspace-sync.js?v=1.4.4.1';
+import { sharedWorkspace } from './workspace-sync.js?v=2.0.1';
 import { createWindowManager } from './window-manager.js?v=1.4.4.1';
 import { renderPreviewView, renderWorkspaceView, workspaceButton } from './ui/workspace-view.js';
 import { bindRenderedCardLinks as bindCardLinks } from './ui/card-links.js';
@@ -210,14 +210,12 @@ const {
   canSync,
   rememberGraphView,
   restoreLocalView,
-  renderBookmarks,
   updateSyncStatus,
   applyCloudMetadata,
   initMetadataSync,
 } = createMetadataController({
   session,
   applyFiltersAndRender,
-  closeSidebar,
   readLayout,
   workspaceKey,
   getWorkspaceController,
@@ -251,7 +249,6 @@ const { clearAll, readFilesFromInput, normalizeFirebaseCards, loadFirebaseCards,
     setMetaValue,
     restoreWorkspace,
     restoreLocalView,
-    renderBookmarks,
     updateSyncStatus,
     escapeHtml,
     pickFirstValue,
@@ -450,7 +447,6 @@ function escapeAttr(str = '') {
 const {
   restoreDetailWidth,
   initColumnResizer,
-  closeSidebar: hideSidebar,
   bindEvents,
 } = createShellController({
   els,
@@ -477,9 +473,6 @@ const {
   resetForceSettings,
   getFirebaseLibraryLoaded: () => session.firebaseLibraryLoaded,
 });
-function closeSidebar() {
-  hideSidebar();
-}
 initGraph();
 bindEvents();
 bindExchange({ session, cardGroupPaths, attachments, getFirebaseDatabase, pendingCardSaves, loadFirebaseCards, normalizeFirebaseCards });

@@ -6,13 +6,23 @@
     http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'none'; img-src data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
   />
-  <title>卡片編輯室 · Note</title>
-  <link rel="stylesheet" href="compiler/style.css?v=2.0.0" />
-  <link rel="stylesheet" href="assets/css/attachments.css?v=2.0.0" />
+  <title>備選 · 匯入整編</title>
+  <link rel="stylesheet" href="compiler/style.css?v=2.0.1" />
+  <link rel="stylesheet" href="assets/css/attachments.css?v=2.0.1" />
   <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.0.1" />
   <header>
-    <strong>◫　卡片編輯室</strong><small>本機整編 · v2.0.0</small>
+    <strong>備選</strong>
+    <div id="sources" role="group" aria-label="備選來源" hidden>
+      <button id="cloudTab" aria-pressed="false">AI 備選 <span></span></button>
+      <button id="importTab" aria-pressed="true">匯入整編</button>
+    </div>
+    <small id="localVersion">本機整編 · v2.0.1</small>
+    <div class="cloud-tools" data-cloud>
+      <button data-id="new">＋ 貼入草稿</button>
+      <button data-id="refresh">重新整理</button>
+    </div>
     <div class="file-actions">
       <label>載入檔案<input id="files" hidden type="file" multiple /></label>
       <label>載入資料夾<input id="folder" hidden type="file" webkitdirectory multiple /></label>
@@ -26,7 +36,19 @@
     部分 All-Data.json 未解析。請核對垃圾桶、群組、連線、座標與圖片後再匯入。
   </div>
   <main>
-    <aside>
+    <aside data-cloud>
+      <h2>篩選備選卡</h2>
+      <input data-id="query" type="search" placeholder="搜尋標題或正文" aria-label="搜尋備選" />
+      <select data-id="status" aria-label="狀態">
+        <option value="pending">待審閱</option>
+        <option value="accepted">已收錄</option>
+        <option value="archived">已封存</option>
+      </select>
+      <select data-id="source" aria-label="來源"></select>
+      <select data-id="kind" aria-label="篩選類型"></select>
+      <div data-id="list"></div>
+    </aside>
+    <aside data-local>
       <div id="history"></div>
       <div id="sendPanel" hidden>
         <button id="send">整批匯入 Firebase</button>
@@ -47,25 +69,68 @@
       <nav></nav>
     </aside>
     <article>
-      <section id="empty">
+      <section data-cloud data-id="empty" hidden>
+        <h1>目前沒有符合條件的備選卡</h1>
+        <p>可貼入聊天室草稿，或切換到「匯入整編」載入檔案。</p>
+      </section>
+      <section data-local id="empty">
         <h1>從原始資料開始整編</h1>
         <p>選取 Markdown 卡片，或載入整個匯出資料夾。<br />編輯只會套用到本機工作副本。</p>
       </section>
       <section id="editor" hidden>
-        <input id="title" aria-label="卡片標題" />
-        <div id="actions"></div>
-        <div id="tools"><button id="mode">預覽</button></div>
-        <textarea id="body" aria-label="正文"></textarea>
-        <div id="preview" hidden></div>
+        <div data-id="byline" data-cloud></div>
+        <input id="title" data-id="title" aria-label="卡片標題" placeholder="卡片標題" />
+        <div id="actions" data-local></div>
+        <div id="tools">
+          <button id="mode" data-id="preview">預覽</button> <button data-id="map" data-cloud>關聯預覽</button>
+        </div>
+        <div data-id="mapView" data-cloud hidden>
+          <svg viewBox="0 0 620 270" role="img" aria-label="備選卡與大地圖的建議連線"></svg>
+          <small>金色為備選位置或合併目標，藍色為建議連結。預覽不會移動正式卡。</small>
+        </div>
+        <textarea id="body" data-id="body" aria-label="正文"></textarea>
+        <div id="preview" data-id="rendered" hidden></div>
+        <div data-cloud>
+          <div data-id="duplicates" class="issue"></div>
+          <div data-id="controls">
+            <button data-id="archive">封存</button>
+            <button data-id="save">儲存備選</button>
+            <input
+              data-id="merge"
+              list="ai-targets"
+              aria-label="合併目標"
+              placeholder="合併至既有卡片（選填）"
+            />
+            <datalist id="ai-targets"></datalist>
+            <button data-id="accept" class="primary">收錄至大地圖</button>
+          </div>
+          <button data-id="open" hidden>在大地圖開啟</button>
+        </div>
       </section>
     </article>
-    <aside>
+    <aside data-cloud>
+      <div data-id="properties" hidden>
+        <h2>卡片屬性</h2>
+        <select data-id="type" aria-label="卡片類型"></select>
+        <input data-id="domain" maxlength="80" placeholder="領域" aria-label="領域" />
+        <input data-id="groups" placeholder="群組，使用逗號分隔" aria-label="群組" />
+        <input data-id="model" maxlength="100" placeholder="來源模型" aria-label="來源模型" />
+        <h2>建議連結</h2>
+        <input data-id="links" placeholder="正式卡片 ID，以逗號分隔" aria-label="建議連結" />
+        <div data-id="relations"></div>
+        <details data-id="related" hidden>
+          <summary></summary>
+          <div></div>
+        </details>
+      </div>
+    </aside>
+    <aside data-local>
       <h2>卡片屬性</h2>
       <div id="props"></div>
       <h2>連線</h2>
       <div id="links"></div>
     </aside>
   </main>
-  <footer role="status">尚未載入資料</footer>
-  <script type="module" src="compiler/main.js?v=2.0.0"></script>
+  <footer data-id="message" role="status">尚未載入資料</footer>
+  <script type="module" src="compiler/main.js?v=2.0.1"></script>
 </html>

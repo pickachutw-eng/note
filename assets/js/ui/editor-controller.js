@@ -22,7 +22,7 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
   const contentPreview = root.querySelector('[data-editor-id="detailContentPreview"]');
   if (node.localPreview) {
     const notice = document.createElement('small');
-    notice.textContent = '本機唯讀預覽 · 如需修改，請使用匯入編輯區';
+    notice.textContent = '本機唯讀預覽 · 如需修改，請使用備選中的「匯入整編」';
     root.prepend(notice);
     h1TitleInput.readOnly = true;
     h1TitleInput.title = '本機唯讀預覽';

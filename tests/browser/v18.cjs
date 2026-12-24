@@ -176,11 +176,12 @@ module.exports = async function (page, errors, fixture) {
   await page.goto('http://localhost/index.html');
   await page.locator('#cardListResults tbody tr').first().waitFor();
   assert.deepEqual(loaded, [version, version]);
-  const openStudio = () => page.evaluate(() => document.getElementById('openCompiler').click());
+  const openStudio = async () => {
+    await page.evaluate(() => document.getElementById('aiInbox').click());
+    await page.frameLocator('#studioFrame').locator('#importTab').click();
+  };
   await page.locator('#closeCardListModalBtn').click();
-  await page.locator('#openSettingsBtn').click();
-  await page.locator('[data-settings-tab="data"]').click();
-  await page.getByRole('button', { name: '匯入編輯區' }).click();
+  await openStudio();
   const studio = page.frameLocator('#studioFrame');
   const tab = (name) => studio.locator('#pools button, #history button').filter({ hasText: name });
   await studio.locator('header #closeStudio').waitFor();

@@ -3,11 +3,61 @@ module.exports = async (page) => {
   await page.goto('http://localhost/index.html');
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 2);
   await page.click('#closeCardListModalBtn');
-  const item = (name) => page.locator('#aiReview [data-id="' + name + '"]');
+  const studio = page.frameLocator('#studioFrame');
+  const item = (name) => studio.locator('[data-id="' + name + '"]');
+  assert.equal(await page.locator('#bookmarkMenu,#openCompiler,.topbar #authUserBar').count(), 0);
+  await page.click('#openSettingsBtn');
+  await page.locator('[data-settings-page="overview"] #signOutBtn').waitFor();
+  assert.equal(await page.locator('#authUserUid').textContent(), 'test');
+  assert.ok(await page.locator('#authUserEmail').isVisible());
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text) => {
+          window.copiedUID = text;
+        },
+      },
+    });
+  });
+  await page.click('#copyUidBtn');
+  assert.equal(await page.evaluate(() => window.copiedUID), 'test');
+  await page.click('#closeSettingsBtn');
   await page.click('#aiInbox');
+  await item('body').waitFor();
+  assert.equal(await studio.locator('#cloudTab').getAttribute('aria-pressed'), 'true');
+  await studio.locator('#importTab').click();
+  await studio
+    .locator('#files')
+    .setInputFiles({
+      name: 'local.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('# Local draft\n\nLocal content'),
+    });
+  await studio.locator('#title').waitFor();
+  await studio.locator('#body').fill('local work');
+  await studio.locator('#cloudTab').click();
+  await item('body').waitFor();
+  assert.notEqual(await item('body').inputValue(), 'local work');
+  await studio.locator('#importTab').click();
+  assert.equal(await studio.locator('#body').inputValue(), 'local work');
+  await studio.locator('#cloudTab').click();
   await item('body').waitFor();
   assert.equal(await item('type').inputValue(), '判斷卡');
   await item('body').fill('**人工修訂**');
+  await page.evaluate(() => {
+    const confirm = window.confirm;
+    window.confirm = () => {
+      window.confirm = confirm;
+      return false;
+    };
+  });
+  await studio.locator('#importTab').click();
+  assert.equal(await item('body').inputValue(), '**人工修訂**');
+  assert.equal(await studio.locator('#cloudTab').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => window.library.aiCandidates.idea.content), '範例正文。');
+  await studio.locator('#tools').getByText('復原', { exact: true }).click();
+  assert.equal(await item('body').inputValue(), '範例正文。');
+  await studio.locator('#tools').getByText('重做', { exact: true }).click();
   await item('preview').click();
   assert.equal(await item('rendered').locator('strong').textContent(), '人工修訂');
   await item('map').click();
