@@ -260,7 +260,7 @@ const { clearAll, readFilesFromInput, normalizeFirebaseCards, loadFirebaseCards,
 const startInbox = bindInbox({
   layoutRadius, cardGroupPaths, layoutDomain, session, state, pendingCardSaves,
   getFirebaseDatabase, loadFirebaseCards, path: FIREBASE_CARDS_PATH,
-  renderMarkdown: text => renderMarkdown(text), focusNode, selectNode,
+  renderMarkdown: text => renderMarkdown(text), resolveAttachment: (...args) => attachments.resolve(...args), focusNode, selectNode,
 });
 const { initIntegratedAuth } = createAuthGate({
   startInbox,

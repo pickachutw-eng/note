@@ -1,4 +1,4 @@
-export const pools = { edit: '編輯池', hold: '暫存區', queue: '待匯入區', done: '已匯入', trash: '已刪除' };
+export const pools = { edit: '待預檢', hold: '暫存區', queue: '待送出', done: '已送備選', trash: '已刪除' };
 export const poolOf = (c) => c.pool || 'edit';
 export const inPool = (cards, pool) => cards.filter((c) => poolOf(c) === pool);
 export function move(cards, pool) {

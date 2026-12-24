@@ -186,9 +186,9 @@ module.exports = async function (page, errors, fixture) {
   const tab = (name) => studio.locator('#pools button, #history button').filter({ hasText: name });
   await studio.locator('header #closeStudio').waitFor();
   assert.deepEqual(await studio.locator('#pools button').allTextContents(), [
-    '編輯池 0',
+    '待預檢 0',
     '暫存區 0',
-    '待匯入區 0',
+    '待送出 0',
     '已刪除 0',
   ]);
   const viewport = page.viewportSize();
@@ -216,23 +216,23 @@ module.exports = async function (page, errors, fixture) {
   await tab('暫存區 1').click();
   await action('刪除');
   await tab('已刪除 1').click();
-  await action('退回編輯池');
-  await tab('編輯池 2').click();
-  await action('放入待匯入區');
-  await tab('待匯入區 1').click();
-  await action('退回編輯池');
-  await tab('編輯池 2').click();
+  await action('退回預檢');
+  await tab('待預檢 2').click();
+  await action('放入待送出');
+  await tab('待送出 1').click();
+  await action('退回預檢');
+  await tab('待預檢 2').click();
   assert.equal(await studio.locator('#batch, #queueVisible').count(), 0);
-  await action('放入待匯入區');
-  await tab('待匯入區 1').waitFor();
-  await action('放入待匯入區');
-  await tab('待匯入區 2').click();
+  await action('放入待送出');
+  await tab('待送出 1').waitFor();
+  await action('放入待送出');
+  await tab('待送出 2').click();
   await studio.locator('#search').fill('整編圖例');
   assert.equal(await studio.locator('nav button').count(), 1);
   await page.evaluate(() => {
     const original = window.confirm;
     window.confirm = (msg) => {
-      if (msg.includes('寫入 Firebase。繼續')) {
+      if (msg.includes('存入雲端備選庫')) {
         window.confirm = original;
         return false;
       }
@@ -240,9 +240,9 @@ module.exports = async function (page, errors, fixture) {
     };
   });
   await studio.locator('#send').click();
-  await studio.locator('footer').filter({ hasText: '未完成匯入' }).waitFor();
+  await studio.locator('footer').filter({ hasText: '未送出' }).waitFor();
   assert.equal(await page.evaluate(() => window.uploads), 0);
-  await tab('待匯入區 2').waitFor();
+  await tab('待送出 2').waitFor();
   await page.evaluate(() => {
     const storage = window.firebase.storage;
     window.firebase.storage = () => {
@@ -253,14 +253,33 @@ module.exports = async function (page, errors, fixture) {
   await studio.locator('#send').click();
   await studio.locator('footer').filter({ hasText: 'storage/unauthorized' }).waitFor();
   assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length), 2);
-  await tab('待匯入區 2').waitFor();
+  await tab('待預檢 1').waitFor();
+  // Simulate losing the in-memory workspace after a partial upload.
+  await studio.locator('#reset').click();
+  await tab('待預檢 0').waitFor();
+  await studio.locator('#resume').click();
+  await tab('待預檢 1').waitFor();
   await studio.locator('#send').click();
-  await tab('已匯入 2').waitFor();
+  await studio.locator('#cloudTab').getAttribute('aria-pressed');
+  await studio.locator('[data-id="source"]').waitFor();
+  await studio.locator('[data-id="source"]').selectOption('檔案匯入');
+  assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length), 2);
+  assert.equal(await page.evaluate(() => Object.values(window.library.aiCandidates).filter(r=>r.provider==='檔案匯入').length), 2);
+  await studio.locator('[data-id="list"] button').filter({hasText:'整編圖例'}).click();
+  await studio.locator('[data-id="preview"]').click();
+  // Do not resolve the attachment yet: exercise a cold formal-card fallback below.
+  await studio.locator('[data-id="rendered"] .note-image').first().waitFor();
+  await studio.locator('[data-id="batchToggle"]').click();
+  await studio.locator('[data-id="batchAll"]').click();
+  await studio.locator('[data-id="batchAccept"]').click();
+  await page.waitForFunction(() => Object.keys(window.library.cards).length === 4);
+  await studio.locator('footer').filter({hasText:'已收錄 2 張'}).waitFor();
   await studio.locator('#closeStudio').click();
   await page.waitForFunction((id) => window.library.cards[id], id);
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 4);
   assert.equal(await page.evaluate(() => window.uploads), 1);
   assert.deepEqual(await page.evaluate((id) => window.library.cards[id].noteLayout, id), [18, 26]);
+  await page.evaluate(() => document.getElementById('cardListBtn').click());
   await page.locator('#cardListResults tbody tr').filter({ hasText: '整編圖例' }).click();
   const editor = page.locator('[data-editor-id="detailContentPreview"]').first(),
     images = editor.locator('.note-image');
@@ -363,17 +382,21 @@ module.exports = async function (page, errors, fixture) {
   await images.first().click();
   assert.equal(await editor.locator('.image-open').count(), 1);
   await editor.blur();
-  assert.equal(await page.evaluate(() => window.writes.length), 0);
+  assert.equal(await page.evaluate(() => window.writes.length), 2);
   const exported = page.waitForEvent('download');
   await page.evaluate(() => document.getElementById('exportNote').click());
   const roundtrip = await JSZip.loadAsync(fs.readFileSync(await (await exported).path()));
   assert.equal(Object.keys(roundtrip.files).filter((k) => /^assets\/.+/.test(k)).length, 1);
   assert.equal(JSON.parse(await roundtrip.file('metadata/cards.json').async('text')).length, 4);
-  await page.evaluate(() => document.getElementById('restoreNote').click());
-  await openStudio();
-  await page.waitForFunction((id) => !window.library.cards[id], id);
-  await page.waitForFunction(() => document.querySelectorAll('g.node').length === 2);
-  await tab('待匯入區 2').waitFor();
+  // The candidate preview shares the verified attachment resolver with formal cards.
+  await page.evaluate(() => document.getElementById('aiInbox').click());
+  await studio.locator('[data-id="source"]').waitFor();
+  await studio.locator('[data-id="status"]').selectOption('accepted');
+  await studio.locator('[data-id="source"]').selectOption('檔案匯入');
+  await studio.locator('[data-id="list"] button').filter({hasText:'整編圖例'}).click();
+  await studio.locator('[data-id="preview"]').click();
+  await studio.locator('[data-id="rendered"] .note-image').first().click();
+  await studio.locator('[data-id="rendered"] img.image-open').waitFor();
   await studio.locator('#closeStudio').click();
   await page.locator('#folderInput').setInputFiles(fixture);
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 1);
@@ -384,17 +407,23 @@ module.exports = async function (page, errors, fixture) {
     mimeType: 'text/markdown',
     buffer: Buffer.from('---\nid: single\n---\n# Single\n\nbody'),
   });
-  await action('放入待匯入區');
-  await tab('待匯入區 1').click();
-  await studio.locator('#send').click();
-  await tab('已匯入 1').waitFor();
-  await studio.locator('#closeStudio').click();
+  await studio.locator('[data-id="source"]').waitFor();
+  await studio.locator('[data-id="list"] button').filter({hasText:'Single'}).waitFor();
+  assert.equal(await studio.locator('[data-id="status"]').inputValue(), 'pending');
+  await studio.locator('[data-id="source"]').selectOption('檔案匯入');
+  await studio.locator('[data-id="list"] button').filter({hasText:'Single'}).click();
+  await studio.locator('[data-id="accept"]').click();
   await page.waitForFunction(() => window.library.cards.single);
   assert.equal(await page.evaluate(() => window.library.cards.single.title), 'Single');
-  await page.waitForFunction(() => document.querySelectorAll('g.node').length === 3);
+  await page.waitForFunction(() => document.querySelectorAll('g.node').length === 5);
+  await page.evaluate(() => document.getElementById('cardListBtn').click());
   await page.locator('#cardListResults tbody tr').filter({ hasText: 'Single' }).click();
+  const singleWindow = page.locator('.card-editor-window[aria-label="Single"]');
+  const singleEditor = singleWindow.locator('[data-editor-id="detailContentPreview"]');
+  const singleImages = singleEditor.locator('.note-image');
+  assert.equal(await singleImages.count(), 0);
   const transfer = async (kind) =>
-    editor.evaluate(
+    singleEditor.evaluate(
       (el, { kind, base64 }) => {
         el.focus();
         const range = document.createRange();
@@ -418,22 +447,22 @@ module.exports = async function (page, errors, fixture) {
       { kind, base64: png.toString('base64') },
     );
   await transfer('paste');
-  await images.first().waitFor();
+  await singleImages.first().waitFor();
   await transfer('drop');
-  await images.nth(1).waitFor();
+  await singleImages.nth(1).waitFor();
   assert.equal(await page.evaluate(() => window.uploads), 1);
-  await images.last().click({ button: 'right' });
+  await singleImages.last().click({ button: 'right' });
   await page.getByText('重新命名', { exact: true }).click();
   await page.waitForFunction(() =>
     Array.from(document.querySelectorAll('.note-image')).some((el) => el.textContent === 'renamed.png'),
   );
-  await images.first().click({ button: 'right' });
+  await singleImages.first().click({ button: 'right' });
   await page.getByText('移除引用', { exact: true }).click();
-  assert.equal(await images.count(), 1);
-  await page.locator('[data-editor-id="bodyUndo"]').click();
-  assert.equal(await images.count(), 2);
-  await page.locator('[data-editor-id="bodyRedo"]').click();
-  assert.equal(await images.count(), 1);
+  assert.equal(await singleImages.count(), 1);
+  await singleWindow.locator('[data-editor-id="bodyUndo"]').click();
+  assert.equal(await singleImages.count(), 2);
+  await singleWindow.locator('[data-editor-id="bodyRedo"]').click();
+  assert.equal(await singleImages.count(), 1);
   await page.waitForFunction(() => window.library.cards.single.rawContent.includes('renamed.png'));
   assert.equal(await page.evaluate(() => window.library.cards.single.rawContent.includes('image-open')), false);
   assert.deepEqual(errors, []);

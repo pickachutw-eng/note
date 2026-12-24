@@ -1,8 +1,9 @@
 import { compressImport } from './compress.js';
 import { sameRecord } from '../card-recovery.js?v=1.3.7';
-import { card, imageRefs } from './schema.js';
+import { card } from './schema.js';
 import { exportZip, unpack } from './archive.js';
-import { commitPlan, plan, rollback, storedPositions } from './plan.js';
+import { rollback, storedPositions } from './plan.js';
+import { importCandidates, sourceDigest } from '../data/candidate-import.js';
 import { suspendDataControls } from '../ui/data-operation.js';
 import { FIREBASE_CARDS_PATH } from '../config.js';
 import { els } from '../dom.js';
@@ -88,100 +89,34 @@ export function bindExchange({
   // Only the embedded same-origin editor receives this capability. Never send credentials.
   frame.submitCards = async (files, report = () => {}) => {
     if (!studio.open || frame.inert) throw Error('請從備選開啟匯入整編');
-    let receipt,
-      stage = '確認匯入條件';
-    function progress(step) {
-      stage = step;
-      report(step + '…');
-    }
-
+    let receipt, stage = '驗證匯入資料';
     await run(
-      async (ref, key, guard, cloudView) => {
-        progress('檢查卡片與附件');
+      async (_ref, _key, guard, cloudView) => {
+        const user = session.authController.user;
         const w = await unpack(structuredClone(files));
+        const digests = new Map();
+        for (const c of w.cards) {
+          guard();
+          digests.set(c.id, await sourceDigest(c));
+        }
+        stage = '圖片處理';
         const savings = await compressImport(w, (i, total) => {
           guard();
-          progress('壓縮圖片 ' + i + ' / ' + total);
+          report('壓縮圖片 ' + i + ' / ' + total + '…');
         });
         guard();
-        progress('讀取 Firebase 卡片庫');
-        const before = (await ref.once('value')).val();
-        progress('比對卡片');
-        const change = plan(before, w.cards);
-        const required = new Set(
-          change.added.flatMap((c) => imageRefs(c.body).map((m) => (m[2] || m[3]).replace(/^\.\.\//, ''))),
-        );
-        const summary =
-          '預檢 ' +
-          w.cards.length +
-          ' 張，新增 ' +
-          change.added.length +
-          ' 張，重複 ' +
-          change.duplicates.length +
-          ' 張，衝突略過 ' +
-          change.skipped.length +
-          ' 張 ' +
-          change.skipped.slice(0, 8).join('、');
-        const batchId = crypto.randomUUID();
-        const result = {
-          batchId,
-          added: change.added.map((c) => c.id),
-          duplicates: change.duplicates,
-          skipped: change.skipped,
-        };
-        if (!change.added.length) {
-          receipt = result;
-          alert(summary);
+        if (!confirm('將 ' + w.cards.length + ' 張卡片存入雲端備選庫？已授權的 AI 可讀取其文字；圖片仍由本人帳戶管理。相同來源 ID 不會覆蓋既有備選卡。' + savings(new Set(w.assets.keys()))))
           return;
-        }
-        if (
-          !confirm(
-            summary +
-              savings(required) +
-              (cloudView ? '' : '。目前地圖未載入雲端卡片庫，成功後將切換到 Firebase 地圖。') +
-              '。將在本機保存匯入前備份，並寫入 Firebase。繼續？',
-          )
-        )
-          return;
-        guard();
-        progress('保存本機備份');
-        const previous = await backup(key);
-        const fallback = [previous, previous?.fallback].find((v) => v && sameRecord(v.after, before));
-        await commitPlan(
-          ref,
-          change,
-          (record) =>
-            backup(key, {
-              ...record,
-              batchId,
-              fallback: fallback
-                ? { before: fallback.before, after: fallback.after, batchId: fallback.batchId }
-                : null,
-            }),
-          async () => {
-            let uploaded = 0;
-            for (const [path, blob] of w.assets)
-              if (required.has(path)) {
-                guard();
-                progress('上傳圖片 ' + ++uploaded + ' / ' + w.assets.size + '（Storage 與附件索引）');
-                await attachments.put(blob);
-              }
-            guard();
-            progress('寫入 Firebase 卡片庫');
-          },
-        );
-        receipt = result;
-        return true;
+        stage = '寫入雲端備選';
+        receipt = await importCandidates({
+          db: getFirebaseDatabase(), workspace: w, user, digests, guard, report,
+          upload: (blob) => attachments.put(blob),
+        });
+        // Reload the authenticated map only if currently showing a local map. Never write a formal card here.
+        return !cloudView && !!(receipt.added.length || receipt.duplicates.length);
       },
-      (message, code) => {
-        const hint = stage.startsWith('上傳圖片')
-          ? '請檢查 Storage 儲存桶與 attachments 索引權限，或先將含圖卡片退回編輯池。'
-          : /permission.denied/i.test(code || message)
-            ? '請核對卡片庫的讀取與交易權限。'
-            : '';
-        throw Error(stage + '失敗。' + hint + (code || message));
-      },
-      progress,
+      (message, code) => { throw Error(stage + '失敗：' + (code || message)); },
+      report,
     );
     return receipt;
   };

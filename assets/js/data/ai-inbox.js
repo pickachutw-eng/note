@@ -1,6 +1,7 @@
 import { assertKey, compareWrite, sameRecord } from '../card-recovery.js?v=1.3.7';
 import { makeTimestampId } from './firebase.js';
-import { field, list, sha256 } from '../exchange/schema.js';
+import { importMeta } from './candidate-source.js';
+import { field, list, sha256, markdown } from '../exchange/schema.js';
 import { replaceMeta, editableBody } from '../markdown-editor.js?v=1.3.7';
 import { cleanGroupPath } from '../graph/group-colors.js';
 import { normalizeTitle } from '../core/card-index.js';
@@ -18,7 +19,7 @@ export function editDraft(input, previous, user) {
     !bounded(title, 200) ||
     !normalizeTitle(title) ||
     typeof content !== 'string' ||
-    !content.trim() ||
+    (!content.trim() && !previous?.importMeta) ||
     content.length > 40000 ||
     !types.includes(type) ||
     !bounded(domain, 80) ||
@@ -31,7 +32,7 @@ export function editDraft(input, previous, user) {
   const row = {
     ...previous,
     title: normalizeTitle(title),
-    content,
+    content: content || '\n',
     type,
     domain,
     model,
@@ -52,7 +53,7 @@ export function editDraft(input, previous, user) {
   return row;
 }
 
-export function targetFor(nodes, mergeId, date = new Date()) {
+export function targetFor(nodes, mergeId, date = new Date(), draft) {
   if (mergeId) {
     const node = nodes.get(mergeId);
     if (!node?.firebaseKey || !node.firebaseOriginal) throw Error('找不到要合併的正式卡片。');
@@ -62,6 +63,13 @@ export function targetFor(nodes, mergeId, date = new Date()) {
       before: node.firebaseOriginal,
       raw: node.rawContent,
     };
+  }
+  const source = importMeta(draft);
+  if (source) {
+    const id = source.id;
+    const colliding = [...nodes.values()].some(n => [n.id, n.firebaseKey].some(k => String(k || '').toLowerCase() === id.toLowerCase()));
+    if (colliding) throw Error('原始 ID 已有正式卡片，請選擇合併或保留備選。');
+    return { id, key: id, before: null };
   }
   const keys = new Set([...nodes.values()].map((n) => n.firebaseKey));
   let id = makeTimestampId(date);
@@ -75,10 +83,15 @@ export function targetFor(nodes, mergeId, date = new Date()) {
 export function materialize(draft, candidateId, target) {
   const { before, id } = target;
   const groups = values(draft.suggestedGroups);
-  const stamp = new Date(draft.createdAt).toISOString();
+  const source = importMeta(draft);
+  const stamp = source?.createdAt || new Date(draft.createdAt).toISOString();
   let raw;
   if (before) {
     raw = target.raw.trimEnd() + '\n\n## ' + draft.title + '\n\n' + draft.content;
+  } else if (source) {
+    raw = markdown({id, title: draft.title, body: draft.content, type: draft.type, raw: source.meta,
+      createdAt: stamp, groups, links: values(draft.suggestedLinks), positions: source.positions});
+    raw = replaceMeta(raw, 'domain', JSON.stringify(draft.domain || ''));
   } else {
     raw = '# ' + draft.title + '\n\n' + draft.content;
     for (const [k, v] of Object.entries({
@@ -95,7 +108,7 @@ export function materialize(draft, candidateId, target) {
     ...groups,
   ]);
   const links = unique([...list(raw, 'noteLinks'), ...values(draft.suggestedLinks)]).filter((v) => v !== id);
-  const sources = unique([...list(raw, 'noteCandidates'), candidateId]);
+  const sources = unique([...(source && !before ? [] : list(raw, 'noteCandidates')), candidateId]);
   for (const [k, v] of Object.entries({ groups: combined, noteLinks: links, noteCandidates: sources }))
     raw = replaceMeta(raw, k, JSON.stringify(v));
   const title = raw.match(/^#[ \t]+(.+)$/m)?.[1] || before?.title || draft.title;
@@ -105,6 +118,7 @@ export function materialize(draft, candidateId, target) {
     content: editableBody(raw, title),
     updatedAt: new Date().toISOString(),
     groups: combined,
+    ...(!before && source?.layout ? { noteLayout: source.layout } : {}),
   };
 }
 

@@ -73,6 +73,9 @@
       "promotion": {
         ".validate": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true"
       },
+      "importMeta": {
+        ".validate": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true && newData.isString() && newData.val().length <= 100000"
+      },
       "$other": {
         ".validate": false
       }

@@ -93,9 +93,42 @@ async function test() {
     await assertFails(a.ref(path).update({ revision: 3, provider: 'Fake' }));
     await assertFails(b.ref(path).update({ revision: 3, authorUid: 'b', provider: 'Gemini' }));
     await assertFails(a.ref(path).update({ revision: 3, extra: 1 }));
+    await assertFails(a.ref(path).update({ revision: 3, importMeta: '{}' }));
     await owner.ref(path).update({ reviewed: true });
+    await owner.ref(path).update({ importMeta: '{"id":"original"}' });
+    assert.equal((await b.ref(path + '/importMeta').once('value')).val(), '{"id":"original"}');
+    await assertFails(b.ref(path).update({ importMeta: 'overwrite' }));
     await assertFails(a.ref(path).update({ revision: 3, content: 'overwrite' }));
     await owner.ref(path).update({ status: 'accepted', promotion: { id: '1' } });
+    // A genuine file import is visible to authorized AI, but only the owner
+    // may create its import metadata and promote it to the original card ID.
+    const { importCandidates, importId, sourceDigest } = await import('../../assets/js/data/candidate-import.js');
+    const { card, field } = await import('../../assets/js/exchange/schema.js');
+    const imported = card('---\nid: file-original\ncustom: keep\n---\n# Imported\n\nsource text', 'file-original');
+    imported.positions = [{ board: 'board', x: 18, y: 26 }];
+    const args = {
+      db: owner, user: { uid: 'owner' }, workspace: { cards: [imported], assets: new Map() },
+      digests: new Map([[imported.id, await sourceDigest(imported)]]), guard() {}, upload() {},
+    };
+    assert.deepEqual((await importCandidates(args)).added, [imported.id]);
+    const importedKey = await importId('owner', imported.id);
+    const importedRef = owner.ref('aiCandidates/' + importedKey);
+    const importedRow = (await importedRef.once('value')).val();
+    assert.equal((await a.ref('aiCandidates/' + importedKey + '/provider').once('value')).val(), '檔案匯入');
+    assert.equal((await owner.ref('cards/' + imported.id).once('value')).val(), null);
+    await assertFails(a.ref('aiCandidates/' + importedKey).update({ importMeta: '{}', revision: 2 }));
+    await assertFails(owner.ref('aiCandidates/' + importedKey).update({ importMeta: 'x'.repeat(100001) }));
+    assert.deepEqual((await importCandidates(args)).duplicates, [imported.id]);
+    await promote({
+      db: owner, path: 'cards', candidateId: importedKey, expected: importedRow,
+      draft: editDraft(importedRow, importedRow, { uid: 'owner' }),
+      target: targetFor(new Map(), '', new Date(), importedRow),
+    });
+    const official = (await b.ref('cards/' + imported.id).once('value')).val();
+    assert.equal(official.content, 'source text');
+    assert.equal(field(official.rawContent, 'custom'), 'keep');
+    assert.deepEqual(official.noteLayout, [18, 26]);
+    assert.equal((await importedRef.once('value')).val().status, 'accepted');
     await owner.ref('aiClients/a').remove();
     await assertFails(a.ref('cards').once('value'));
     await assertFails(a.ref(path).once('value'));

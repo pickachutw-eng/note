@@ -1,4 +1,4 @@
-export function progress(snapshot) {
+export function progress(snapshot, key = 'latest', remove = false) {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('note-compiler-v18', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('work');
@@ -6,9 +6,9 @@ export function progress(snapshot) {
     request.onsuccess = () => {
       const db = request.result;
       try {
-        const tx = db.transaction('work', snapshot ? 'readwrite' : 'readonly'),
+        const tx = db.transaction('work', snapshot || remove ? 'readwrite' : 'readonly'),
           store = tx.objectStore('work');
-        const op = snapshot ? store.put(snapshot, 'latest') : store.get('latest');
+        const op = remove ? store.delete(key) : snapshot ? store.put(snapshot, key) : store.get(key);
         tx.oncomplete = () => {
           db.close();
           resolve(op.result);

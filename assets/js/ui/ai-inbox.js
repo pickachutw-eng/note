@@ -1,6 +1,7 @@
 import { previewMap } from './ai-map.js';
 import { editDraft, promote, targetFor, types, values } from '../data/ai-inbox.js';
 import { compareWrite } from '../card-recovery.js?v=1.3.7';
+import { importMeta } from '../data/candidate-source.js';
 import { normalizeLinkKey } from '../core/card-index.js';
 
 const split = (s) =>
@@ -19,6 +20,7 @@ export function bindInbox({
   loadFirebaseCards,
   path,
   renderMarkdown,
+  resolveAttachment,
   focusNode,
   selectNode,
 }) {
@@ -27,6 +29,7 @@ export function bindInbox({
   const frame = document.getElementById('studioFrame');
   const waiting = (r) => ['pending', 'promoting'].includes(r.status);
   let review;
+  frame.importScope = () => session.authController?.user?.uid;
   function receive(snap) {
     const rows = Object.fromEntries(Object.entries(snap.val() || {}).filter(([, v]) => v));
     const count = Object.values(rows).filter(waiting).length;
@@ -35,7 +38,7 @@ export function bindInbox({
   }
   button.onclick = () => {
     panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.0.2';
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.1.0';
     else review?.enter();
   };
   const canClose = () => !frame.inert && (!review || review.leave());
@@ -67,6 +70,8 @@ export function bindInbox({
       current = null,
       dirty = false,
       busy = false;
+    const batch = new Set();
+    let batchMode = false;
     const tell = (s) => (ui.message.textContent = s);
     const discard = () => !busy && (!dirty || confirm('放棄尚未儲存的備選修改？'));
     const active = () =>
@@ -89,15 +94,18 @@ export function bindInbox({
       ui.related.hidden = true;
       for (const id of new Set(split(ui.links.value).slice(0, 32))) {
         const node = state.nodeMap.get(id);
+        const pending = Object.entries(rows).find(([,r]) => {
+          try { return waiting(r) && importMeta(r)?.id === id; } catch { return false; }
+        });
         const chip = doc.createElement('button');
-        chip.textContent = '↗ ' + (node?.title || '找不到 ' + id);
-        chip.disabled = !node;
+        chip.textContent = '↗ ' + (node?.title || (pending ? pending[1].title + '（備選）' : '找不到 ' + id));
+        chip.disabled = !node && !pending;
         chip.title = id;
         chip.onclick = () => {
           ui.related.hidden = false;
           ui.related.open = true;
-          ui.related.querySelector('summary').textContent = node.title;
-          ui.related.querySelector('div').textContent = node.content;
+          ui.related.querySelector('summary').textContent = node?.title || pending[1].title;
+          ui.related.querySelector('div').textContent = node?.content ?? pending[1].content;
         };
         ui.relations.append(chip);
       }
@@ -117,7 +125,7 @@ export function bindInbox({
             (ui.status.value === 'pending' ? waiting(r) : r.status === ui.status.value) &&
             (!ui.source.value || ui.source.value === r.provider) &&
             (!ui.kind.value || ui.kind.value === r.type) &&
-            (r.title + ' ' + r.content).toLowerCase().includes(q),
+            (r.title + ' ' + r.content + ' ' + (r.importMeta || '')).toLowerCase().includes(q),
         )
         .sort((a, b) => b[1].updatedAt - a[1].updatedAt);
       for (const [id, r] of items) {
@@ -132,11 +140,41 @@ export function bindInbox({
         item.onclick = () => {
           if (discard()) show(id);
         };
-        ui.list.append(item);
+        if (batchMode && waiting(r)) {
+          const row = doc.createElement('div');
+          row.className = 'candidate-batch-row';
+          const check = doc.createElement('input');
+          check.type = 'checkbox';
+          check.checked = batch.has(id);
+          check.setAttribute('aria-label', '勾選 ' + r.title);
+          check.onchange = () => {
+            if (check.checked) batch.add(id); else batch.delete(id);
+            batchControls();
+          };
+          row.append(check, item);
+          ui.list.append(row);
+        } else ui.list.append(item);
       }
       if (!items.length) ui.list.textContent = '沒有符合的備選卡片';
+      batchControls();
       return items;
     }
+    function batchControls() {
+      ui.batchToggle.textContent = batchMode ? '取消批次' : '批次';
+      ui.batchAll.hidden = ui.batchAccept.hidden = !batchMode;
+      ui.batchAccept.textContent = '收錄所選 ' + batch.size;
+      ui.batchAccept.disabled = !batch.size || busy;
+    }
+    ui.batchToggle.onclick = () => {
+      if (busy) return;
+      batchMode = !batchMode;
+      batch.clear();
+      list();
+    };
+    ui.batchAll.onclick = () => {
+      for (const [id, row] of list()) if (waiting(row)) batch.add(id);
+      list();
+    };
     function show(id) {
       selected = id;
       current = id && Object.hasOwn(rows, id) ? rows[id] : null;
@@ -164,6 +202,10 @@ export function bindInbox({
             .filter(Boolean)
             .join(' · ')
         : '新增手動備選';
+      let source;
+      try { source = importMeta(r); } catch { tell('匯入屬性異常，請勿收錄。'); }
+      ui.importInfo.hidden = !source;
+      ui.importInfo.textContent = source ? '原始 ID：' + source.id + (source.createdAt ? ' · ' + source.createdAt : '') : '';
       for (const [key, v] of Object.entries({
         title: r.title,
         body: r.content,
@@ -208,6 +250,7 @@ export function bindInbox({
     }
     function update(next, count) {
       rows = next;
+      for (const id of batch) if (!rows[id] || !waiting(rows[id])) batch.delete(id);
       cloudCount.textContent = count;
       if (!panel.open || !editor.active || !active()) return;
       refreshList();
@@ -225,7 +268,7 @@ export function bindInbox({
       rows = {};
       show(null);
       ui.new.disabled = true;
-      if (!active()) return tell('AI 備選需要 Firebase 卡片庫。你仍可使用匯入整編。');
+      if (!active()) return tell('備選庫需要 Firebase 卡片庫。未登入時可在匯入檔案頁離線預檢。');
       tell('讀取備選卡片中…');
       try {
         const snap = await getFirebaseDatabase().ref('aiCandidates').once('value');
@@ -236,8 +279,12 @@ export function bindInbox({
         if (ticket === request) ui.new.disabled = false;
       }
     }
-    function enter() {
+    function enter({ afterImport = false } = {}) {
       if (!panel.open || editor.active || frame.inert || !editor.enter()) return;
+      if (afterImport) {
+        ui.status.value = 'pending';
+        ui.query.value = ui.kind.value = ui.source.value = '';
+      }
       doc.getElementById('ai-targets').replaceChildren(...state.nodes.map((n) => new Option(n.title, n.id)));
       refresh();
     }
@@ -247,6 +294,8 @@ export function bindInbox({
       if (!discard()) return false;
       ++request;
       dirty = false;
+      batch.clear();
+      batchMode = false;
       selected = current = null;
       editor.leave();
       return true;
@@ -317,6 +366,7 @@ export function bindInbox({
       ui.preview.textContent = ui.body.hidden ? '編輯' : '預覽';
       if (ui.body.hidden) {
         ui.rendered.innerHTML = renderMarkdown(ui.body.value);
+        editor.bindImages?.(ui.rendered, resolveAttachment);
         for (const a of ui.rendered.querySelectorAll('a')) {
           a.target = '_blank';
           a.rel = 'noopener noreferrer';
@@ -362,14 +412,15 @@ export function bindInbox({
           const target =
             locked && (!p.merge || !state.nodeMap.has(p.id))
               ? { key: p.key, id: p.id, before: null }
-              : targetFor(state.nodeMap, locked ? p.id : ui.merge.value.trim());
+              : targetFor(state.nodeMap, locked ? p.id : ui.merge.value.trim(), new Date(), draft);
           if (!locked) {
             const missing = values(draft.suggestedLinks).filter((id) => !state.nodeMap.has(id));
-            if (missing.length) throw Error('請修正不存在的連結 ' + missing.join('、'));
+            if (missing.length && !importMeta(draft)) throw Error('請修正不存在的連結 ' + missing.join('、'));
             const prompt = target.before
               ? '將正文附加到「' + state.nodeMap.get(target.id).title + '」，保留原卡標題與類型？'
               : '將「' + draft.title + '」收錄為正式卡片？';
-            if (!confirm((ui.duplicates.textContent && !target.before ? '已有同名卡片。' : '') + prompt)) {
+            if (!confirm((ui.duplicates.textContent && !target.before ? '已有同名卡片。' : '') + prompt +
+              (missing.length ? ' 尚未收錄的來源連結會保留原始 ID。' : ''))) {
               tell('');
               return;
             }
@@ -406,6 +457,47 @@ export function bindInbox({
         frame.inert = false;
       }
     }
+
+    ui.batchAccept.onclick = async () => {
+      if (!editor.active || !panel.open || busy || frame.inert || !batch.size) return;
+      if (dirty) return tell('請先儲存或放棄目前編修，再批次收錄。');
+      if (!active() || session.syncBusy || session.syncSuspended || session.recoveryBusy || pendingCardSaves.size)
+        return tell('請先完成正式卡片儲存並確認雲端已載入。');
+      const chosen = [...batch].map(id => [id, rows[id]]).filter(([,r]) => r && waiting(r));
+      if (!chosen.length || !confirm('確定收錄勾選的 ' + chosen.length + ' 張備選卡？同 ID 衝突及未解析的 AI 連結將略過，已匯入的原始連結會保留；不會自動合併。')) return;
+      const db = getFirebaseDatabase(), user = session.authController.user;
+      const nodes = new Map(state.nodeMap);
+      const failed = [];
+      let done = 0;
+      busy = true;
+      frame.inert = true;
+      try {
+        if ((await db.ref(path + '/cards').once('value')).val() != null) throw Error('舊版巢狀卡片庫不支援直接收錄。');
+        for (const [id, expected] of chosen) {
+          if (session.authController?.user?.uid !== user.uid) throw Error('帳戶已變更');
+          tell('正在收錄 ' + (done + failed.length + 1) + ' / ' + chosen.length + '…');
+          try {
+            const locked = expected.status === 'promoting';
+            const draft = locked ? expected : editDraft(expected, expected, user);
+            const p = expected.promotion;
+            if (locked && p.merge) throw Error('合併中的卡片請單張繼續');
+            const target = locked ? {key:p.key, id:p.id, before:null} : targetFor(nodes, '', new Date(), draft);
+            if (!importMeta(draft) && values(draft.suggestedLinks).some(k => !nodes.has(k)))
+              throw Error('包含未解析連結');
+            const official = await promote({db, path, candidateId:id, expected, draft, target});
+            nodes.set(official, {id:official, firebaseKey:target.key});
+            batch.delete(id);
+            done++;
+          } catch(e) { failed.push(expected.title + '：' + e.message); }
+        }
+        if (done) await loadFirebaseCards({skipList:true});
+        await readRows();
+        ui.status.value = 'pending';
+        show(list()[0]?.[0] ?? null);
+        tell('已收錄 ' + done + ' 張，未完成 ' + failed.length + ' 張。' + failed.slice(0, 3).join('；'));
+      } catch(e) { error(e); }
+      finally { busy = false; frame.inert = false; batchControls(); }
+    };
     async function readRows() {
       receive(await getFirebaseDatabase().ref('aiCandidates').once('value'));
     }

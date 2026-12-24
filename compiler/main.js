@@ -11,14 +11,15 @@ import {
 } from './media.js?v=1.8.40';
 import { restoreRelations, references } from './relations.js';
 import { collect, compile } from './import.js';
+import { bindImages } from '../assets/js/ui/attachments.js';
 import { createMarkdownRenderer } from '../assets/js/ui/markdown-renderer.js';
 import { normalizeTitle } from '../assets/js/core/card-index.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
 import { progress, types } from './progress.js';
 import { suggest } from './suggestions.js';
-import { applyReceipt, inPool, move, poolOf, pools, undoReceipt } from './pools.js';
+import { inPool, move, poolOf, pools, undoReceipt } from './pools.js';
 import { unpack, pack } from '../assets/js/exchange/archive.js';
-// AI submissions stay outside the local import pools, progress and ZIP exports.
+// The local workspace only prepares and repairs files; the cloud inbox is the review library.
 const frame = window.frameElement;
 let reviewing = false;
 let candidate,
@@ -27,7 +28,6 @@ let inputs = new Map();
 let pool = 'edit',
   busy = false;
 const editable = () => pool === 'edit' || pool === 'hold';
-const queued = () => inPool(workspace.cards, 'queue');
 function setPool(next, c) {
   pool = next;
   $('#search').value = '';
@@ -58,19 +58,19 @@ function controls() {
     b.setAttribute('aria-pressed', String(key === pool));
     (key === 'done' ? $('#history') : tabs).append(b);
   }
-  $('#sendPanel').hidden = pool !== 'queue';
-  $('#send').disabled = !queued().length || !window.frameElement?.submitCards;
+  $('#sendPanel').hidden = pool === 'done' || pool === 'trash';
+  $('#send').disabled = !workspace.cards.some(c => ['edit','hold','queue'].includes(poolOf(c))) || !frame?.submitCards;
   $('#scope').textContent = window.frameElement?.submitCards
-    ? '全部 ' + queued().length + ' 張，不受篩選影響。確認後才寫入。'
-    : '請保存進度，由卡片地圖的「備選 → 匯入整編」開啟並繼續整編。';
+    ? '所有尚未送出的卡片，不受篩選影響。確認後存入雲端備選，不會加入大地圖。'
+    : '請保存進度，由卡片地圖的「備選 → 匯入檔案」開啟並繼續整編。';
 }
 function actions(c) {
   const row = $('#actions');
   row.replaceChildren();
   for (const [next, text] of Object.entries({
-    edit: '退回編輯池',
+    edit: '退回預檢',
     hold: '放入暫存區',
-    queue: '放入待匯入區',
+    queue: '放入待送出',
     trash: '刪除',
   })) {
     if (next === pool || (!editable() && next !== 'edit')) continue;
@@ -190,7 +190,7 @@ function select(c) {
     : '從原始資料開始整編';
   $('#empty p').textContent = workspace.cards.length
     ? '切換分區、調整篩選，或從編輯池移入卡片。'
-    : '載入 Markdown、資料夾或 ZIP，整編完成後放入待匯入區。';
+    : '載入 Markdown、資料夾或 ZIP，預檢後送入雲端備選庫。';
   if (!c) return;
   actions(c);
   mode(!editable());
@@ -221,6 +221,7 @@ $('#title').oninput = (e) => {
 async function load(e) {
   if (busy || reviewing) return;
   busy = true;
+  let loaded = false;
   document.body.inert = true;
   try {
     const files = Array.from(e.target.files);
@@ -256,6 +257,7 @@ async function load(e) {
     }
     if (workspace.cards.length && !confirm('從原始檔重新建立工作副本？目前整編修改將被取代。')) return;
     replaceWork(result, next);
+    loaded = true;
     status(
       workspace.cards.length +
         ' 張卡片 · 排除垃圾桶 ' +
@@ -273,6 +275,7 @@ async function load(e) {
     e.target.value = '';
     $('#files').disabled = $('#folder').disabled = false;
   }
+  if (loaded && frame?.submitCards) await sendToCandidates();
 }
 $('#files').onchange = $('#folder').onchange = load;
 const history = new WeakMap();
@@ -382,8 +385,9 @@ $('#issues').onchange = filter;
 $('#save').onclick = async () => {
   if (!workspace.cards.length) return;
   try {
-    if ((await progress()) && !confirm('覆蓋上次保存在此瀏覽器的工作副本？')) return;
-    await progress({ workspace, inputs, id: active?.id, pool });
+    const key = recoveryKey() || 'latest';
+    if ((await progress(null, key)) && !confirm('覆蓋上次保存在此瀏覽器的工作副本？')) return;
+    await progress({ workspace, inputs, id: active?.id, pool }, key);
     status('已保存至本機 ' + new Date().toLocaleTimeString());
   } catch (e) {
     status('保存失敗 ' + e.message);
@@ -406,7 +410,8 @@ $('#resume').onclick = async () => {
   if (busy || reviewing) return;
   busy = true;
   try {
-    const saved = await progress();
+    const key = recoveryKey();
+    const saved = (key ? await progress(null, key) : null) || await progress();
     if (!saved) return status('本機尚無進度');
     if (!workspace.cards.length || confirm('以本機進度取代目前工作副本？'))
       replaceWork(saved.workspace, saved.inputs, saved.id, saved.pool);
@@ -500,45 +505,78 @@ if (window.frameElement?.submitCards) {
     status('已撤銷匯入，該批本機卡片已退回待匯入區。');
   };
 }
-$('#send').onclick = async () => {
-  const cards = queued();
-  if (reviewing || !cards.length || busy || pool !== 'queue') return;
-  if (!frame?.submitCards) return;
+const recoveryKey = () => frame?.importScope?.() ? 'candidate-recovery:' + frame.importScope() : null;
+async function saveRecovery(key, remove = false) {
+  if (!key) return;
+  await progress({workspace, inputs, id: active?.id, pool}, key, remove);
+}
+async function sendToCandidates() {
+  const cards = workspace.cards.filter(c => ['edit','hold','queue'].includes(poolOf(c)));
+  if (reviewing || !cards.length || busy || !frame?.submitCards) return;
+  const key = recoveryKey();
   busy = true;
   document.body.inert = true;
+  let complete = false;
   try {
-    status('正在檢查 ' + cards.length + ' 張卡片及圖片…');
-    const problems = cards.filter((c) => issues(c).length);
-    if (problems.length && !confirm(problems.length + ' 張卡片有異常，仍要繼續預檢？'))
-      return status('已取消，卡片仍留在待匯入區。');
-    if (
-      workspace.unknown?.length &&
-      !confirm(
-        '部分 All-Data.json 未解析。請核對垃圾桶、群組、連線和圖片，確認待匯入區沒有已刪除卡片。繼續預檢？',
-      )
-    )
-      return status('已取消，未匯入');
-    const files = await pack(prepared(structuredClone(cards)), reader(workspace));
+    status('預檢 ' + cards.length + ' 張卡片及圖片…');
+    if (workspace.unknown?.length && !confirm('部分 All-Data.json 未解析，請確認群組、連線及垃圾桶資料。繼續送入備選？')) return;
+    // Missing or ambiguous attachments never block unrelated valid cards.
+    const valid = [], failures = [];
+    for (const c of cards) {
+      const errors = mediaIssues(workspace, c).filter(message => !/ https?:\/\//i.test(message));
+      if (errors.length) {
+        failures.push(c.title + '：' + errors.join('、'));
+        continue;
+      }
+      valid.push(c);
+    }
+    if (!valid.length) return status('沒有可送出的卡片。' + failures.slice(0, 3).join('；'));
+    let preparedCards = prepared(structuredClone(valid));
+    let files;
+    try {
+      files = await pack(preparedCards, reader(workspace));
+    } catch {
+      // Isolate any other invalid file; preserve the original work copy.
+      const good = [];
+      for (const c of preparedCards) {
+        try { await pack([c], reader(workspace)); good.push(c); }
+        catch (e) { failures.push(c.title + '：' + e.message); }
+      }
+      if (!good.length) return status(failures.slice(0, 3).join('；'));
+      preparedCards = good;
+      files = await pack(good, reader(workspace));
+    }
+    // Persist the complete work copy before attempting network writes.
+    await saveRecovery(key);
     const result = await frame.submitCards(files, status);
-    if (!result) return status('未完成匯入，卡片仍留在待匯入區。');
-    applyReceipt(workspace.cards, result);
-    setPool('queue');
-    status(
-      '新增 ' +
-        result.added.length +
-        ' 張，已存在 ' +
-        result.duplicates.length +
-        ' 張，衝突 ' +
-        result.skipped.length +
-        ' 張。衝突卡片留在待匯入區。',
-    );
+    if (!result) return status('未送出，原始卡片保留在本機。');
+    const done = new Set([...result.added, ...result.duplicates]);
+    const skipped = new Set(result.skipped);
+    for (const c of cards) {
+      if (done.has(c.id)) move([c], 'done');
+      else { move([c], 'edit'); if (skipped.has(c.id)) c.importConflict = true; }
+    }
+    failures.push(...result.errors);
+    const message = '已送入備選 ' + result.added.length + ' 張，原已存在 ' + result.duplicates.length +
+      ' 張，待處理 ' + (cards.length - done.size) + ' 張。' + (failures.length ? failures.slice(0, 3).join('；') : '');
+    if (cards.every(c => done.has(c.id))) {
+      await saveRecovery(key, true);
+      replaceWork({cards: [], assets: new Map()}, new Map());
+      complete = true;
+    } else {
+      setPool('edit');
+      await saveRecovery(key);
+    }
+    status(message);
   } catch (error) {
-    status('未完成匯入：' + error.message);
+    status('未完成送出：' + error.message + '。原始卡片仍保留在本機，可再試。');
   } finally {
     busy = false;
     document.body.inert = false;
   }
-};
+  if (complete) review?.enter({ afterImport: true });
+}
+$('#send').onclick = sendToCandidates;
 refresh();
 
 // Both sources use #title, #body, #preview and the same undo/redo commands.
@@ -554,6 +592,9 @@ const review = frame?.connectInbox?.({
     $('#body').placeholder = '貼入 Markdown 正文。第一行的 # 標題會自動帶入標題欄。';
     $('#tools').hidden = false;
     return true;
+  },
+  bindImages(root, resolve) {
+    bindImages(root, resolve);
   },
   reset(body) {
     candidate = { body };

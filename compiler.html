@@ -7,26 +7,26 @@
     content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'none'; img-src data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
   />
   <title>備選 · 匯入整編</title>
-  <link rel="stylesheet" href="compiler/style.css?v=2.0.2" />
-  <link rel="stylesheet" href="assets/css/attachments.css?v=2.0.2" />
+  <link rel="stylesheet" href="compiler/style.css?v=2.1.0" />
+  <link rel="stylesheet" href="assets/css/attachments.css?v=2.1.0" />
   <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.0.2" />
+  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.1.0" />
   <header>
     <strong>備選</strong>
     <div id="sources" role="group" aria-label="備選來源" hidden>
-      <button id="cloudTab" aria-pressed="false">AI 備選 <span></span></button>
-      <button id="importTab" aria-pressed="true">匯入整編</button>
+      <button id="cloudTab" aria-pressed="false">備選庫 <span></span></button>
+      <button id="importTab" aria-pressed="true">匯入檔案</button>
     </div>
-    <small id="localVersion">本機整編 · v2.0.2</small>
+    <small id="localVersion">本機整編 · v2.1.0</small>
     <div class="cloud-tools" data-cloud>
-      <button data-id="new">＋ 貼入草稿</button>
+      <button data-id="new">＋ 新卡片</button>
       <button data-id="refresh">重新整理</button>
     </div>
     <div class="file-actions">
       <label>載入檔案<input id="files" hidden type="file" multiple /></label>
       <label>載入資料夾<input id="folder" hidden type="file" webkitdirectory multiple /></label>
-      <button id="save">保存進度</button><button id="resume">繼續整編</button
+      <button id="save">本機備份</button><button id="resume">還原本機備份</button
       ><button id="reset">新工作區</button>
     </div>
     <button id="closeStudio" hidden>返回卡片地圖</button>
@@ -46,12 +46,17 @@
       </select>
       <select data-id="source" aria-label="來源"></select>
       <select data-id="kind" aria-label="篩選類型"></select>
+      <div class="batch-tools">
+        <button data-id="batchToggle">批次</button>
+        <button data-id="batchAll" hidden>勾選目前列表</button>
+        <button data-id="batchAccept" class="primary" hidden>收錄所選</button>
+      </div>
       <div data-id="list"></div>
     </aside>
     <aside data-local>
       <div id="history"></div>
       <div id="sendPanel" hidden>
-        <button id="send">整批匯入 Firebase</button>
+        <button id="send">整批送入備選庫</button>
         <small id="scope"></small>
       </div>
       <h2>篩選卡片</h2>
@@ -71,11 +76,11 @@
     <article>
       <section data-cloud data-id="empty" hidden>
         <h1>目前沒有符合條件的備選卡</h1>
-        <p>可貼入聊天室草稿，或切換到「匯入整編」載入檔案。</p>
+        <p>可新增卡片、匯入檔案，或接收 AI 投稿。</p>
       </section>
       <section data-local id="empty">
         <h1>從原始資料開始整編</h1>
-        <p>選取 Markdown 卡片，或載入整個匯出資料夾。<br />編輯只會套用到本機工作副本。</p>
+        <p>選取 Markdown 卡片，或載入整個匯出資料夾。<br />檔案預檢後可送入雲端備選庫。</p>
       </section>
       <section id="editor" hidden>
         <div data-id="byline" data-cloud></div>
@@ -111,12 +116,13 @@
     <aside data-cloud>
       <div data-id="properties" hidden>
         <h2>卡片屬性</h2>
+        <div data-id="importInfo" hidden></div>
         <select data-id="type" aria-label="卡片類型"></select>
         <input data-id="domain" maxlength="80" placeholder="領域" aria-label="領域" />
         <input data-id="groups" placeholder="群組，使用逗號分隔" aria-label="群組" />
         <input data-id="model" maxlength="100" placeholder="來源模型" aria-label="來源模型" />
         <h2>建議連結</h2>
-        <input data-id="links" placeholder="正式卡片 ID，以逗號分隔" aria-label="建議連結" />
+        <input data-id="links" placeholder="卡片 ID，以逗號分隔" aria-label="建議連結" />
         <div data-id="relations"></div>
         <details data-id="related" hidden>
           <summary></summary>
@@ -132,5 +138,5 @@
     </aside>
   </main>
   <footer data-id="message" role="status">尚未載入資料</footer>
-  <script type="module" src="compiler/main.js?v=2.0.2"></script>
+  <script type="module" src="compiler/main.js?v=2.1.0"></script>
 </html>

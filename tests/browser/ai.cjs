@@ -26,6 +26,10 @@ module.exports = async (page) => {
   await item('body').waitFor();
   assert.equal(await studio.locator('#cloudTab').getAttribute('aria-pressed'), 'true');
   await studio.locator('#importTab').click();
+  await page.evaluate(() => {
+    const original = window.confirm;
+    window.confirm = message => message.includes('存入雲端備選庫') ? (window.confirm = original, false) : original(message);
+  });
   await studio
     .locator('#files')
     .setInputFiles({
@@ -33,6 +37,7 @@ module.exports = async (page) => {
       mimeType: 'text/markdown',
       buffer: Buffer.from('# Local draft\n\nLocal content'),
     });
+  await studio.locator('footer').filter({hasText:'未送出'}).waitFor();
   await studio.locator('#title').waitFor();
   await studio.locator('#body').fill('local work');
   await studio.locator('#cloudTab').click();
