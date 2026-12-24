@@ -384,3 +384,34 @@ body.embedded #cloudPools {flex-shrink:0}
   #cloudPools .history-pools {border-left:0;padding-left:0}
   #cloudPools button {font-size:12px;padding:3px 4px;min-width:0;text-align:center}
 }
+
+/* AI relationship review: one decision per suggestion, with a readable reason. */
+[data-id='relationSummary'] {margin:0 0 8px; line-height:1.5}
+.relation-list {display:grid; gap:9px}
+.relation-item {
+  display:grid;gap:6px;min-width:0;padding:9px;
+  background:#ffffff05;border:1px solid var(--edge);border-radius:8px;
+}
+.relation-top {display:flex;align-items:center;gap:6px;min-width:0}
+.relation-top .relation-check {width:16px;height:16px;flex:none;margin:0;accent-color:#a1caff;cursor:pointer}
+[data-id='relations'] .relation-card {
+  margin:0;flex:1;min-width:0;padding:3px 5px;text-align:left;
+  border-color:transparent;background:transparent;font-weight:600;white-space:normal;overflow-wrap:anywhere
+}
+[data-id='relations'] .relation-card:enabled:hover {background:#70acff20}
+[data-id='relations'] .relation-remove {flex:none;margin:0;padding:0 5px;font-size:18px;line-height:24px;color:var(--muted)}
+.relation-item .relation-reason {
+  margin:0;resize:vertical;padding:6px;font:12px/1.6 system-ui,sans-serif;
+  min-height:46px;overflow-wrap:anywhere;color:#c4d3ee
+}
+.relation-item p.relation-reason {min-height:0;padding:2px}
+.relation-item .relation-mode {font-size:12px;margin:0;padding:4px 6px}
+.relation-item .relation-mode:disabled {opacity:.6}
+.relation-add {display:flex;gap:6px;margin-top:10px;align-items:center}
+.relation-add input {flex:1;min-width:0;margin:0;font-size:12px}
+.relation-add button {flex:none;padding:6px 10px}
+.relation-item:has(.relation-check:checked) {border-color:#70acff66}
+#preview h2, #preview h3 {color:#d3e2fa;letter-spacing:0;font-size:1.05em}
+.relation-item .relation-reason[aria-invalid='true'] {border-color:#ffa991}
+[data-id='related'] {margin:8px 0; padding:8px; border:1px solid var(--edge); border-radius:8px; background:#0d1627}
+[data-id='related'] div {max-height:220px;overflow:auto;margin-top:6px;font-size:13px}

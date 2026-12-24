@@ -55,7 +55,7 @@ async function run() {
           },
         },
         cards_trash: {},
-        aiCandidates: {idea:{title:"知識與工具",content:"範例正文。", type:"判斷卡",provider:"Gemini",authorUid:"b",revision:1,status:"pending",createdAt:1234567890000,updatedAt:1234567890000,suggestedLinks:["alpha"],suggestedGroups:["理論/技術哲學"]}},
+        aiCandidates: {idea:{title:"知識與工具",content:"範例正文。", type:"判斷卡",provider:"Gemini",authorUid:"b",revision:1,status:"pending",createdAt:1234567890000,updatedAt:1234567890000,suggestedLinks:["alpha","beta"],suggestedRelations:[{id:"alpha",reason:"概念上的支持"},{id:"beta",reason:"提供另一種方法"}],suggestedGroups:["理論/技術哲學"]}},
         attachments: {},
       };
       window.writes = [];

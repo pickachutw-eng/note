@@ -16,9 +16,9 @@ import { bindImages } from '../assets/js/ui/attachments.js';
 import { createMarkdownRenderer } from '../assets/js/ui/markdown-renderer.js';
 import { normalizeTitle } from '../assets/js/core/card-index.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
-import { progress, types, autoProgress } from './progress.js?v=2.2.0';
+import { progress, types, autoProgress } from './progress.js?v=2.2.1';
 import { suggest } from './suggestions.js';
-import { inPool, move, poolOf, pools, undoReceipt, applyReceipt, queued, restoreLocal } from './pools.js?v=2.2.0';
+import { inPool, move, poolOf, pools, undoReceipt, applyReceipt, queued, restoreLocal } from './pools.js?v=2.2.1';
 import { unpack, pack } from '../assets/js/exchange/archive.js';
 // The local workspace only prepares and repairs files; the cloud inbox is the review library.
 const frame = window.frameElement;

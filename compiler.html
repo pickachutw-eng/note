@@ -8,11 +8,11 @@
   />
   <link rel="stylesheet" href="assets/css/group-picker.css" />
   <title>卡片庫 · 匯入整編</title>
-  <link rel="stylesheet" href="compiler/style.css?v=2.2.0" />
-  <link rel="stylesheet" href="assets/css/attachments.css?v=2.2.0" />
+  <link rel="stylesheet" href="compiler/style.css?v=2.2.1" />
+  <link rel="stylesheet" href="assets/css/attachments.css?v=2.2.1" />
   <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.2.0" />
+  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.2.1" />
   <header>
     <strong>卡片庫</strong>
     <div id="sources" hidden>
@@ -21,7 +21,7 @@
       <button id="importTab" hidden>匯入檔案</button>
       <button id="folderTab" hidden>匯入資料夾</button>
     </div>
-    <small id="localVersion">本機整編 · v2.2.0</small>
+    <small id="localVersion">本機整編 · v2.2.1</small>
     <div class="cloud-tools" data-cloud>
       <button data-id="new">＋ 新卡片</button>
       <button data-id="refresh">重新整理</button>
@@ -110,7 +110,7 @@
         </div>
         <div data-id="mapView" data-cloud hidden>
           <svg viewBox="0 0 620 270" role="img" aria-label="備選卡與大地圖的建議連線"></svg>
-          <small>金色為備選位置或合併目標，藍色為建議連結。預覽不會移動正式卡。</small>
+          <small>藍色為已採納連線，灰色虛線為尚未採納的建議。預覽不會移動正式卡。</small>
         </div>
         <textarea id="body" data-id="body" aria-label="正文"></textarea>
         <div id="preview" data-id="rendered" hidden></div>
@@ -144,13 +144,18 @@
         <div data-id="importInfo" hidden></div>
         <select data-id="type" aria-label="卡片類型"></select>
         <input data-id="model" maxlength="100" placeholder="來源模型" aria-label="來源模型" />
-        <h2>建議連結</h2>
-        <input data-id="links" placeholder="卡片 ID，以逗號分隔" aria-label="建議連結" />
-        <div data-id="relations"></div>
+        <h2 data-id="relationHeading">建議關聯</h2>
+        <small data-id="relationSummary"></small>
         <details data-id="related" hidden>
           <summary></summary>
           <div></div>
         </details>
+        <div data-id="relations" class="relation-list"></div>
+        <div data-id="relationAdd" class="relation-add">
+          <input data-id="links" list="relation-targets" placeholder="卡片 ID 或完整標題" aria-label="新增關聯卡片" />
+          <datalist id="relation-targets"></datalist>
+          <button data-id="addLink" aria-label="新增關聯">＋</button>
+        </div>
       </div>
     </aside>
     <aside data-local>
@@ -161,5 +166,5 @@
     </aside>
   </main>
   <footer data-id="message" role="status">尚未載入資料</footer>
-  <script type="module" src="compiler/main.js?v=2.2.0"></script>
+  <script type="module" src="compiler/main.js?v=2.2.1"></script>
 </html>

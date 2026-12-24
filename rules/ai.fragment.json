@@ -17,7 +17,7 @@
       "updatedAt"
     ],
     "$id": {
-      ".write": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString() && newData.exists() && newData.child('authorUid').val() == auth.uid && newData.child('provider').val() == root.child('aiClients').child(auth.uid).val() && newData.child('status').val() == 'pending' && !newData.hasChild('promotion') && !newData.hasChild('reviewed') && !newData.hasChild('pool') && ((!data.exists() && newData.child('revision').val() == 1) || (data.child('authorUid').val() == auth.uid && data.child('status').val() == 'pending' && !data.hasChild('reviewed') && !data.hasChild('pool') && data.child('createdAt').val() == newData.child('createdAt').val() && newData.child('revision').val() == data.child('revision').val() + 1)))",
+      ".write": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString() && newData.exists() && newData.child('authorUid').val() == auth.uid && newData.child('provider').val() == root.child('aiClients').child(auth.uid).val() && newData.child('status').val() == 'pending' && !newData.hasChild('promotion') && !newData.hasChild('reviewed') && !newData.hasChild('pool') && !newData.hasChild('relationReview') && ((!data.exists() && newData.child('revision').val() == 1) || (data.child('authorUid').val() == auth.uid && data.child('status').val() == 'pending' && !data.hasChild('reviewed') && !data.hasChild('pool') && data.child('createdAt').val() == newData.child('createdAt').val() && newData.child('revision').val() == data.child('revision').val() + 1)))",
       ".validate": "newData.hasChildren(['title','content','type','authorUid','provider','status','createdAt','updatedAt','revision'])",
       "title": {
         ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 200"
@@ -76,11 +76,47 @@
       "importMeta": {
         ".validate": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true && newData.isString() && newData.val().length <= 100000"
       },
-      "$other": {
-        ".validate": false
-      },
       "pool": {
         ".validate": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true && newData.val() == 'candidate'"
+      },
+      "suggestedRelations": {
+        ".validate": "newData.hasChildren()",
+        "$i": {
+          ".validate": "$i.matches(/^(0|[1-9]|[12][0-9]|3[01])$/) && newData.hasChildren(['id','reason'])",
+          "id": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 180"
+          },
+          "reason": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "relationReview": {
+        ".validate": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true && newData.hasChildren()",
+        "$i": {
+          ".validate": "$i.matches(/^(0|[1-9]|[12][0-9]|3[01])$/) && newData.hasChildren(['id','mode']) && (newData.child('mode').val() != 'body' || newData.hasChild('reason'))",
+          "id": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 180"
+          },
+          "mode": {
+            ".validate": "newData.val().matches(/^(none|link|body)$/)"
+          },
+          "reason": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+          },
+          "title": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 200"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "$other": {
+        ".validate": false
       }
     }
   },
