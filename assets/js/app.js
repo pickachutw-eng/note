@@ -266,6 +266,7 @@ const { initIntegratedAuth } = createAuthGate({
   startInbox,
   session,
   pendingCardSaves,
+  refreshSaveStatus,
   initMetadataSync,
   loadFirebaseCards,
 });

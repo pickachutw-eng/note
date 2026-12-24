@@ -148,6 +148,42 @@ async function run() {
     await page.goto('http://localhost/index.html');
     await page.locator('#cardListResults tbody tr').last().click();
     const beta = page.locator('[data-editor-id="detailContentPreview"]').first();
+    const warning = page.locator('#cardSaveStatus');
+    assert.equal(await warning.isHidden(), true);
+    const tab = page.locator('#cardWindowDock .card-window-dock-item');
+    await tab.waitFor();
+    const search = page.locator('#topbarSearchBtn');
+    const input = page.locator('#topbarSearchInput');
+    for (const width of [1280, 768, 375, 320]) {
+      await page.setViewportSize({ width, height: 720 });
+      const items = [tab, page.locator('#aiInbox'), search, page.locator('#openSettingsBtn')];
+      let edge = 0;
+      for (const item of items) {
+        const box = await item.boundingBox();
+        assert.ok(box.width > 0 && box.x >= edge && box.y > 660 && box.x + box.width <= width);
+        edge = box.x + box.width;
+      }
+      assert.ok((await page.locator('#graphSvg').boundingBox()).y < 20);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await tab.click();
+    await beta.waitFor({ state: 'hidden' });
+    await tab.click();
+    await beta.waitFor();
+    assert.equal(await input.isHidden(), true);
+    await search.click();
+    assert.ok(await input.evaluate(el => document.activeElement === el));
+    await input.press('Escape');
+    assert.equal(await input.isHidden(), true);
+    await search.click();
+    await input.fill('example.org');
+    await input.press('Enter');
+    await page.locator('#searchModalResults .search-result-item').waitFor();
+    await page.locator('#closeSearchModalBtn').click();
+    await search.click();
+    await page.locator('#mapSearchForm [type=reset]').click();
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await input.isHidden(), true);
     const links = beta.locator('a');
     assert.equal(await links.count(), 2);
     assert.equal(await links.last().getAttribute('href'), 'https://example.org/file.md');
@@ -165,6 +201,13 @@ async function run() {
     const editor = page.locator('[data-editor-id="detailContentPreview"]').first();
     await editor.click();
     await page.keyboard.press('Control+a');
+    await page.evaluate(() => {
+      window.saveWarnings = [];
+      const status = document.getElementById('cardSaveStatus');
+      new MutationObserver(() => {
+        if (!status.hidden) window.saveWarnings.push(status.textContent);
+      }).observe(status, { attributes: true, childList: true });
+    });
     await page.keyboard.type('changed');
     await page.keyboard.type(' https://example.org/test_a ');
     assert.equal(await editor.locator('a').getAttribute('href'), 'https://example.org/test_a');
@@ -176,9 +219,13 @@ async function run() {
       await page.evaluate(() => window.writes[0].rawContent),
       /changed https:\/\/example.org\/test_a/,
     );
-    await page.evaluate(() => document.getElementById('openDraftsBtn').click());
+    assert.deepEqual(await page.evaluate(() => window.saveWarnings), []);
+    await page.locator('#openSettingsBtn').click();
+    await page.locator('[data-settings-tab="recovery"]').click();
+    await page.locator('#openDraftsBtn').click();
     const close = page.locator('#cardRecoveryDialog[open] [data-recovery-close]');
     await close.click();
+    await page.locator('#closeSettingsBtn').click();
     await page.locator('[data-editor-id="deleteCardBtn"]').evaluate((el) => el.click());
     await page.waitForFunction(() => window.writes.length === 2);
     await page.evaluate(() => document.getElementById('openTrashBtn').click());
@@ -194,6 +241,18 @@ async function run() {
     await page.locator('#folderInput').setInputFiles(fixture);
     await page.waitForFunction(() => document.querySelectorAll('g.node').length === 1);
     assert.equal(await page.evaluate(() => window.writes.length), 3);
+    await page.evaluate(async () => {
+      const { FIREBASE_CONFIG, FIREBASE_CARDS_PATH } = await import('/assets/js/config.js');
+      const prefix = 'cardMapDraft:v1:' + FIREBASE_CONFIG.databaseURL + '/' + FIREBASE_CARDS_PATH + ':uid:';
+      localStorage.setItem(prefix + 'test:alpha', JSON.stringify(window.writes[0]));
+      localStorage.setItem(prefix + 'other:beta', JSON.stringify({id: 'beta'}));
+    });
+    await page.reload();
+    await page.locator('#closeCardListModalBtn').click();
+    assert.equal(await warning.innerText(), '本機草稿待確認（1）');
+    await warning.click();
+    await page.locator('#cardRecoveryDialog[open] [data-recovery-title]').waitFor();
+    await close.click();
     assert.deepEqual(errors, []);
     console.log('Offline Chromium integration passed', browser.version());
   } finally {

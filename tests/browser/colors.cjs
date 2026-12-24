@@ -65,7 +65,7 @@ module.exports = async function colors(page) {
     if (color) await dialog.locator('[type=color]').fill(color);
     else await dialog.getByText('恢復自動').click();
     await dialog.getByText('儲存').click();
-    await page.waitForFunction(() => document.body.innerText.includes('無待儲存修改'));
+    await page.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('cardMapDraft:v1:')));
   }
   const groupRect = page.locator('g.spatial-group').filter({hasText:'證成'}).locator('rect');
   assert.equal(await groupRect.getAttribute('fill'), original.three.color + '18');
@@ -93,20 +93,24 @@ module.exports = async function colors(page) {
   assert.deepEqual(await nodes(), original);
 
   const area = await page.locator('#graphSvg').boundingBox();
-  await page.mouse.move(area.x + 35,area.y + 35);
+  const mode = page.locator('.graph-mode-toggle');
+  const toggle = await mode.boundingBox();
+  assert.ok(toggle.x < area.x + 20 && toggle.y < area.y + 20);
+  const blankY = toggle.y + toggle.height + 12;
+  await page.mouse.move(area.x + 35, blankY);
   await page.mouse.down({button:'right'});
-  await page.mouse.move(area.x + 55, area.y + 45);
+  await page.mouse.move(area.x + 55, blankY + 10);
   const mini = await page.evaluate(() => Object.fromEntries(
     [...document.querySelectorAll('.minimap-node')].map((e) => [e.__data__.id,e.getAttribute('fill')])));
   await page.mouse.up({button:'right'});
   for (const [id, row] of Object.entries(original)) assert.equal(mini[id], row.color);
 
   await page.locator('g.node .type-question.node-shape').click();
-  await page.evaluate(() => document.getElementById('graphModeSwitch').click());
+  await mode.locator('label').click();
   await page.waitForFunction(async () => (await import('/assets/js/state.js')).state.currentMode === 'local');
   assert.ok((await frames()).length > 1);
   assert.equal((await nodes()).two.color, original.two.color);
-  await page.evaluate(() => document.getElementById('graphModeSwitch').click());
+  await mode.locator('label').click();
   assert.deepEqual(await frames(), [branch]);
   await page.locator('[data-editor-id=yamlToggleBtn]').click();
   const field = page.locator('input[data-field=groups]');

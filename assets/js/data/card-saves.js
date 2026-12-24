@@ -51,29 +51,28 @@ export function createCardSaves({
     refreshSaveStatus,
     notify: (message) => alert(message),
   });
-  let saveStatusButton,
-    draftBackupWarning = false;
-  function draftKeys() {
-    try {
-      return listDraftKeys(localStorage, session.draftPrefix, session.archiveDraftPrefix);
-    } catch (_) {
-      return [];
-    }
-  }
+  let saveStatusButton;
   function refreshSaveStatus() {
-    if (!saveStatusButton) return;
+    if (!saveStatusButton || !session.authController?.user) return;
     const entries = [...pendingCardSaves.values()];
     const failed = entries.filter((entry) => entry.failed).length;
-    const drafts = draftKeys().length;
-    saveStatusButton.textContent = failed
-      ? '儲存失敗（' + failed + '）· 重試'
-      : entries.length
-        ? '儲存中（' + entries.length + '）'
-        : drafts
-          ? '有本機草稿（' + drafts + '）'
-          : '無待儲存修改';
-    if (draftBackupWarning) saveStatusButton.textContent += ' · 本機備份失敗';
-    saveStatusButton.title = '開啟本機草稿管理及儲存重試';
+    const warnings = [];
+    if (failed) warnings.push('儲存失敗（' + failed + '）· 重試');
+    try {
+      const { draftPrefix, archiveDraftPrefix } = session;
+      // A matching copy is the safety backup of an edit still in the save queue.
+      const drafts = listDraftKeys(localStorage, draftPrefix, archiveDraftPrefix).filter((key) => {
+        if (key.startsWith(archiveDraftPrefix)) return true;
+        const pending = pendingCardSaves.get(key.slice(draftPrefix.length));
+        return !pending || pending.serialized !== localStorage.getItem(key);
+      });
+      if (drafts.length) warnings.push('本機草稿待確認（' + drafts.length + '）');
+    } catch (_) {
+      warnings.push('無法讀取本機草稿');
+    }
+    if (entries.some((entry) => entry.backupFailed)) warnings.push('本機備份失敗');
+    saveStatusButton.hidden = !warnings.length;
+    saveStatusButton.textContent = warnings.join(' · ');
   }
   function scheduleFirebaseCardSave(node, delay = 420) {
     if (!node || node.localPreview || !session.authController?.user ||
@@ -90,19 +89,14 @@ export function createCardSaves({
     try {
       writeDraft(localStorage, session.draftPrefix, session.archiveDraftPrefix, key, serialized, previous);
     } catch (error) {
-      draftBackupWarning = true;
+      entry.backupFailed = true;
       console.warn('本機草稿備份失敗', error);
     }
     if (!entry.running) queueCardSave(key, delay);
     refreshSaveStatus();
   }
   function initSaveStatus() {
-    saveStatusButton = document.createElement('button');
-    saveStatusButton.type = 'button';
-    saveStatusButton.setAttribute('aria-live', 'polite');
-    saveStatusButton.style.cssText =
-      'position:fixed;bottom:12px;right:12px;z-index:1000;padding:6px 10px;font-size:12px;';
-    document.body.appendChild(saveStatusButton);
+    saveStatusButton = document.getElementById('cardSaveStatus');
     saveStatusButton.addEventListener('click', () => openRecoveryDialog('drafts'));
     document.getElementById('openDraftsBtn')?.addEventListener('click', () => openRecoveryDialog('drafts'));
     document.getElementById('openTrashBtn')?.addEventListener('click', () => openRecoveryDialog('trash'));

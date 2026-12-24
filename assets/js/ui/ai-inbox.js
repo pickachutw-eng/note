@@ -35,7 +35,7 @@ export function bindInbox({
   }
   button.onclick = () => {
     panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.0.1';
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.0.2';
     else review?.enter();
   };
   const canClose = () => !frame.inert && (!review || review.leave());
