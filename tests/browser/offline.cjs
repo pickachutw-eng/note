@@ -12,7 +12,7 @@ async function run() {
   try {
     fs.mkdirSync(path.join(fixture, 'sub'));
     fs.writeFileSync(path.join(fixture, 'sub', 'card.md'), '# Local');
-    const page = await browser.newPage({ serviceWorkers: 'block' });
+    const page = await browser.newPage({ serviceWorkers: 'block', ...(process.argv.includes('--groups') ? {hasTouch:true,isMobile:true,viewport:{width:360,height:580}} : {}) });
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.stack));
@@ -122,6 +122,12 @@ async function run() {
         database: () => ({ ref }),
       };
     });
+    if (process.argv.includes('--groups')) {
+      await require('./groups.cjs')(page);
+      assert.deepEqual(errors, []);
+      console.log('Mobile group picker passed');
+      return;
+    }
     if (process.argv.includes("--ai")) {
       await require("./ai.cjs")(page);
       assert.deepEqual(errors, []);

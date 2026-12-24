@@ -63,7 +63,7 @@ export function card(raw, id, title) {
     raw,
     type: field(raw, 'type') || '概念卡',
     createdAt: field(raw, 'noteCreatedAt') || field(raw, 'createdAt'),
-    groups: field(raw, 'groups') ? list(raw, 'groups') : list(raw, 'domain'),
+    groups: list(raw, 'groups'),
     links: list(raw, 'noteLinks'),
     positions: [],
     issues: [],

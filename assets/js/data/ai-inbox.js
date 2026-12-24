@@ -74,7 +74,7 @@ export function editDraft(input, previous, user) {
     title: normalizeTitle(title),
     content: content || '\n',
     type,
-    domain,
+    ...(domain ? {domain} : {}),
     model,
     conversationUrl,
     authorUid: previous?.authorUid || user.uid,
@@ -131,13 +131,11 @@ export function materialize(draft, candidateId, target) {
   } else if (source) {
     raw = markdown({id, title: draft.title, body: draft.content, type: draft.type, raw: source.meta,
       createdAt: stamp, groups, links: values(draft.suggestedLinks), positions: source.positions});
-    raw = replaceMeta(raw, 'domain', JSON.stringify(draft.domain || ''));
   } else {
     raw = '# ' + draft.title + '\n\n' + draft.content;
     for (const [k, v] of Object.entries({
       id,
       type: draft.type,
-      domain: draft.domain,
       noteCreatedAt: stamp,
       createdAt: stamp,
     }))

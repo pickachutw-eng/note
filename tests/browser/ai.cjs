@@ -40,6 +40,9 @@ module.exports = async (page) => {
   assert.equal(await studio.locator('#send').isDisabled(), true);
   assert.equal(await page.evaluate(() => Object.keys(window.library.aiCandidates).length), 1);
   await studio.locator('#body').fill('local work');
+  await studio.locator('.group-add').click();
+  await studio.locator('.group-search').fill('本地/測試');
+  await studio.locator('.group-search').press('Enter');
   await studio.locator('#localScope').filter({hasText:'已自動保存'}).waitFor();
   await studio.locator('#cloudTab').click();
   await pool('ai').click();
@@ -48,10 +51,14 @@ module.exports = async (page) => {
   await pool('import').click();
   await studio.locator('#localTab').click();
   assert.equal(await studio.locator('#body').inputValue(), 'local work');
+  assert.equal(await studio.locator('.group-grip').textContent(),'本地 / 測試');
   await studio.locator('#cloudTab').click();
   await pool('ai').click();
   await item('body').waitFor();
   assert.equal(await item('type').inputValue(), '判斷卡');
+  await studio.locator(".group-add").click();
+  await studio.locator(".group-search").fill("測試 / 備選");
+  await studio.locator(".group-search").press("Enter");
   await item('body').fill('**人工修訂**');
   await page.evaluate(() => {
     const confirm = window.confirm;
@@ -92,7 +99,7 @@ module.exports = async (page) => {
   assert.equal(row.status, 'accepted');
   const official = data.cards[row.promotion.key];
   assert.equal(official.content, '**人工修訂**');
-  assert.deepEqual(official.groups, ['理論/技術哲學']);
+  assert.deepEqual(official.groups, ['理論/技術哲學','測試/備選']);
   assert.match(official.rawContent, /noteLinks: \["alpha"\]/);
   await page.click('#aiInbox');
   await pool('accepted').click();

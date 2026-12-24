@@ -1,4 +1,5 @@
-import { cleanGroupPath, ungroupedColor } from './group-colors.js';
+import { mountGroups } from '../ui/group-picker.js';
+import { ungroupedColor } from './group-colors.js';
 import { initializeGraphView } from './view.js';
 import { state } from '../state.js';
 import { els } from '../dom.js';
@@ -85,26 +86,23 @@ export function createGraphController({
     const wrap = document.getElementById('graphWrap');
     const rect = wrap.getBoundingClientRect();
     const menu = els.graphContextMenu;
-    let groupButton = menu.querySelector('[data-create-group]');
-    if (!groupButton) {
-      groupButton = document.createElement('button');
-      groupButton.type = 'button';
-      groupButton.dataset.createGroup = '1';
-      groupButton.textContent = '建立／加入群組';
-      groupButton.addEventListener('click', () => {
-        hideGraphContextMenu();
-        if (session.recoveryBusy || !graphSelection.size) return;
-        const name = prompt('群組路徑（例如 政治學/國際關係）');
-        if (!name) return;
-        const path = cleanGroupPath(name);
-        if (!path || /[；;]/.test(path)) return;
-        const selected = [...graphSelection].map((id) => state.nodeMap.get(id)).filter(Boolean);
-        for (const n of selected)
-          updateDetailField(n.id, 'groups', [path, ...cardGroupPaths(n).filter((p) => p !== path)].join('；'));
+    menu.querySelector('[data-create-group]')?.remove();
+    if (graphSelection.size && !session.recoveryBusy) {
+      const host = document.createElement('div');
+      host.dataset.createGroup = '1';
+      menu.append(host);
+      mountGroups(host, {
+        read: () => [],
+        catalog: () => state.groupCatalog || { paths: [] },
+        write: ([path]) => {
+          hideGraphContextMenu();
+          const selected = [...graphSelection].map(id => state.nodeMap.get(id)).filter(Boolean);
+          for (const n of selected)
+            updateDetailField(n.id, 'groups', [path, ...cardGroupPaths(n).filter(p => p !== path)]);
+        },
       });
-      menu.append(groupButton);
+      host.querySelector('.group-add').textContent = '建立／加入群組';
     }
-    groupButton.hidden = !graphSelection.size;
     menu.classList.remove('hidden');
     menu.setAttribute('aria-hidden', 'false');
     const menuW = menu.offsetWidth || 132;
@@ -118,6 +116,7 @@ export function createGraphController({
 
   function hideGraphContextMenu() {
     if (!els.graphContextMenu) return;
+    els.graphContextMenu.querySelector('[data-create-group]')?.remove();
     els.graphContextMenu.classList.add('hidden');
     els.graphContextMenu.setAttribute('aria-hidden', 'true');
   }
@@ -306,17 +305,8 @@ export function createGraphController({
     });
   }
 
-  // v1.8 hierarchy replaced the editable domain field. Explicit legacy
-  // domain metadata remains useful; a top-level group is the fallback.
-  function layoutDomain(node) {
-    const explicit = String(parseMetaValue(node.rawContent || '', 'domain') || node.firebaseOriginal?.domain || '').trim();
-    if(explicit && !['firebase','root','未分類','ungrouped'].includes(explicit.toLowerCase())) return explicit;
-    const path = cardGroupPaths(node)[0] || '';
-    return path.includes('/') ? path.split('/')[0] : '';
-  }
-
   function arrangeLocalGraph(node, options) {
-    return runLocalLayout({ state, layoutRadius, saveLayout, groupPaths:cardGroupPaths, domainFor:layoutDomain }, node, options);
+    return runLocalLayout({ state, layoutRadius, saveLayout, groupPaths:cardGroupPaths }, node, options);
   }
 
   function restoreGraphLayout() {
@@ -326,7 +316,7 @@ export function createGraphController({
       const position = saved.get(layoutId(node)) ?? node.firebaseOriginal?.noteLayout;
       if (Array.isArray(position) && position.length === 2 && position.every(Number.isFinite)) [node.x,node.y] = position;
     }
-    assignMissingPositions({ nodes:state.nodes, radius:layoutRadius, groupPaths:cardGroupPaths, domainFor:layoutDomain, linkDistance:state.force.linkDistance });
+    assignMissingPositions({ nodes:state.nodes, radius:layoutRadius, groupPaths:cardGroupPaths, linkDistance:state.force.linkDistance });
     // Store initial baselines including imported coordinates; never create an undo entry on load.
     saveLayout(state.nodes, null, { recordUndo:false });
   }
@@ -501,7 +491,6 @@ export function createGraphController({
       renderGraph,
       layoutRadius,
       groupPaths:cardGroupPaths,
-      domainFor:layoutDomain,
       getNodeSymbolPath,
       getNodeRadius,
       nodeIsHighlighted,
@@ -629,7 +618,6 @@ export function createGraphController({
     saveLayout,
     layoutRadius,
     updateGraphGeometry,
-    layoutDomain,
     arrangeLocalGraph,
     restoreGraphLayout,
     computeGroup,

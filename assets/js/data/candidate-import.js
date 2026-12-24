@@ -1,6 +1,6 @@
 import { compareWrite } from '../card-recovery.js?v=2.1.1';
 import { splitFrontmatter } from '../markdown-editor.js?v=1.3.7';
-import { field, imageRefs, sha256 } from '../exchange/schema.js';
+import { imageRefs, sha256 } from '../exchange/schema.js';
 import { layout } from '../exchange/layout.js';
 import { assertSourceId, importMeta } from './candidate-source.js';
 import { editDraft } from './ai-inbox.js';
@@ -28,7 +28,6 @@ export function importedDraft(c, user, digest, position) {
       title: c.title,
       content: c.body || '\n',
       type: c.type,
-      domain: field(c.raw, 'domain'),
       suggestedGroups: c.groups,
       suggestedLinks: c.links,
     }, { importMeta: meta }, user),

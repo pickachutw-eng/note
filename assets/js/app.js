@@ -78,7 +78,6 @@ const {
   saveLayout,
   layoutRadius,
   updateGraphGeometry,
-  layoutDomain,
   arrangeLocalGraph,
   restoreGraphLayout,
   computeGroup,
@@ -126,7 +125,7 @@ const { cardGroupPaths, writeGroupPaths, prepareGroups, refreshPreviewGroup } = 
   renderGraph,
   layoutRadius,
   updateGraphGeometry,
-  layoutDomain,
+  refreshOpenEditors,
   saveLayout,
 });
 const { pendingCardSaves, queueCardSave, refreshSaveStatus, scheduleFirebaseCardSave, initSaveStatus } =
@@ -141,6 +140,7 @@ const { pendingCardSaves, queueCardSave, refreshSaveStatus, scheduleFirebaseCard
     getFirebaseDatabase,
     session,
     recordWorkspaceEdit,
+    applySavedCard: (...args) => applyRecoveredCard(...args),
     openRecoveryDialog: (mode) => openRecoveryDialog(mode),
   });
 const { downloadRecoveryJSON, withRecoveryLock, openRecoveryDialog, initRecoveryDialog, applyRecoveredCard } =
@@ -153,7 +153,7 @@ const { downloadRecoveryJSON, withRecoveryLock, openRecoveryDialog, initRecovery
     computeGroup,
     rebuildLinkState: (...args) => rebuildLinkState(...args),
     saveLayout,
-    arrangeLocalGraph,
+    layoutRadius, cardGroupPaths,
     updateGroups,
     applyFiltersAndRender,
     updateStats,
@@ -258,7 +258,7 @@ const { clearAll, readFilesFromInput, normalizeFirebaseCards, loadFirebaseCards,
     openCardListModal,
   });
 const startInbox = bindInbox({
-  layoutRadius, cardGroupPaths, layoutDomain, session, state, pendingCardSaves,
+  layoutRadius, cardGroupPaths, session, state, pendingCardSaves,
   getFirebaseDatabase, loadFirebaseCards, path: FIREBASE_CARDS_PATH, trashPath, applyRecoveredCard, downloadRecoveryJSON,
   renderMarkdown: text => renderMarkdown(text), resolveAttachment: (...args) => attachments.resolve(...args), focusNode, selectNode,
 });

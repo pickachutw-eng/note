@@ -15,6 +15,7 @@ export function createCardSaves({
   getFirebaseDatabase,
   session,
   recordWorkspaceEdit,
+  applySavedCard,
   openRecoveryDialog,
 }) {
   function buildFirebasePayload(node) {
@@ -95,7 +96,33 @@ export function createCardSaves({
     if (!entry.running) queueCardSave(key, delay);
     refreshSaveStatus();
   }
+  // A successful save removes the account-scoped draft. Treat other tabs'
+  // storage events only as hints and always verify the card through Firebase.
+  async function refreshRemoteGroups(event) {
+    const prefix = session.draftPrefix;
+    if (event.storageArea !== localStorage || !event.key?.startsWith(prefix) ||
+        event.newValue !== null || !event.oldValue) return;
+    const key = event.key.slice(prefix.length);
+    const ready = () => session.authController?.user && session.firebaseLibraryLoaded &&
+      session.layoutStorageKey === session.firebaseLayoutKey && session.draftPrefix === prefix &&
+      !session.syncBusy && !session.recoveryBusy && !session.syncSuspended &&
+      !pendingCardSaves.has(key) && !localStorage.getItem(event.key);
+    try {
+      if (!ready()) return;
+      const hint = JSON.parse(event.oldValue);
+      const node = state.nodeMap.get(hint.id);
+      if (!node || node.firebaseKey !== key || node.localPreview ||
+          !Array.isArray(hint.groups) || sameRecord(hint.groups, cardGroupPaths(node))) return;
+      const previous = node.firebaseOriginal;
+      const saved = (await getFirebaseDatabase().ref(FIREBASE_CARDS_PATH + '/' + key).once('value')).val();
+      if (ready() && state.nodeMap.get(node.id) === node && node.firebaseOriginal === previous &&
+          saved?.id === node.id && !sameRecord(previous, saved)) applySavedCard(key, saved);
+    } catch (error) {
+      console.warn('無法同步其他視窗的群組修改', error);
+    }
+  }
   function initSaveStatus() {
+    window.addEventListener('storage', refreshRemoteGroups);
     saveStatusButton = document.getElementById('cardSaveStatus');
     saveStatusButton.addEventListener('click', () => openRecoveryDialog('drafts'));
     document.getElementById('openDraftsBtn')?.addEventListener('click', () => openRecoveryDialog('drafts'));

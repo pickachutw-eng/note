@@ -1,3 +1,4 @@
+import { mountGroups } from './group-picker.js';
 import {editImages,bindImages as bindPreviewImages,snapshot,attachmentHTML} from './attachments.js';
 import { cardReference } from '../core/card-index.js';
 import {bindEditorWebLinks} from './web-links.js';
@@ -15,6 +16,12 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
   const {raw,displayH1Title} = renderEditorMarkup(node,root,{state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS});
 
   const currentNodeId = node.id;
+  const refreshGroups = mountGroups(root.querySelector('[data-editor-id="groups"]'), {
+    read: () => cardGroupPaths(state.nodeMap.get(node.id) || node),
+    write: paths => updateDetailField(node.id, 'groups', paths),
+    catalog: () => state.groupCatalog || {paths:[]},
+    readonly: node.localPreview,
+  });
 
   const h1TitleInput = bindEditorTitle({root,state,currentNodeId,displayH1Title,updateDetailField});
 
@@ -471,6 +478,7 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
   const refresh=()=>{
     if(signal.aborted||composing)return;
     const current=state.nodeMap.get(currentNodeId);if(!current)return;
+    refreshGroups?.();
     const next=editableBody(current.rawContent,current.title);
     if(next!==savedBody){
       resetHistory();savedBody=next;contentInput.value=next;hideFloatingToolbar();hideMentionPopover();savedWysiwygRange=null;
@@ -479,7 +487,7 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
     if(document.activeElement!==h1TitleInput)h1TitleInput.value=current.title;
     for(const input of root.querySelectorAll('.detail-field-input')){
       if(input===document.activeElement)continue;
-      const field=input.dataset.field,value=field==='type'?current.type:(field==='groups'?cardGroupPaths(current).join('；'):parseMetaValue(current.rawContent,field)||(field==='domain'?current.folder:'')||'');
+      const field=input.dataset.field,value=field==='type'?current.type:parseMetaValue(current.rawContent,field)||'';
       if(input.tagName==='SELECT'&&![...input.options].some(o=>o.value===value))input.add(new Option(value,value));
       input.value=value;
     }
@@ -517,7 +525,7 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
     const height=parseFloat(getComputedStyle(contentInput).lineHeight)||20;
     contentInput.scrollTop=Math.max(0,index*height-contentInput.clientHeight/3);
   });
-  editorViews.set(currentNodeId,refresh);
+  editorViews.set(root,refresh);
   refresh();
-  return ()=>{composing=false;sourceMode?saveSource():syncWysiwygToMarkdown();editorViews.delete(currentNodeId);editorContextJump.delete(currentNodeId);lifecycle.abort();};
+  return ()=>{composing=false;sourceMode?saveSource():syncWysiwygToMarkdown();editorViews.delete(root);editorContextJump.delete(currentNodeId);lifecycle.abort();};
 }

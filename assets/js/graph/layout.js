@@ -32,10 +32,10 @@ export function arrangeWholeGraph({state,d3,resolveLinksToActiveNodes,layoutRadi
   saveLayout(nodes);
 }
 
-export function arrangeLocalGraph({state,layoutRadius,saveLayout,groupPaths,domainFor}, node, options = {}) {
+export function arrangeLocalGraph({state,layoutRadius,saveLayout,groupPaths}, node, options = {}) {
   const changed = settleStructure({
     nodes: state.nodes, root: node, radius: layoutRadius,
-    groupPaths, domainFor, linkDistance: state.force.linkDistance, ...options,
+    groupPaths, linkDistance: state.force.linkDistance, ...options,
   });
   if (changed.length) saveLayout(changed);
   return changed;

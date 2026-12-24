@@ -1,3 +1,4 @@
+import { mountGroups } from '../assets/js/ui/group-picker.js';
 import {
   mediaSummary,
   thumbnails,
@@ -15,9 +16,9 @@ import { bindImages } from '../assets/js/ui/attachments.js';
 import { createMarkdownRenderer } from '../assets/js/ui/markdown-renderer.js';
 import { normalizeTitle } from '../assets/js/core/card-index.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
-import { progress, types, autoProgress } from './progress.js?v=2.1.2';
+import { progress, types, autoProgress } from './progress.js?v=2.2.0';
 import { suggest } from './suggestions.js';
-import { inPool, move, poolOf, pools, undoReceipt, applyReceipt, queued, restoreLocal } from './pools.js?v=2.1.2';
+import { inPool, move, poolOf, pools, undoReceipt, applyReceipt, queued, restoreLocal } from './pools.js?v=2.2.0';
 import { unpack, pack } from '../assets/js/exchange/archive.js';
 // The local workspace only prepares and repairs files; the cloud inbox is the review library.
 const frame = window.frameElement;
@@ -401,22 +402,20 @@ function issues(c) {
 }
 function attributes(c) {
   const props = $('#props'),
-    type = document.createElement('select'),
-    groups = document.createElement('input');
+    type = document.createElement('select');
   for (const t of new Set([...types, c.type])) type.add(new Option(t, t));
   type.value = c.type;
   type.onchange = () => { c.type = type.value; remember(); };
-  groups.placeholder = '群組，以逗號分隔';
-  groups.value = c.groups.join(', ');
-  groups.onchange = () => {
-    c.groups = groups.value
-      .split(/[,，]/)
-      .map((x) => x.trim())
-      .filter(Boolean);
-    remember();
-    refresh();
-  };
-  type.disabled = groups.disabled = !editable();
+  mountGroups($('[data-id="groups"]'), {
+    read: () => c.groups,
+    write: paths => { c.groups = paths; remember(); refresh(); },
+    readonly: !editable(),
+    catalog: () => {
+      const library = frame?.groupCatalog?.() || {paths:[]};
+      return {...library, get paths(){return [...library.paths,...workspace.cards.flatMap(card=>card.groups)]}};
+    },
+  });
+  type.disabled = !editable();
   const warning = document.createElement('p');
   warning.className = 'issue';
   warning.textContent = issues(c).join(' · ');
@@ -428,7 +427,6 @@ function attributes(c) {
     document.createElement('br'),
     c.createdAt,
     type,
-    groups,
     warning,
     thumbnails(workspace, c),
   );

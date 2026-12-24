@@ -80,6 +80,7 @@ export function createLibraryController({
     session.layoutStorageKey = session.firebaseLayoutKey;
     state.rawCards = [];
     state.nodes = [];
+    state.groupCatalog = null;
     state.links = [];
     state.visibleLinks = [];
     state.activeNodes = [];

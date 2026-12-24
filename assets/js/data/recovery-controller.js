@@ -1,3 +1,4 @@
+import { assignMissingPositions } from "../graph/structural-layout.js";
 import { suspendDataControls } from '../ui/data-operation.js';
 import { readLocalDrafts, assertKey, compareWrite } from '../card-recovery.js?v=2.1.1';
 import { removeMatchingDraft } from './draft-store.js';
@@ -17,7 +18,7 @@ export function createRecoveryController({
   computeGroup,
   rebuildLinkState,
   saveLayout,
-  arrangeLocalGraph,
+  layoutRadius, cardGroupPaths,
   updateGroups,
   applyFiltersAndRender,
   updateStats,
@@ -106,15 +107,15 @@ export function createRecoveryController({
       addCard(state, node);
     }
     node.group = computeGroup(node);
+    state.groupCatalog = null;
     rebuildLinkState();
     if (!existing) {
+      position ??= payload.noteLayout;
       if (Array.isArray(position) && position.length === 2 && position.every(Number.isFinite)) {
         [node.x, node.y] = position;
         saveLayout([node]);
       } else {
-        node.x = state.width / 2;
-        node.y = state.height / 2;
-        arrangeLocalGraph(node, { isNew: true });
+        assignMissingPositions({nodes:state.nodes, radius:layoutRadius, groupPaths:cardGroupPaths, linkDistance:state.force.linkDistance});
         saveLayout([node]);
       }
     }

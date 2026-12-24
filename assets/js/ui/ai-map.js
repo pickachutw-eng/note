@@ -1,9 +1,10 @@
+import { groupColor } from "../graph/group-colors.js";
 import { assignMissingPositions } from '../graph/structural-layout.js';
 import { extractInternalLinks, buildAliasIndex, normalizeLinkKey } from '../core/card-index.js';
 
 // Compute entirely on copies. Reviewing a suggestion must never write layout,
 // start a simulation, change the viewport or create a live card.
-export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths, layoutDomain }) {
+export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths }) {
   const aliases = buildAliasIndex(state.nodes);
   const ids = new Set(
     [...draft.links, ...extractInternalLinks(draft.content)]
@@ -21,7 +22,6 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths, la
       radius: layoutRadius,
       linkDistance: state.force.linkDistance,
       groupPaths: (n) => (n === center ? draft.groups : cardGroupPaths(n)),
-      domainFor: (n) => (n === center ? draft.domain : layoutDomain(n)),
     });
   const links = placed.filter((n) => ids.has(n.id) && n !== target);
   const zoom = Math.min(
@@ -52,7 +52,7 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths, la
   }
   for (const node of [...links, center]) {
     const label = node === center && !target ? draft.title || '備選卡' : node.title;
-    const color = node === center ? '#ffcc84' : '#9fcaff';
+    const color = (state.groupCatalog?.colorFor || groupColor)((node === center && !target ? draft.groups : cardGroupPaths(node))[0]);
     const group = canvas.append('g').attr('transform', 'translate(' + x(node) + ',' + y(node) + ')');
     group
       .append('circle')

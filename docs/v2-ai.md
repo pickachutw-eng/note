@@ -67,7 +67,7 @@
 }
 ```
 
-- 每家增加一筆，provider 必須與 aiClients 一致。先設 readOnly 為 true 只列出 7 個查詢工具，通過測試後設為 false 才會列出 2 個投稿工具。此開關在服務層生效，Firebase 專用帳密只能存於服務端。
+- 每家增加一筆，provider 必須與 aiClients 一致。先設 readOnly 為 true 只列出 6 個查詢工具，通過測試後設為 false 才會列出 2 個投稿工具。此開關在服務層生效，Firebase 專用帳密只能存於服務端。
 - 若連接端支援自訂 Authorization 標頭，使用 Bearer 加上隨機權杖原文。每家獨立產生至少 32 個隨機位元組。可在可信任電腦的空白頁開發者工具執行下方程式，第一行輸出只存到連接端的秘密欄，第二行輸出填 tokenHash。請勿使用線上雜湊網站。
 - 服務不記錄正文、帳號密碼或請求網址，只記錄時間、來源、工具及成功與否。反向代理與外送請求追蹤也必須遮蔽 Authorization 和 Firebase 查詢字串。限制外部流量並設定費用警示。服務的程序內限流在多副本間不共享。
 
@@ -90,7 +90,7 @@ console.log(hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEnco
 | search_cards、search_candidates | query、type、offset 和 limit 均可省略。後者另有 status，預設 pending |
 | get_card、get_candidate | id |
 | get_related_cards | id，可加 offset 和 limit，分列出鏈和回鏈 |
-| get_groups、get_domains | 空物件 |
+| get_groups | 空物件 |
 | create_candidate | 如下例，僅 id、title、content、type 必填 |
 | update_candidate | 同上，另需最新 revision。省略的選填欄位保留 |
 
@@ -100,7 +100,6 @@ console.log(hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEnco
   "title": "知識與工具",
   "content": "這是一段待審閱的 Markdown 正文。",
   "type": "問題卡",
-  "domain": "理論",
   "suggestedGroups": ["理論/技術哲學"],
   "suggestedLinks": ["正式卡片的實際 ID"]
 }

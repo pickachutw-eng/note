@@ -1,6 +1,7 @@
+import { mountGroups } from './group-picker.js';
 import { previewMap } from './ai-map.js';
 import { editDraft, promote, targetFor, types, values, pools, candidatePool, homePool, transitionCandidate, sharedTrashEntries, trashCandidate, restoreSharedTrash, purgeSharedTrash } from '../data/ai-inbox.js';
-import { compareWrite } from '../card-recovery.js?v=2.1.2';
+import { compareWrite } from '../card-recovery.js?v=2.2.0';
 import { importMeta } from '../data/candidate-source.js';
 import { editableBody } from '../markdown-editor.js?v=1.3.7';
 import { normalizeLinkKey } from '../core/card-index.js';
@@ -14,7 +15,6 @@ const split = (s) =>
 export function bindInbox({
   layoutRadius,
   cardGroupPaths,
-  layoutDomain,
   session,
   state,
   pendingCardSaves,
@@ -34,6 +34,7 @@ export function bindInbox({
   const frame = document.getElementById('studioFrame');
   const waiting = (r) => ['pending', 'promoting'].includes(r.status);
   let review, desiredPool = 'ai';
+  frame.groupCatalog = () => state.groupCatalog || {paths:[]};
   frame.importScope = () => session.authController?.user?.uid;
   function receive(snap) {
     const rows = Object.fromEntries(Object.entries(snap.val() || {}).filter(([, v]) => v));
@@ -44,7 +45,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.1.2';
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.2.0';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -63,6 +64,7 @@ export function bindInbox({
   });
   frame.connectInbox = (editor) => {
     const doc = frame.contentDocument;
+    let draftGroups = [];
     const ui = Object.fromEntries([...doc.querySelectorAll('[data-id]')].map((x) => [x.dataset.id, x]));
     ui.editor = doc.getElementById('editor');
     const tabs = [...doc.querySelectorAll('#cloudPools [data-pool]')];
@@ -106,7 +108,7 @@ export function bindInbox({
         const n = liveOfficial(r, id);
         return [id, { ...r, title: n.title, content: editableBody(n.rawContent, n.title),
           type: state.typeConfig[n.type]?.label || n.type || r.type,
-          suggestedGroups: cardGroupPaths(n), suggestedLinks: n.links, domain: layoutDomain(n) || r.domain }];
+          suggestedGroups: cardGroupPaths(n), suggestedLinks: n.links }];
       }));
     }
     function updateTabs() {
@@ -285,16 +287,21 @@ export function bindInbox({
       for (const [key, v] of Object.entries({
         title: r.title,
         body: r.content,
-        domain: r.domain,
         model: r.model,
         type: r.type || types[0],
         links: values(r.suggestedLinks).join(', '),
-        groups: values(r.suggestedGroups).join(', '),
+
         merge: '',
       })) {
         ui[key].value = v || '';
         ui[key].disabled = readonly;
       }
+      draftGroups = values(r.suggestedGroups);
+      mountGroups(ui.groups, {
+        catalog: frame.groupCatalog, readonly,
+        read: () => draftGroups,
+        write: paths => { draftGroups = paths; changed(); },
+      });
       ui.mapView.hidden = true;
       ui.map.textContent = '關聯預覽';
       ui.rendered.hidden = true;
@@ -449,13 +456,12 @@ export function bindInbox({
             id: selected,
             title: ui.title.value,
             links: split(ui.links.value),
-            groups: split(ui.groups.value),
+            groups: draftGroups,
             content: ui.body.value,
             merge: ui.merge.value.trim(),
-            domain: ui.domain.value,
             type: Object.keys(state.typeConfig).find((k) => state.typeConfig[k].label === ui.type.value),
           },
-          { layoutRadius, cardGroupPaths, layoutDomain },
+          { layoutRadius, cardGroupPaths },
         );
       }
       ui.body.hidden = !ui.mapView.hidden;
@@ -484,8 +490,8 @@ export function bindInbox({
     function editorDraft(user) {
       return edit({
         title: ui.title.value.trim(), content: ui.body.value, type: ui.type.value,
-        domain: ui.domain.value.trim(), model: ui.model.value, conversationUrl: current?.conversationUrl,
-        suggestedGroups: split(ui.groups.value), suggestedLinks: split(ui.links.value),
+        model: ui.model.value, conversationUrl: current?.conversationUrl,
+        suggestedGroups: draftGroups, suggestedLinks: split(ui.links.value),
       }, current, user);
     }
     async function changeRow(db, id, expected, action, user, draft) {

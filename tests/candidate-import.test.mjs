@@ -47,6 +47,7 @@ test('file imports share the candidate path; promotion preserves original ID, la
   assert.equal(official.content,'編修完成');
   assert.equal(official.noteCreatedAt,'2001-01-01');
   assert.equal(field(official.rawContent,'custom'),'preserve');
+  assert.equal(field(official.rawContent,'domain'),'歷史');
   assert.deepEqual(official.groups,['新群組']);
   assert.deepEqual(list(official.rawContent,'noteLinks'),['peer']);
   assert.deepEqual(official.noteLayout,[18,26]);

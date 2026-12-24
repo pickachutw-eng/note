@@ -75,3 +75,16 @@ test('merge retains original fields, content, links and groups', () => {
   assert.deepEqual(extractInternalLinks(value.rawContent), ['oldRef', 'beta']);
   assert.match(value.content, /原文\n\n## 測試\n\n草稿/);
 });
+
+test('legacy AI domain stays on draft only, suggestedGroups governs promotion', () => {
+  const previous = {...draft, domain: '舊領域'};
+  const edited = editDraft({
+    title: previous.title, content: previous.content, type: previous.type,
+    suggestedGroups: ['新群組 / 子組', '新群組／子組']
+  }, previous, user);
+  assert.equal(edited.domain,'舊領域');
+  const saved = materialize(edited,'old',{id:'test',before:null});
+  assert.deepEqual(saved.groups,['新群組/子組']);
+  assert.doesNotMatch(saved.rawContent,/^domain:/m);
+  assert.equal(saved.domain,undefined);
+});

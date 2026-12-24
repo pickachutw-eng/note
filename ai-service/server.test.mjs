@@ -52,7 +52,7 @@ test('REST and stateless MCP use the same authenticated, bounded actions', async
   );
   assert.deepEqual(await call('get_groups').then((r) => r.json()), ['理論']);
   const id = randomUUID(),
-    draft = { id, title: '測試', content: '草稿', type: '問題卡' };
+    draft = { id, title: '測試', content: '草稿', type: '問題卡', domain:'舊', suggestedGroups:['研究／方法', '研究 / 方法'] };
   assert.equal((await call('create_candidate', draft, 'Muse')).status, 404);
   assert.equal((await call('create_candidate', { ...draft, authorUid: 'owner' })).status, 409);
   assert.equal((await call('get_candidate', { id: '../cards' })).status, 409);
@@ -63,10 +63,12 @@ test('REST and stateless MCP use the same authenticated, bounded actions', async
     }),
   );
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 9);
-  assert.equal(tools.filter((x) => x.annotations.readOnlyHint).length, 7);
+  assert.equal(tools.length, 8);
+  assert.ok(!tools.some(t => t.name === 'get_domains'));
+  assert.equal(tools.filter((x) => x.annotations.readOnlyHint).length, 6);
   const result = await client.callTool({ name: 'create_candidate', arguments: draft });
   assert.equal(JSON.parse(result.content[0].text).id, id);
+  assert.deepEqual(drafts.get(id).suggestedGroups, ['研究/方法']);
   assert.equal((await call('create_candidate', draft)).status, 409);
   assert.equal((await call('get_candidate', { id }, 'Gemini').then((r) => r.json())).content, '草稿');
   const update = { ...draft, revision: 1, content: '第二稿' };
