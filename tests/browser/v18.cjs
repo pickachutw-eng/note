@@ -179,19 +179,23 @@ module.exports = async function (page, errors, fixture) {
   const openStudio = async () => {
     await page.evaluate(() => document.getElementById('aiInbox').click());
     await page.frameLocator('#studioFrame').locator('[data-pool="import"]').click();
-    await page.frameLocator('#studioFrame').locator('#importTab').click();
+    await page.frameLocator('#studioFrame').locator('#localTab').click();
   };
   await page.locator('#closeCardListModalBtn').click();
   await openStudio();
   const studio = page.frameLocator('#studioFrame');
-  const tab = (name) => studio.locator('#pools button, #history button').filter({ hasText: name });
+  const tab = (name) => {
+    const option = studio.locator('#poolFilter option').filter({hasText:name});
+    return {
+      waitFor: async () => option.waitFor({state:'attached'}),
+      click: async () => { await option.waitFor({state:'attached'}); await studio.locator('#poolFilter').selectOption(await option.getAttribute('value')); },
+    };
+  };
   await studio.locator('header #closeStudio').waitFor();
-  assert.deepEqual(await studio.locator('#pools button').allTextContents(), [
-    '待預檢 0',
-    '暫存區 0',
-    '待送出 0',
-    '已刪除 0',
+  assert.deepEqual(await studio.locator('#poolFilter option').allTextContents(), [
+    '待預檢 0', '暫存區 0', '待送出 0', '已送匯入區 0',
   ]);
+  assert.equal(await studio.locator('#cloudPools').isVisible(),true);
   const viewport = page.viewportSize();
   for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 820 });
@@ -200,13 +204,13 @@ module.exports = async function (page, errors, fixture) {
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
       if (
         document.documentElement.scrollWidth > innerWidth ||
-        (innerWidth > 1000 && rect('main').top > 90) ||
-        (innerWidth >= 375 && innerWidth <= 540 && rect('main').top > 155) ||
-        rect('#pools').top < header.getBoundingClientRect().bottom ||
-        rect('main').top < rect('#pools').bottom
+        (innerWidth > 1000 && rect('main').top > 150) ||
+        (innerWidth >= 375 && innerWidth <= 540 && rect('main').top > 275) ||
+        rect('#cloudPools').top < header.getBoundingClientRect().bottom ||
+        rect('main').top < rect('#cloudPools').bottom
       )
         throw Error('layout overflow');
-      if (innerWidth > 1000 && rect('#closeStudio').top >= rect('#save').bottom) throw Error('return wrapped');
+
     });
   }
   await page.setViewportSize(viewport);
@@ -216,7 +220,13 @@ module.exports = async function (page, errors, fixture) {
   await action('放入暫存區');
   await tab('暫存區 1').click();
   await action('刪除');
-  await tab('已刪除 1').click();
+  await studio.locator('[data-pool="trash"]').click();
+  await studio.locator('#localTab').click();
+  await studio.locator('#localPoolTitle').filter({hasText:'本機回收桶'}).waitFor();
+  await action('還原至原狀態');
+  await studio.locator('[data-pool="import"]').click();
+  await studio.locator('#localTab').click();
+  await tab('暫存區 1').click();
   await action('退回預檢');
   await tab('待預檢 2').click();
   await action('放入待送出');
@@ -254,12 +264,13 @@ module.exports = async function (page, errors, fixture) {
   await studio.locator('#send').click();
   await studio.locator('footer').filter({ hasText: 'storage/unauthorized' }).waitFor();
   assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length), 2);
-  await tab('待預檢 1').waitFor();
-  // Simulate losing the in-memory workspace after a partial upload.
-  await studio.locator('#reset').click();
-  await tab('待預檢 0').waitFor();
-  await studio.locator('#resume').click();
-  await tab('待預檢 1').waitFor();
+  await tab('待送出 1').waitFor();
+  // Restore the partially sent workspace from the automatic checkpoint.
+  await studio.locator('#localScope').filter({hasText:'已自動保存'}).waitFor();
+  await page.locator('#studioFrame').evaluate(frame => frame.contentWindow.location.reload());
+  await studio.locator('[data-pool="import"]').click();
+  await studio.locator('#localTab').click();
+  await tab('待送出 1').waitFor();
   await studio.locator('#send').click();
   await studio.locator('#cloudTab').getAttribute('aria-pressed');
   await studio.locator('[data-id="source"]').waitFor();
@@ -403,7 +414,7 @@ module.exports = async function (page, errors, fixture) {
   await studio.locator('[data-pool="accepted"]').click();
   await studio.locator('[data-id="source"]').selectOption('檔案匯入');
   await studio.locator('[data-id="list"] button').filter({hasText:'整編圖例'}).click();
-  await studio.locator('[data-id="preview"]').click();
+  assert.equal(await studio.locator('[data-id="preview"]').isHidden(),true);
   await studio.locator('[data-id="rendered"] .note-image').first().click();
   await studio.locator('[data-id="rendered"] img.image-open').waitFor();
   await studio.locator('#closeStudio').click();
@@ -411,12 +422,16 @@ module.exports = async function (page, errors, fixture) {
   await page.waitForFunction(() => document.querySelectorAll('g.node').length === 1);
   await openStudio();
   await studio.locator('#reset').click();
-  await studio.locator('#files').setInputFiles({
-    name: 'new.md',
-    mimeType: 'text/markdown',
-    buffer: Buffer.from('---\nid: single\n---\n# Single\n\nbody'),
-  });
+  await studio.locator('#files').setInputFiles([
+    {name:'new.md', mimeType:'text/markdown', buffer:Buffer.from('---\nid: single\n---\n# Single\n\nbody')},
+    {name:'hold.md', mimeType:'text/markdown', buffer:Buffer.from('---\nid: held\n---\n# Held\n\nnot queued')},
+  ]);
+  await studio.locator('nav button').filter({hasText:'Single'}).click();
+  assert.equal(await studio.locator('#send').isDisabled(),true);
+  await action('放入待送出');
+  await studio.locator('#send').click();
   await studio.locator('[data-id="source"]').waitFor();
+  assert.equal(await page.evaluate(()=>Object.values(window.library.aiCandidates).some(r=>r.title==='Held')),false);
   await studio.locator('[data-id="list"] button').filter({hasText:'Single'}).waitFor();
   assert.equal(await studio.locator('[data-pool="import"]').getAttribute('aria-pressed'), 'true');
   await studio.locator('[data-id="source"]').selectOption('檔案匯入');

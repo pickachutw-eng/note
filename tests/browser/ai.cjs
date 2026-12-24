@@ -29,27 +29,24 @@ module.exports = async (page) => {
   assert.equal(await item('accept').isHidden(),true);
   assert.equal(await studio.locator('#cloudPools button').count(),6);
   await pool('import').click();
+  const chooser = page.waitForEvent('filechooser');
   await studio.locator('#importTab').click();
-  await page.evaluate(() => {
-    const original = window.confirm;
-    window.confirm = message => message.includes('存入雲端匯入區') ? (window.confirm = original, false) : original(message);
+  await (await chooser).setFiles({
+    name: 'local.md', mimeType: 'text/markdown',
+    buffer: Buffer.from('# Local draft\n\nLocal content'),
   });
-  await studio
-    .locator('#files')
-    .setInputFiles({
-      name: 'local.md',
-      mimeType: 'text/markdown',
-      buffer: Buffer.from('# Local draft\n\nLocal content'),
-    });
-  await studio.locator('footer').filter({hasText:'未送出'}).waitFor();
   await studio.locator('#title').waitFor();
+  assert.equal(await studio.locator('#cloudPools').isVisible(), true);
+  assert.equal(await studio.locator('#send').isDisabled(), true);
+  assert.equal(await page.evaluate(() => Object.keys(window.library.aiCandidates).length), 1);
   await studio.locator('#body').fill('local work');
+  await studio.locator('#localScope').filter({hasText:'已自動保存'}).waitFor();
   await studio.locator('#cloudTab').click();
   await pool('ai').click();
   await item('body').waitFor();
   assert.notEqual(await item('body').inputValue(), 'local work');
   await pool('import').click();
-  await studio.locator('#importTab').click();
+  await studio.locator('#localTab').click();
   assert.equal(await studio.locator('#body').inputValue(), 'local work');
   await studio.locator('#cloudTab').click();
   await pool('ai').click();
@@ -101,6 +98,7 @@ module.exports = async (page) => {
   await pool('accepted').click();
   await item('list').getByText('知識與工具').click();
   assert.equal(await item('body').isDisabled(),true);
+  assert.equal(await item('rendered').isVisible(),true);
   assert.equal(await item('body').inputValue(),official.content);
   await pool('candidate').click();
   await item('new').click();

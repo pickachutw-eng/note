@@ -1,6 +1,6 @@
 import { previewMap } from './ai-map.js';
 import { editDraft, promote, targetFor, types, values, pools, candidatePool, homePool, transitionCandidate, sharedTrashEntries, trashCandidate, restoreSharedTrash, purgeSharedTrash } from '../data/ai-inbox.js';
-import { compareWrite } from '../card-recovery.js?v=2.1.1';
+import { compareWrite } from '../card-recovery.js?v=2.1.2';
 import { importMeta } from '../data/candidate-source.js';
 import { editableBody } from '../markdown-editor.js?v=1.3.7';
 import { normalizeLinkKey } from '../core/card-index.js';
@@ -44,7 +44,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.1.1';
+    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.1.2';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -119,7 +119,15 @@ export function bindInbox({
       ui.poolTitle.textContent = pools[pool];
       ui.new.hidden = pool !== 'candidate';
       ui.exportTrash.hidden = pool !== 'trash';
-      doc.getElementById('importTab').hidden = pool !== 'import';
+      const local = !editor.active;
+      const localTab = doc.getElementById('localTab'), cloudTab = doc.getElementById('cloudTab');
+      const toggle = pool === 'import' || pool === 'trash';
+      localTab.hidden = cloudTab.hidden = !toggle;
+      localTab.textContent = pool === 'trash' ? '本機回收桶' : '本機整編';
+      cloudTab.textContent = pool === 'trash' ? '雲端回收桶' : '已匯入雲端';
+      localTab.setAttribute('aria-pressed', String(local));
+      cloudTab.setAttribute('aria-pressed', String(!local));
+      doc.getElementById('importTab').hidden = doc.getElementById('folderTab').hidden = pool !== 'import';
       ui.batchToggle.hidden = pool === 'accepted';
     }
     function actionsFor(r) {
@@ -139,10 +147,13 @@ export function bindInbox({
       updateTabs();
       return true;
     }
-    for (const tab of tabs) tab.onclick = () => enter({pool:tab.dataset.pool});
+    for (const tab of tabs) tab.onclick = () => {
+      if (!editor.active && tab.dataset.pool === pool) return;
+      enter({pool:tab.dataset.pool});
+    };
     const viewCard = (id) => {
       dirty = false;
-      editor.leave();
+      editor.flush?.();
       panel.close();
       focusNode(id);
       selectNode(id);
@@ -289,8 +300,13 @@ export function bindInbox({
       ui.rendered.hidden = true;
       ui.body.hidden = false;
       ui.preview.textContent = '預覽';
+      for (const button of doc.querySelectorAll('#tools button')) {
+        if (button !== ui.map && button !== ui.preview && !button.hasAttribute('data-local')) button.hidden = readonly;
+      }
       ui.controls.hidden = done;
-      ui.map.hidden = deleted || done;
+      ui.map.hidden = readonly;
+      ui.preview.hidden = readonly;
+      if (readonly) preview(true);
       ui.open.hidden = !done;
       ui.open.onclick = () => liveOfficial(r, id) ? viewCard(r.promotion.id) : tell('正式卡片已不存在。');
       const actions = actionsFor(current);
@@ -358,19 +374,31 @@ export function bindInbox({
       if (afterImport) next = 'import';
       if (!switchPool(next)) return;
       if (!editor.active && !editor.enter()) return;
+      updateTabs();
       doc.getElementById('ai-targets').replaceChildren(...state.nodes.map((n) => new Option(n.title, n.id)));
       refresh();
     }
-    function leave() {
+    function localNav(section) {
+      if (!['import','trash'].includes(section)) return false;
+      pool = desiredPool = section;
+      updateTabs();
+      return true;
+    }
+    function leave({section} = {}) {
       if (editor.busy || frame.inert) return false;
-      if (!editor.active) return true;
-      if (!discard()) return false;
+      if (editor.active && !discard()) return false;
       ++request;
       dirty = false;
       batch.clear();
       batchMode = false;
       selected = current = null;
-      editor.leave();
+      if (section) {
+        if (!['import','trash'].includes(section)) return false;
+        editor.leave(section);
+        localNav(section);
+      } else {
+        editor.flush?.();
+      }
       return true;
     }
     ui.refresh.onclick = refresh;
@@ -434,9 +462,9 @@ export function bindInbox({
       ui.rendered.hidden = true;
       ui.preview.textContent = '預覽';
     };
-    const preview = () => {
+    const preview = (force = false) => {
       if (!ui.mapView.hidden) ui.map.click();
-      ui.body.hidden = !ui.body.hidden;
+      ui.body.hidden = force || !ui.body.hidden;
       ui.rendered.hidden = !ui.body.hidden;
       ui.preview.textContent = ui.body.hidden ? '編輯' : '預覽';
       if (ui.body.hidden) {
@@ -574,7 +602,7 @@ export function bindInbox({
     }
     for (const action of ['save','stage','archive','accept','delete','restore','purge']) ui[action].onclick = () => submit(action);
     for (const [action,key] of Object.entries(batchActions)) ui[key].onclick = () => batchAction(action);
-    review = { enter, leave, receive: update, preview, changed, unsaved: () => busy || dirty || editor.busy };
+    review = { enter, leave, localNav, get pool() { return pool; }, receive: update, preview, changed, unsaved: () => busy || dirty || editor.busy || editor.unsaved };
     return review;
   };
   return function start() {

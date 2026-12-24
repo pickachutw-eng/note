@@ -15,13 +15,13 @@ import { bindImages } from '../assets/js/ui/attachments.js';
 import { createMarkdownRenderer } from '../assets/js/ui/markdown-renderer.js';
 import { normalizeTitle } from '../assets/js/core/card-index.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
-import { progress, types } from './progress.js';
+import { progress, types, autoProgress } from './progress.js?v=2.1.2';
 import { suggest } from './suggestions.js';
-import { inPool, move, poolOf, pools, undoReceipt } from './pools.js?v=2.1.1';
+import { inPool, move, poolOf, pools, undoReceipt, applyReceipt, queued, restoreLocal } from './pools.js?v=2.1.2';
 import { unpack, pack } from '../assets/js/exchange/archive.js';
 // The local workspace only prepares and repairs files; the cloud inbox is the review library.
 const frame = window.frameElement;
-let reviewing = false;
+let reviewing = false, localSection = 'import', initializing = true;
 let candidate,
   localStatus = '';
 let inputs = new Map();
@@ -35,45 +35,69 @@ function setPool(next, c) {
   $('#group').value = '';
   refresh();
   select(c || visible()[0]);
+  remember();
 }
 function transfer(cards, next) {
   if (busy || !cards.length) return;
-  if (next === 'trash' && !confirm('將「' + cards[0].title + '」移至本機已刪除區？不會刪除雲端資料。'))
+  if (next === 'trash' && !confirm('將「' + cards[0].title + '」移至本機回收桶？不會刪除雲端資料。'))
     return;
   const current = active;
   move(cards, next);
+  remember();
   refresh();
   select(visible().includes(current) ? current : visible()[0]);
   status('已將 ' + cards.length + ' 張卡片移至' + pools[next] + '。');
 }
 function controls() {
-  const tabs = $('#pools');
-  tabs.replaceChildren();
-  $('#history').replaceChildren();
+  const filter = $('#poolFilter');
+  filter.replaceChildren();
+  const trashView = localSection === 'trash';
   for (const [key, name] of Object.entries(pools)) {
-    const count = inPool(workspace.cards, key).length;
-    if (key === 'done' && !count && pool !== key) continue;
-    const b = button(name + ' ' + count, () => setPool(key));
-    b.classList.toggle('active', key === pool);
-    b.setAttribute('aria-pressed', String(key === pool));
-    (key === 'done' ? $('#history') : tabs).append(b);
+    if (frame && trashView !== (key === 'trash')) continue;
+    filter.add(new Option(name + ' ' + inPool(workspace.cards, key).length, key));
   }
-  $('#sendPanel').hidden = pool === 'done' || pool === 'trash';
-  $('#send').disabled = !workspace.cards.some(c => ['edit','hold','queue'].includes(poolOf(c))) || !frame?.submitCards;
-  $('#scope').textContent = window.frameElement?.submitCards
-    ? '所有尚未送出的卡片，不受篩選影響。確認後存入雲端匯入區，不會加入大地圖。'
-    : '請保存進度，由卡片地圖的「卡片庫 → 匯入區 → 匯入檔案」開啟並繼續整編。';
+  filter.value = pool;
+  filter.hidden = $('#poolLabel').hidden = trashView && !!frame;
+  $('#localPoolTitle').textContent = trashView ? '本機回收桶' : '本機整編';
+  $('#sendPanel').hidden = trashView || pool === 'done';
+  $('#send').disabled = !queued(workspace.cards).length || !frame?.submitCards;
+  $('#scope').textContent = frame?.submitCards
+    ? '只送出待送出狀態的卡片（' + queued(workspace.cards).length + ' 張），不受搜尋篩選影響。'
+    : '請從卡片地圖的卡片庫開啟匯入區，並還原本機備份。';
 }
 function actions(c) {
   const row = $('#actions');
   row.replaceChildren();
+  if (pool === 'trash') {
+    row.append(button('還原至原狀態', () => {
+      if (busy) return;
+      const next = restoreLocal(c);
+      remember();
+      refresh();
+      select(visible()[0]);
+      status('已還原至' + pools[next]);
+    }));
+    const purge = button('永久刪除', () => {
+      if (busy || !confirm('永久刪除這張本機卡片？此操作無法復原，不影響雲端資料。')) return;
+      workspace.cards = workspace.cards.filter(card => card !== c);
+      workspace.purgedIds = [...new Set([...(workspace.purgedIds || []), c.id])];
+      // Do not delete source files or shared attachments.
+      remember();
+      refresh();
+      select(visible()[0]);
+      status('已永久刪除本機工作副本中的卡片。');
+    });
+    purge.classList.add('danger');
+    row.append(purge);
+    return;
+  }
   for (const [next, text] of Object.entries({
     edit: '退回預檢',
     hold: '放入暫存區',
     queue: '放入待送出',
     trash: '刪除',
   })) {
-    if (next === pool || (!editable() && next !== 'edit')) continue;
+    if (next === pool || pool === 'done' || (!editable() && next !== 'edit' && next !== 'trash')) continue;
     const b = button(text, () => transfer([c], next));
     b.classList.toggle('danger', next === 'trash');
     row.append(b);
@@ -85,7 +109,13 @@ function mode(preview) {
   $('#mode').textContent = preview ? '編輯' : '預覽';
 }
 function openCard(c) {
-  if (poolOf(c) !== pool) setPool(poolOf(c), c);
+  if (poolOf(c) !== pool) {
+    if (poolOf(c) === 'trash' || localSection === 'trash') {
+      localSection = poolOf(c) === 'trash' ? 'trash' : 'import';
+      review?.localNav(localSection);
+    }
+    setPool(poolOf(c), c);
+  }
   else select(c);
 }
 
@@ -180,6 +210,7 @@ function render() {
 }
 function select(c) {
   active = c;
+  remember();
   list();
   $('#empty').hidden = !!c;
   $('#editor').hidden = !c;
@@ -189,13 +220,16 @@ function select(c) {
     ? pools[pool] + '目前沒有符合條件的卡片'
     : '從原始資料開始整編';
   $('#empty p').textContent = workspace.cards.length
-    ? '切換分區、調整篩選，或從編輯池移入卡片。'
-    : '載入 Markdown、資料夾或 ZIP，預檢後送入雲端匯入區。';
+    ? '切換整編狀態或調整篩選。'
+    : localSection === 'trash' ? '本機回收桶沒有卡片。' : '載入 Markdown、Heptabase JSON、ZIP、資料夾或圖片，再整編及送出。';
+  if (!c && localSection === 'trash') $('#empty h1').textContent = '本機回收桶沒有卡片';
   if (!c) return;
   actions(c);
   mode(!editable());
   $('#tools').hidden = !editable();
+  for (const btn of $('#tools').querySelectorAll('button')) if (!btn.hasAttribute('data-cloud')) btn.hidden = false;
   $('#title').readOnly = !editable();
+  $('#body').readOnly = !editable();
   $('#title').value = c.title;
   $('#body').value = c.body;
   attributes(c);
@@ -206,6 +240,10 @@ function filter() {
   if (active && results.includes(active)) list();
   else select(results[0]);
 }
+$('#poolFilter').onchange = () => {
+  if (!frame) localSection = $('#poolFilter').value === 'trash' ? 'trash' : 'import';
+  setPool($('#poolFilter').value);
+};
 $('#search').oninput = filter;
 $('#group').onchange = filter;
 $('#mode').onclick = () => {
@@ -215,13 +253,16 @@ $('#mode').onclick = () => {
 };
 $('#title').oninput = (e) => {
   if (reviewing) return;
+  if (!active || !editable()) return;
   active.title = e.target.value;
+  remember();
   list();
 };
 async function load(e) {
-  if (busy || reviewing) return;
+  if (busy || reviewing || localSection !== 'import') return;
+  await initialProgress;
+  if (busy || reviewing || !scopeValid()) return;
   busy = true;
-  let loaded = false;
   document.body.inert = true;
   try {
     const files = Array.from(e.target.files);
@@ -229,7 +270,7 @@ async function load(e) {
     $('#files').disabled = $('#folder').disabled = true;
     const next = new Map(inputs);
     for (const [path, file] of await collect(files, window.JSZip)) {
-      if (next.has(path) && !confirm('來源檔案 ' + path + ' 已存在。要取代工作區中的來源副本嗎？')) return;
+      if (next.has(path) && !confirm('來源檔案 ' + path + ' 已存在。要取代來源檔案副本嗎？已整編的卡片內文將保留。')) return;
       next.set(path, file);
     }
     if (next.has('manifest.json') && next.size !== inputs.size && inputs.size)
@@ -252,12 +293,21 @@ async function load(e) {
     }
     if (!result.cards.length) {
       inputs = next;
+      workspace.assets = new Map([...workspace.assets, ...result.assets]);
+      remember();
       status('已讀取檔案，請加入卡片資料');
       return;
     }
-    if (workspace.cards.length && !confirm('從原始檔重新建立工作副本？目前整編修改將被取代。')) return;
+    if (workspace.cards.length || workspace.purgedIds?.length) {
+      const purged = new Set(workspace.purgedIds || []);
+      const oldCards = new Map(workspace.cards.map(c => [c.id, c]));
+      // Add source files and refresh attachment availability without replacing edits.
+      // The same source ID is never silently reset, including queued/deleted cards.
+      result.cards = [...workspace.cards, ...result.cards.filter(c => !oldCards.has(c.id) && !purged.has(c.id))];
+      result.purgedIds = [...purged];
+      result.assets = new Map([...workspace.assets, ...result.assets]);
+    }
     replaceWork(result, next);
-    loaded = true;
     status(
       workspace.cards.length +
         ' 張卡片 · 排除垃圾桶 ' +
@@ -275,7 +325,7 @@ async function load(e) {
     e.target.value = '';
     $('#files').disabled = $('#folder').disabled = false;
   }
-  if (loaded && frame?.submitCards) await sendToCandidates();
+  // Never submit on file selection. The user explicitly moves reviewed cards to the queue.
 }
 $('#files').onchange = $('#folder').onchange = load;
 const history = new WeakMap();
@@ -285,7 +335,7 @@ function stack(c) {
 }
 function changeBody(next, travel = false) {
   const card = reviewing ? candidate : active;
-  if (!card) return;
+  if (!card || (!reviewing && !editable())) return;
   const s = stack(card);
   if (!travel) {
     s.undo.push(card.body);
@@ -301,6 +351,7 @@ function changeBody(next, travel = false) {
     }
     return;
   }
+  remember();
   render();
   attributes(active);
   list();
@@ -312,7 +363,7 @@ for (const [label, key, opposite] of [
   $('#tools').append(
     button(label, () => {
       const card = reviewing ? candidate : active;
-      if (!card || $('#body').disabled) return;
+      if (!card || $('#body').disabled || $('#body').readOnly) return;
       const s = stack(card);
       if (!s[key].length) return;
       s[opposite].push(card.body);
@@ -354,7 +405,7 @@ function attributes(c) {
     groups = document.createElement('input');
   for (const t of new Set([...types, c.type])) type.add(new Option(t, t));
   type.value = c.type;
-  type.onchange = () => (c.type = type.value);
+  type.onchange = () => { c.type = type.value; remember(); };
   groups.placeholder = '群組，以逗號分隔';
   groups.value = c.groups.join(', ');
   groups.onchange = () => {
@@ -362,6 +413,7 @@ function attributes(c) {
       .split(/[,，]/)
       .map((x) => x.trim())
       .filter(Boolean);
+    remember();
     refresh();
   };
   type.disabled = groups.disabled = !editable();
@@ -382,49 +434,103 @@ function attributes(c) {
   );
 }
 $('#issues').onchange = filter;
-$('#save').onclick = async () => {
-  if (!workspace.cards.length) return;
-  try {
-    const key = recoveryKey() || 'latest';
-    if ((await progress(null, key)) && !confirm('覆蓋上次保存在此瀏覽器的工作副本？')) return;
-    await progress({ workspace, inputs, id: active?.id, pool }, key);
-    status('已保存至本機 ' + new Date().toLocaleTimeString());
-  } catch (e) {
-    status('保存失敗 ' + e.message);
-  }
-};
-function replaceWork(next, source, id, savedPool) {
+const scope = frame?.importScope?.() || null;
+const recoveryKey = () => scope ? 'candidate-recovery:' + scope : 'autosave:standalone';
+const backupKey = () => 'manual:' + recoveryKey();
+let initFailed = false;
+const scopeValid = () => !initFailed && (!frame || !!scope && frame.importScope?.() === scope);
+const snapshot = () => ({ workspace, inputs, id: active?.id, pool, localSection });
+const autosave = autoProgress({
+  snapshot,
+  write: value => {
+    if (!scopeValid()) throw Error('帳戶已變更，未保存至其他帳戶');
+    return progress(value, recoveryKey());
+  },
+  notify: (state, error) => {
+    $('#localScope').textContent = state === 'pending' ? '本機進度保存中…' :
+      state === 'saved' ? '本機進度已自動保存' : '本機進度保存失敗：' + error.message;
+    $('#localScope').classList.toggle('issue', state === 'error');
+  },
+});
+function remember() { if (!initializing && !reviewing && scopeValid()) autosave.schedule(); }
+function replaceWork(next, source, id, savedPool, section) {
   clearMedia();
   inputs = source;
   workspace = next;
   $('#partial').hidden = !workspace.unknown?.length;
   $('#partial').title = workspace.unknown?.join('、') || '';
-  $('#search').value = '';
-  $('#issues').value = '';
-  $('#group').value = '';
   const selected = workspace.cards.find((c) => c.id === id);
-  setPool(selected ? poolOf(selected) : savedPool || 'edit', selected);
+  const nextPool = selected ? poolOf(selected) : savedPool || 'edit';
+  localSection = section || (nextPool === 'trash' ? 'trash' : 'import');
+  setPool(nextPool, selected);
   status('目前工作區 ' + workspace.cards.length + ' 張');
 }
+const initialProgress = (async () => {
+  const controls = ['#localTab','#importTab','#folderTab','#files','#folder','#save','#resume','#reset'];
+  for (const selector of controls) $(selector).disabled = true;
+  try {
+    if (!scopeValid()) return;
+    const saved = await progress(null, recoveryKey()) || (!scope && await progress());
+    if (saved) {
+      // During cloud review the shared editor must not be mutated.
+      if (reviewing) {
+        workspace = saved.workspace;
+        inputs = saved.inputs;
+        active = workspace.cards.find(c => c.id === saved.id);
+        localSection = saved.localSection || (saved.pool === 'trash' ? 'trash' : 'import');
+        pool = saved.pool || 'edit';
+      } else replaceWork(saved.workspace, saved.inputs, saved.id, saved.pool, saved.localSection);
+      $('#localScope').textContent = '已恢復本機進度';
+    }
+  } catch (e) { initFailed = true; $('#localScope').textContent = '無法讀取本機進度，請重新載入：' + e.message; }
+  finally {
+    initializing = false;
+    for (const selector of controls) $(selector).disabled = !scopeValid();
+  }
+})();
+$('#save').onclick = async () => {
+  if (busy || reviewing || !scopeValid()) return;
+  await initialProgress;
+  try {
+    await progress(structuredClone(snapshot()), backupKey());
+    autosave.schedule();
+    await autosave.flush();
+    status('已保存本機備份 ' + new Date().toLocaleTimeString());
+  } catch (e) { status('本機備份保存失敗：' + e.message); }
+};
 $('#resume').onclick = async () => {
-  if (busy || reviewing) return;
+  if (busy || reviewing || !scopeValid()) return;
+  await initialProgress;
   busy = true;
   try {
-    const key = recoveryKey();
-    const saved = (key ? await progress(null, key) : null) || await progress();
+    await autosave.flush();
+    // Explicitly resume the standalone workspace when there is no scoped work,
+    // rather than silently exposing another session's local imports.
+    let saved = await progress(null, backupKey()) || await progress(null, recoveryKey());
+    if (scope && !saved?.workspace.cards.length && !saved?.inputs.size)
+      saved = await progress(null, 'manual:autosave:standalone') || await progress(null, 'autosave:standalone') || await progress();
+    if (!scope && !saved) saved = await progress();
     if (!saved) return status('本機尚無進度');
-    if (!workspace.cards.length || confirm('以本機進度取代目前工作副本？'))
-      replaceWork(saved.workspace, saved.inputs, saved.id, saved.pool);
-  } catch (e) {
-    status(e.message);
-  } finally {
-    busy = false;
-  }
+    if (!workspace.cards.length || confirm('以本機進度取代目前工作副本？')) {
+      replaceWork(saved.workspace, saved.inputs, saved.id, saved.pool, saved.localSection);
+      review?.localNav(localSection);
+      remember();
+    }
+  } catch (e) { status(e.message); }
+  finally { busy = false; }
 };
 $('#reset').onclick = () => {
-  if (confirm('清空目前工作副本？未保存的修改將會遺失。'))
+  if (busy || reviewing || !scopeValid()) return;
+  if (confirm('清空目前本機工作副本？這也會更新自動保存的進度；手動備份與雲端資料不受影響。')) {
     replaceWork({ cards: [], assets: new Map() }, new Map());
+    remember();
+  }
 };
+window.addEventListener('pagehide', () => { if (autosave.unsaved) void autosave.flush(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && autosave.unsaved) void autosave.flush(); });
+window.addEventListener('beforeunload', e => {
+  if (autosave.unsaved) { void autosave.flush(); e.preventDefault(); e.returnValue = ''; }
+});
 const analysisButton = button('分析建議', async () => {
   const c = active,
     version = JSON.stringify([c.title, c.body, c.groups, c.links, c.type]);
@@ -465,6 +571,7 @@ const analysisButton = button('分析建議', async () => {
       button('套用勾選項目', () => {
         if (current()) {
           choices.forEach((fn) => fn());
+          remember();
           refresh();
           select(c);
         }
@@ -502,24 +609,19 @@ if (window.frameElement?.submitCards) {
       pool = 'queue';
       active = inPool(workspace.cards, pool)[0];
     } else setPool('queue');
-    status('已撤銷匯入，該批本機卡片已退回待匯入區。');
+    autosave.schedule();
+    status('已撤銷匯入，該批本機卡片已退回待送出。');
   };
 }
-const recoveryKey = () => frame?.importScope?.() ? 'candidate-recovery:' + frame.importScope() : null;
-async function saveRecovery(key, remove = false) {
-  if (!key) return;
-  await progress({workspace, inputs, id: active?.id, pool}, key, remove);
-}
 async function sendToCandidates() {
-  const cards = workspace.cards.filter(c => ['edit','hold','queue'].includes(poolOf(c)));
-  if (reviewing || !cards.length || busy || !frame?.submitCards) return;
-  const key = recoveryKey();
+  const cards = queued(workspace.cards);
+  if (reviewing || !cards.length || busy || !frame?.submitCards || !scopeValid()) return;
   busy = true;
   document.body.inert = true;
   let complete = false;
   try {
-    status('預檢 ' + cards.length + ' 張卡片及圖片…');
-    if (workspace.unknown?.length && !confirm('部分 All-Data.json 未解析，請確認群組、連線及垃圾桶資料。繼續送入備選？')) return;
+    status('預檢 ' + cards.length + ' 張待送出卡片及圖片…');
+    if (workspace.unknown?.length && !confirm('部分 All-Data.json 未解析，請確認群組、連線及垃圾桶資料。繼續送入匯入區？')) return;
     // Missing or ambiguous attachments never block unrelated valid cards.
     const valid = [], failures = [];
     for (const c of cards) {
@@ -547,25 +649,22 @@ async function sendToCandidates() {
       files = await pack(good, reader(workspace));
     }
     // Persist the complete work copy before attempting network writes.
-    await saveRecovery(key);
+    autosave.schedule();
+    if (!await autosave.flush()) throw Error('無法保存本機工作副本');
     const result = await frame.submitCards(files, status);
     if (!result) return status('未送出，原始卡片保留在本機。');
     const done = new Set([...result.added, ...result.duplicates]);
-    const skipped = new Set(result.skipped);
-    for (const c of cards) {
-      if (done.has(c.id)) move([c], 'done');
-      else { move([c], 'edit'); if (skipped.has(c.id)) c.importConflict = true; }
-    }
+    applyReceipt(cards, result);
     failures.push(...result.errors);
     const message = '已送入匯入區 ' + result.added.length + ' 張，原已存在 ' + result.duplicates.length +
       ' 張，待處理 ' + (cards.length - done.size) + ' 張。' + (failures.length ? failures.slice(0, 3).join('；') : '');
-    if (cards.every(c => done.has(c.id))) {
-      await saveRecovery(key, true);
-      replaceWork({cards: [], assets: new Map()}, new Map());
-      complete = true;
-    } else {
-      setPool('edit');
-      await saveRecovery(key);
+    // Preserve unrelated preflight/held/trash cards and the uploaded receipt.
+    complete = cards.every(c => done.has(c.id));
+    setPool(complete ? 'done' : 'queue');
+    autosave.schedule();
+    if (!await autosave.flush()) {
+      complete = false;
+      throw Error('雲端已回覆，但本機進度更新未完成；請重新保存');
     }
     status(message);
   } catch (error) {
@@ -584,12 +683,11 @@ refresh();
 const review = frame?.connectInbox?.({
   enter() {
     if (busy) return false;
+    if (autosave.unsaved) void autosave.flush();
     reviewing = true;
     document.body.classList.add('reviewing');
-    $('#cloudTab').hidden = true;
-    $('#cloudTab').setAttribute('aria-pressed', 'true');
-    $('#importTab').setAttribute('aria-pressed', 'false');
-    $('#title').readOnly = false;
+    $('#localScope').hidden = true;
+    $('#title').readOnly = $('#body').readOnly = false;
     $('#body').placeholder = '貼入 Markdown 正文。第一行的 # 標題會自動帶入標題欄。';
     $('#tools').hidden = false;
     return true;
@@ -601,21 +699,25 @@ const review = frame?.connectInbox?.({
     candidate = { body };
     $('article').scrollTop = 0;
   },
-  leave() {
+  leave(section = 'import') {
     reviewing = false;
+    localSection = section;
     candidate = null;
     document.body.classList.remove('reviewing');
-    $('#cloudTab').hidden = false;
-    $('#cloudTab').setAttribute('aria-pressed', 'false');
-    $('#importTab').setAttribute('aria-pressed', 'true');
+    $('#localScope').hidden = false;
     $('#body').placeholder = '';
+    $('#partial').hidden = !workspace.unknown?.length;
+    $('#partial').title = workspace.unknown?.join('、') || '';
     $('#title').disabled = $('#body').disabled = false;
     $('#title').value = $('#body').value = '';
     $('#preview').replaceChildren();
-    refresh();
-    select(active);
+    if (section === 'trash') setPool('trash');
+    else if (pool === 'trash') setPool('edit');
+    else { refresh(); select(active && poolOf(active) === pool ? active : visible()[0]); }
     status(localStatus);
   },
+  flush() { if (autosave.unsaved) void autosave.flush(); },
+  get unsaved() { return autosave.unsaved; },
   get active() {
     return reviewing;
   },
@@ -624,10 +726,21 @@ const review = frame?.connectInbox?.({
   },
 });
 if (review) {
+  document.body.classList.add('embedded');
   $('#sources').hidden = false;
   $('#cloudPools').hidden = false;
   $('#localVersion').hidden = true;
-  $('#cloudTab').onclick = () => review.enter({ pool: 'import' });
-  $('#importTab').onclick = () => review.leave({ preflight: true });
+  $('#cloudTab').onclick = () => review.enter({ pool: localSection });
+  $('#localTab').onclick = () => { if (!initializing && scopeValid()) review.leave({section: review.pool}); };
+  // Keep click() in the user-activation handler so the picker opens directly.
+  for (const [id, input] of [['importTab', 'files'], ['folderTab', 'folder']])
+    $('#' + id).onclick = () => {
+      if (initializing || !scopeValid()) return status('本機進度尚未就緒，請稍候。');
+      if (review.leave({section: 'import'})) $('#' + input).click();
+    };
   review.enter();
+} else {
+  $('#localScope').hidden = false;
+  // Offline standalone compiler has the same status filter and local trash.
+
 }

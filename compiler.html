@@ -7,18 +7,20 @@
     content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'none'; img-src data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
   />
   <title>卡片庫 · 匯入整編</title>
-  <link rel="stylesheet" href="compiler/style.css?v=2.1.1" />
-  <link rel="stylesheet" href="assets/css/attachments.css?v=2.1.1" />
+  <link rel="stylesheet" href="compiler/style.css?v=2.1.2" />
+  <link rel="stylesheet" href="assets/css/attachments.css?v=2.1.2" />
   <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.1.1" />
+  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.1.2" />
   <header>
     <strong>卡片庫</strong>
     <div id="sources" hidden>
-      <button id="cloudTab" aria-pressed="false">返回匯入區</button>
-      <button id="importTab" aria-pressed="false">匯入檔案</button>
+      <button id="localTab" hidden>本機整編</button>
+      <button id="cloudTab" hidden>已匯入雲端</button>
+      <button id="importTab" hidden>匯入檔案</button>
+      <button id="folderTab" hidden>匯入資料夾</button>
     </div>
-    <small id="localVersion">本機整編 · v2.1.1</small>
+    <small id="localVersion">本機整編 · v2.1.2</small>
     <div class="cloud-tools" data-cloud>
       <button data-id="new">＋ 新卡片</button>
       <button data-id="refresh">重新整理</button>
@@ -44,7 +46,7 @@
       <button data-pool="trash">回收桶</button>
     </div>
   </div>
-  <div id="pools" role="group" aria-label="本機預檢分區"></div>
+  <div id="localScope" hidden role="status"></div>
   <div id="partial" role="alert" hidden>
     部分 All-Data.json 未解析。請核對垃圾桶、群組、連線、座標與圖片後再匯入。
   </div>
@@ -67,18 +69,20 @@
       <div data-id="list"></div>
     </aside>
     <aside data-local>
-      <div id="history"></div>
+      <h2 id="localPoolTitle">本機整編</h2>
+      <label class="filter-label" for="poolFilter" id="poolLabel">整編狀態</label>
+      <select id="poolFilter" aria-label="整編狀態"></select>
       <div id="sendPanel" hidden>
         <button id="send">整批送入匯入區</button>
         <small id="scope"></small>
       </div>
-      <h2>篩選卡片</h2>
+
       <input type="search" id="search" placeholder="搜尋標題、正文或 ID" /><select
         id="group"
         aria-label="群組"
       ></select
       ><select id="issues" aria-label="異常篩選">
-        <option value="">全部狀態</option>
+        <option value="">全部異常狀態</option>
         <option>有異常</option>
         <option>缺少圖片</option>
         <option>配對衝突</option>
@@ -98,7 +102,7 @@
       <section id="editor" hidden>
         <div data-id="byline" data-cloud></div>
         <input id="title" data-id="title" aria-label="卡片標題" placeholder="卡片標題" />
-        <div id="actions" data-local></div>
+
         <div id="tools">
           <button id="mode" data-id="preview">預覽</button> <button data-id="map" data-cloud>關聯預覽</button>
         </div>
@@ -108,6 +112,7 @@
         </div>
         <textarea id="body" data-id="body" aria-label="正文"></textarea>
         <div id="preview" data-id="rendered" hidden></div>
+        <div id="actions" data-local></div>
         <div data-cloud>
           <div data-id="duplicates" class="issue"></div>
           <div data-id="controls">
@@ -156,5 +161,5 @@
     </aside>
   </main>
   <footer data-id="message" role="status">尚未載入資料</footer>
-  <script type="module" src="compiler/main.js?v=2.1.1"></script>
+  <script type="module" src="compiler/main.js?v=2.1.2"></script>
 </html>

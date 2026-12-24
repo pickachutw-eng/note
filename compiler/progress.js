@@ -25,3 +25,35 @@ export function progress(snapshot, key = 'latest', remove = false) {
   });
 }
 export const types = ['概念卡', '資料卡', '問題卡', '判斷卡'];
+
+// Capture each snapshot before queuing its write. Serial writes ensure a slow
+// transaction cannot overwrite a newer edit, including after a mode change.
+export function autoProgress({snapshot, write, notify, delay = 250}) {
+  let timer, chain = Promise.resolve(), revision = 0, saved = 0, pending = 0;
+  const flush = () => {
+    clearTimeout(timer);
+    if (revision === saved && !pending) return Promise.resolve(true);
+    const target = revision;
+    let value;
+    try { value = structuredClone(snapshot()); }
+    catch (error) { notify('error', error); return Promise.resolve(false); }
+    pending++;
+    chain = chain.then(async () => {
+      try {
+        await write(value);
+        saved = Math.max(saved, target);
+        if (revision === saved) notify('saved');
+        return true;
+      } catch (error) {
+        notify('error', error);
+        return false;
+      } finally { pending--; }
+    });
+    return chain;
+  };
+  return {
+    schedule() { revision++; notify('pending'); clearTimeout(timer); timer = setTimeout(flush, delay); },
+    flush,
+    get unsaved() { return revision !== saved || pending > 0; },
+  };
+}

@@ -1,8 +1,16 @@
-export const pools = { edit: '待預檢', hold: '暫存區', queue: '待送出', done: '已送匯入區', trash: '已刪除' };
+export const pools = { edit: '待預檢', hold: '暫存區', queue: '待送出', done: '已送匯入區', trash: '本機回收桶' };
 export const poolOf = (c) => c.pool || 'edit';
 export const inPool = (cards, pool) => cards.filter((c) => poolOf(c) === pool);
+export const queued = (cards) => inPool(cards, 'queue');
+export function restoreLocal(card) {
+  const next = ['edit', 'hold', 'queue'].includes(card.trashFrom) ? card.trashFrom : 'edit';
+  move([card], next);
+  return next;
+}
 export function move(cards, pool) {
   for (const c of cards) {
+    if (pool === 'trash' && poolOf(c) !== 'trash') c.trashFrom = poolOf(c);
+    else if (pool !== 'trash') delete c.trashFrom;
     c.pool = pool;
     delete c.importBatch;
     delete c.importConflict;
