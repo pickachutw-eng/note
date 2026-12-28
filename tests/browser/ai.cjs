@@ -33,7 +33,7 @@ module.exports = async (page) => {
   await studio.locator('#importTab').click();
   await (await chooser).setFiles({
     name: 'local.md', mimeType: 'text/markdown',
-    buffer: Buffer.from('# Local draft\n\nLocal content'),
+    buffer: Buffer.from('# Local draft\n\n**Local content**'),
   });
   await studio.locator('footer').filter({hasText:'已匯入雲端 1 張'}).waitFor();
   assert.equal(await studio.locator('#cloudPools').isVisible(), true);
@@ -41,7 +41,32 @@ module.exports = async (page) => {
   assert.equal(await page.evaluate(() => Object.keys(window.library.aiCandidates).length), 2);
   assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length), 2);
   await studio.locator('[data-id="list"] button').filter({hasText:'Local draft'}).click();
+  // Imported Markdown must open in preview and toggle back without data changes.
+  await item('preview').click();
+  assert.equal(await item('rendered').isVisible(), true);
+  assert.equal(await item('body').isHidden(), true);
+  assert.equal(await item('rendered').locator('strong').textContent(), 'Local content');
+  assert.equal(await item('preview').textContent(), '編輯');
+  await item('preview').click();
+  assert.equal(await item('body').isVisible(), true);
+  assert.equal(await item('rendered').isHidden(), true);
+  assert.equal(await item('body').inputValue(), '**Local content**');
+  // Undo and redo should refresh the visible preview, not switch to editing.
   await item('body').fill('cloud work');
+  await item('preview').click();
+  await studio.locator('#tools').getByText('復原', {exact:true}).click();
+  assert.equal(await item('rendered').isVisible(), true);
+  assert.equal(await item('rendered').locator('strong').textContent(), 'Local content');
+  await studio.locator('#tools').getByText('重做', {exact:true}).click();
+  assert.equal(await item('rendered').isVisible(), true);
+  assert.equal(await item('rendered').textContent(), 'cloud work\n');
+  await item('map').click();
+  assert.equal(await item('mapView').isVisible(), true);
+  assert.equal(await item('rendered').isHidden(), true);
+  assert.equal(await item('mapView').locator('svg g title').textContent(), 'Local draft');
+  await item('map').click();
+  assert.equal(await item('body').isVisible(), true);
+  assert.equal(await item('body').inputValue(), 'cloud work');
   await studio.locator('.group-add').click();
   await studio.locator('.group-search').fill('本地/測試');
   await studio.locator('.group-search').press('Enter');

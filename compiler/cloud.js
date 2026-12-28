@@ -51,8 +51,7 @@ if (!review) {
       if (!candidate || body.disabled || !candidate[key].length) return;
       candidate[opposite].push(candidate.body);
       candidate.body = body.value = candidate[key].pop();
-      if (!$('[data-id="mapView"]').hidden) $('[data-id="map"]').click();
-      if (body.hidden) review.preview();
+      // changed() redraws the active text or relation preview without switching views.
       review.changed();
     };
     tools.append(button);
