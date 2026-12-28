@@ -1,4 +1,4 @@
-import { cleanGroupPath, newPath, groupColor } from '../graph/group-colors.js';
+import { cleanGroupPath, groupColor } from '../graph/group-colors.js';
 import { ancestors } from '../graph/group-affinity.js';
 
 const label = (path) => path.replaceAll('/', ' / ');
@@ -28,7 +28,7 @@ export function mountGroups(host, { read, write, catalog, readonly = false }) {
     input = element('input', 'group-search'),
     list = element('div', 'group-options');
   menu.setAttribute('popover', 'auto');
-  input.placeholder = '搜尋或建立群組';
+  input.placeholder = '搜尋既有群組';
   input.setAttribute('aria-label', input.placeholder);
   menu.append(input, list);
   host.append(menu);
@@ -39,7 +39,7 @@ export function mountGroups(host, { read, write, catalog, readonly = false }) {
     keys = [],
     branches,
     composing = false;
-  const add = button('group-add', '＋', '新增群組', open);
+  const add = button('group-add', '＋', '選擇群組', open);
   function commit(next) {
     write(next);
     refresh();
@@ -163,10 +163,9 @@ export function mountGroups(host, { read, write, catalog, readonly = false }) {
   function draw() {
     choices = [];
     list.replaceChildren();
-    const query = input.value.trim().replace(/\s*[/／]\s*/g, '/'),
-      valid = newPath(input.value);
+    const query = input.value.trim().replace(/\s*[/／]\s*/g, '/');
     const visible = new Set(['']);
-    function row(path, create = false) {
+    function row(path) {
       const selected = paths.includes(path),
         line = element('div', 'group-option');
       const toggle = () => {
@@ -181,28 +180,17 @@ export function mountGroups(host, { read, write, catalog, readonly = false }) {
         else line.style.paddingLeft = parseInt(line.style.paddingLeft) + 30 + 'px';
       }
       const choose = () => {
-        if (selected) return;
-        menu.hidePopover();
-        commit([...paths, path]);
-        add.focus({ preventScroll: true });
+        commit(selected ? paths.filter((p) => p !== path) : [...paths, path]);
+        input.focus({ preventScroll: true });
       };
       const pick = button(
         'group-pick',
-        (create ? '＋ 建立 ' : selected ? '✓ ' : '') + (query ? label(path) : path.split('/').at(-1)),
+        (selected ? '☑ ' : '☐ ') + (query ? label(path) : path.split('/').at(-1)),
         path,
         choose,
       );
       pick.setAttribute('aria-pressed', String(selected));
       line.append(pick);
-      if (!create)
-        line.append(
-          button('group-child', '＋', '新增子群組 ' + path, () => {
-            input.value = path + '/';
-            cursor = 0;
-            draw();
-            input.focus();
-          }),
-        );
       choices.push({ el: line, path, choose, toggle });
       list.append(line);
     }
@@ -211,13 +199,7 @@ export function mountGroups(host, { read, write, catalog, readonly = false }) {
       if (expanded.has(path)) visible.add(path);
       row(path);
     }
-    if (valid && !keys.includes(valid)) row(valid, true);
-    if (!choices.length)
-      list.textContent = query.endsWith('/')
-        ? '輸入子群組名稱'
-        : query
-          ? '請輸入有效群組名稱'
-          : '輸入名稱建立根群組';
+    if (!choices.length) list.textContent = '沒有符合的既有群組';
     cursor = Math.max(0, Math.min(cursor, choices.length - 1));
     position();
     activate();

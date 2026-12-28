@@ -59,14 +59,7 @@ export function createSpatialGroups({
     }
     return index;
   }
-  function palette(index) {
-    const overrides = new Map();
-    for (const [key, entry] of index) {
-      const color = customColor(entry.owner?.color);
-      if (color) overrides.set(key, color);
-    }
-    return overrides;
-  }
+  function palette() { return new Map(); }
 
   // Build once per graph render, including off-screen nodes. The map, local
   // view, group outlines and minimap all use this same set of colors.
@@ -152,91 +145,6 @@ export function createSpatialGroups({
     return raw;
   }
 
-  function editSpatialGroup(path) {
-    if (session.recoveryBusy) return;
-    if (!session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey)
-      return alert('請先載入 Firebase 卡片庫再編輯群組。本機預覽為唯讀。');
-    const dialog = document.createElement('dialog');
-    dialog.className = 'recovery-dialog spatial-group-dialog';
-    const heading = document.createElement('h3');
-    heading.textContent = '群組配色';
-    const form = document.createElement('form');
-    const { index, overrides } = libraryCatalog();
-    const scope = document.createElement('select');
-    scope.setAttribute('aria-label', '套用群組');
-    const parts = path.split('/');
-    for (let i = parts.length; i > 0; i--) {
-      const key = parts.slice(0, i).join('/');
-      scope.add(new Option(key, key));
-    }
-    const color = document.createElement('input');
-    color.type = 'color';
-    color.setAttribute('aria-label', '群組顏色');
-    const help = document.createElement('div');
-    help.className = 'hint';
-    let automatic;
-    function describe() {
-      const count = index.get(scope.value)?.members.size || 0;
-      help.textContent = (automatic ? '自動配色' : '自訂配色') + ' · ' + count +
-        ' 張成員卡。下層沿用此色系，已自訂顏色的子群組會保留原色。';
-    }
-    function preview(reset = false) {
-      automatic = reset || !overrides.has(scope.value);
-      color.value = groupColor(scope.value, overrides, reset);
-      describe();
-    }
-    scope.onchange = () => preview();
-    color.oninput = color.onchange = () => { automatic = false; describe(); };
-    preview();
-    const actions = document.createElement('div');
-    actions.className = 'spatial-group-actions';
-    const button = (label, fn) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = label;
-      b.onclick = fn;
-      return b;
-    };
-    const save = document.createElement('button');
-    save.type = 'submit';
-    save.textContent = '儲存';
-    const dissolve = button('解散', () => {
-      if (scope.value !== path || !confirm('移除群組歸屬，不刪除卡片？')) return;
-      for (const n of state.nodes.filter((n) => cardGroupPaths(n).includes(path)))
-        updateDetailField(n.id, 'groups', cardGroupPaths(n).filter((p) => p !== path));
-      dialog.close();
-    });
-    scope.addEventListener('change', () => { dissolve.hidden = scope.value !== path; });
-    actions.append(dissolve, button('恢復自動', () => preview(true)), button('取消', () => dialog.close()), save);
-    form.append(scope, color, help, actions);
-    dialog.append(heading, form);
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const key = scope.value;
-      if (session.recoveryBusy || !session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey) return;
-      for (const n of index.get(key).members) {
-        if (state.nodeMap.get(n.id) !== n) continue;
-        const configs = readGroupConfigs(n);
-        const existing = Object.hasOwn(configs, key) ? configs[key] : null;
-        if (automatic ? !existing?.color : existing?.color === color.value) continue;
-        const next = { ...existing };
-        if (automatic) delete next.color;
-        else next.color = color.value;
-        const updated = { ...configs, [key]: next };
-        if (!Object.keys(next).length) delete updated[key];
-        n.rawContent = setMetaValue(n.rawContent, 'groupConfig', JSON.stringify(updated));
-        scheduleFirebaseCardSave(n);
-      }
-      dialog.close();
-      state.groupCatalog = null;
-      renderGraph();
-      refreshOpenEditors();
-    });
-    dialog.addEventListener('close', () => dialog.remove(), { once: true });
-    document.body.append(dialog);
-    dialog.showModal();
-    scope.focus();
-  }
   let measure;
   function titleWidth(key) {
     if (!measure) {
@@ -279,11 +187,7 @@ export function createSpatialGroups({
         g.append('text').attr('font-size', 13).attr('pointer-events', 'none');
         return g;
       });
-    sel.select('text').on('contextmenu.group', (event, d) => {
-      event.preventDefault();
-      event.stopPropagation();
-      editSpatialGroup(d.key);
-    });
+    sel.select('text').on('contextmenu.group', null);
     sel
       .select('rect')
       .attr('fill', (d) => colorFor(d.key) + '18')
@@ -300,10 +204,7 @@ export function createSpatialGroups({
       .text((d) => d.key)
       .attr('pointer-events', 'all')
       .style('cursor', 'move')
-      .on('dblclick.group', (event, d) => {
-        event.stopPropagation();
-        editSpatialGroup(d.key);
-      })
+      .on('dblclick.group', null)
       .call(
         d3
           .drag()
