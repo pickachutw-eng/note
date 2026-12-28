@@ -79,6 +79,15 @@ export function createSpatialGroups({
     const previous = state.groupCatalog;
     if (previous?.nodes === state.nodes && previous.size === state.nodes.length) return previous;
     const index = buildGroupIndex();
+    if (session.layoutStorageKey === session.firebaseLayoutKey) {
+      for (const path of session.groupDirectory || []) {
+        const parts = path.split('/');
+        for (let i = 1; i <= parts.length; i++) {
+          const key = parts.slice(0, i).join('/');
+          if (!index.has(key)) index.set(key, { members: new Set(), primary: [], owner: null, ownerId: null });
+        }
+      }
+    }
     const overrides = palette(index);
     activeOverrides = overrides;
     const colors = new Map();

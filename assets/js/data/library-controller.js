@@ -178,6 +178,14 @@ export function createLibraryController({
       const db = getFirebaseDatabase();
       const snapshot = await db.ref(FIREBASE_CARDS_PATH).once('value');
       if (pendingCardSaves.size) throw Error('仍有未確認的儲存，請先完成儲存。');
+      session.groupDirectory = [];
+      session.groupDirectoryReady = false;
+      try {
+        const directory = await db.ref('groupDirectory').once('value');
+        session.groupDirectory = Object.values(directory.val() || {}).filter(p => typeof p === 'string');
+        session.groupDirectoryReady = true;
+      } catch (error) { console.warn('群組目錄尚未啟用', error); }
+      state.groupCatalog = null;
       const data = snapshot.val();
       const files = normalizeFirebaseCards(data);
 

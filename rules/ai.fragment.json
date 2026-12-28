@@ -123,5 +123,12 @@
   "cards_trash": {
     ".read": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true",
     ".write": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true"
+  },
+  "groupDirectory": {
+    ".read": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString())",
+    ".write": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true",
+    "$i": {
+      ".validate": "$i.matches(/^(0|[1-9][0-9]*)$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 180"
+    }
   }
 }
