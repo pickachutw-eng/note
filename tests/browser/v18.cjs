@@ -179,7 +179,6 @@ module.exports = async function (page, errors, fixture) {
   assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length),2);
   await studio.locator('[data-pool="candidate"]').click();
   await studio.locator('[data-id="list"] button').filter({hasText:'整編圖例'}).waitFor();
-  await studio.locator('[data-id="batchToggle"]').click();
   await studio.locator('[data-id="batchAll"]').click();
   await studio.locator('[data-id="batchAccept"]').click();
   await page.waitForFunction(() => Object.keys(window.library.cards).length === 4);

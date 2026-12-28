@@ -2,16 +2,45 @@ import { card, field, sha256 } from '../assets/js/exchange/schema.js';
 import { unzip, safePath } from '../assets/js/exchange/files.js';
 export const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 export function idOf(v) {
-  const id = String(v?.id ?? v?.uuid ?? v?.cardId ?? v ?? '').trim();
+  const value = v && typeof v === 'object' ? v.id ?? v.uuid ?? v.cardId : v;
+  const id = typeof value === 'string' || Number.isFinite(value) ? String(value).trim() : '';
   return id.length === 36 && uuid.test(id) ? id.toLowerCase() : id;
 }
 export const deleted = (v) =>
-  !!(v.deletedAt || v.deleted_at || v.isDeleted || v.isTrashed || v.trashed || v.inTrash || v.deleted === true);
+  !!(v?.deletedAt || v?.deleted_at || v?.isDeleted || v?.isTrashed || v?.trashed || v?.inTrash || v?.deleted === true);
+const record = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const rowValue = v => record(v) || typeof v === 'string' || Number.isFinite(v);
 export function rows(obj, ...keys) {
   for (const key of keys) {
     const value = obj?.[key];
+    if (Array.isArray(value)) return value.filter(rowValue);
+    if (record(value)) return Object.entries(value)
+      .filter(([,item]) => rowValue(item) || item === true)
+      .map(([id,item]) => ({id, ...(record(item) ? item : {})}));
+  }
+  return [];
+}
+export function collectionProblems(obj, keys, warn) {
+  for (const key of keys) {
+    if (!Object.hasOwn(obj || {}, key)) continue;
+    const value = obj[key];
+    if (!Array.isArray(value) && !record(value)) { warn(key + ' 欄位格式不支援'); continue; }
+    const invalid = Object.values(value).filter(item => !rowValue(item) && !(record(value) && item === true)).length;
+    if (invalid) warn(key + ' 有 ' + invalid + ' 筆無法解析的資料');
+  }
+}
+const cardKeys = ['cards','card','Cards','cardMap'];
+const boardKeys = ['whiteboards','boards','whiteBoards'];
+const trashKeys = ['trash','trashedCards','deletedCards'];
+const rootKeys = [...cardKeys, ...boardKeys, ...trashKeys, 'sections','whiteboardCards','whiteboardObjects','placements','whiteboard_cards','connections','edges','links'];
+const knownCardFields = new Set(['id','uuid','cardId','title','name','markdown','body','content','text','blocks','groups','type','createdAt','created_at','deletedAt','deleted_at','isDeleted','isTrashed','trashed','inTrash','deleted','links','references','whiteboards','placements']);
+function fieldName(key) { return /^[a-zA-Z_][a-zA-Z0-9_-]{0,39}$/.test(key) ? key : '其他欄位'; }
+function sourceCards(data, isAllData) {
+  if (Array.isArray(data)) return isAllData ? data : [];
+  for (const key of cardKeys) {
+    const value = data?.[key];
     if (Array.isArray(value)) return value;
-    if (value && typeof value === 'object') return Object.entries(value).map(([id, item]) => ({ id, ...item }));
+    if (record(value)) return Object.entries(value).map(([id, item]) => record(item) ? {id,...item} : null);
   }
   return [];
 }
@@ -54,7 +83,8 @@ function describe(value) {
   );
 }
 export async function compile(files, { allowPartial = false } = {}) {
-  const unknown = [];
+  const warnings = new Set();
+  const warn = (path, message) => warnings.add(path + '：' + message);
   const cards = new Map(),
     trash = new Set(),
     conflicts = [],
@@ -62,52 +92,84 @@ export async function compile(files, { allowPartial = false } = {}) {
     assets = new Map(),
     docs = [];
   for (const [path, file] of files) {
-    if (/(?:^|\/)all-data\.json$/i.test(path)) {
-      const json = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
+    if (/\.json$/i.test(path)) {
+      const isAllData = /(?:^|\/)all-data(?:\s*\(\d+\))?\.json$/i.test(path);
+      let json;
+      try { json = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); }
+      catch { warn(path, 'JSON 語法無法解析，已略過此檔'); continue; }
       const data = json?.data ?? json;
-      const entries = Array.isArray(data) ? data : rows(data, 'cards', 'card', 'Cards', 'cardMap');
-      for (const source of new Set([json, data]))
-        for (const t of rows(source, 'trash', 'trashedCards', 'deletedCards')) trash.add(idOf(t));
-      if (!entries.length && !rows(data, 'whiteboards').length) {
-        unknown.push('All-Data.json 欄位（' + describe(data) + '）');
+      const entries = sourceCards(data, isAllData);
+      for (const source of new Set([json, data])) {
+        collectionProblems(source, rootKeys, message => warn(path, message));
+        for (const t of rows(source, ...trashKeys)) {
+          const id = idOf(t);
+          if (id) trash.add(id); else warn(path, '垃圾桶項目缺少有效識別碼');
+        }
+        if (record(source)) {
+          for (const key of Object.keys(source)) {
+            if (!rootKeys.includes(key) && !(source === json && key === 'data'))
+              warn(path, '未支援欄位 ' + fieldName(key));
+          }
+        }
+      }
+      if (!entries.length && !rootKeys.some(key => rows(data, key).length)) {
+        warn(path, '未找到可解析的卡片或白板（' + describe(data) + '）');
         continue;
       }
       sources.push(data);
       for (const item of entries) {
+        if (!record(item)) { warn(path, '無法解析的卡片項目'); continue; }
         const id = idOf(item.id ?? item.uuid ?? item.cardId);
-        if (!id) throw Error('JSON 卡片缺少識別碼');
-        if (deleted(item)) {
-          trash.add(id);
-          continue;
+        if (!id) { warn(path, 'JSON 卡片缺少識別碼'); continue; }
+        if (deleted(item)) { trash.add(id); continue; }
+        try {
+          for (const key of Object.keys(item))
+            if (!knownCardFields.has(key)) warn(path, '卡片未支援欄位 ' + fieldName(key));
+          const body = item.markdown ?? item.body ?? item.content ?? item.text ?? item.blocks ?? '';
+          const title = item.title ?? item.name;
+          if (title != null && typeof title !== 'string') warn(path, '卡片標題欄位格式不支援');
+          const c = card(plain(body), id, typeof title === 'string' ? title : undefined);
+          c.id = id;
+          c.original = item;
+          if (item.groups != null) {
+            if (Array.isArray(item.groups)) {
+              c.groups = item.groups.filter(g => typeof g === 'string' && g.trim());
+              if (c.groups.length !== item.groups.length) warn(path, '卡片 groups 欄位有無法解析的值');
+            } else warn(path, '卡片 groups 欄位格式不支援');
+          }
+          if (item.type != null) {
+            if (['概念卡', '資料卡', '問題卡', '判斷卡'].includes(item.type)) c.type = item.type;
+            else warn(path, '卡片 type 欄位格式不支援，使用預設類型');
+          }
+          const createdAt = item.createdAt ?? item.created_at;
+          if (createdAt != null) {
+            if (typeof createdAt === 'string' || Number.isFinite(createdAt)) c.createdAt = String(createdAt);
+            else warn(path, '卡片建立時間欄位格式不支援');
+          }
+          collectionProblems(item, ['links','references','whiteboards','placements'], message => warn(path, '卡片 ' + message));
+          if (typeof body !== 'string') {
+            c.issues.push('結構化正文需核對');
+            if (!c.body.trim()) warn(path, '卡片結構化正文無法解析，保留其他可用欄位');
+          }
+          if (!c.body.trim()) c.issues.push('空白正文需核對');
+          if (cards.has(id)) {
+            conflicts.push(item);
+            cards.get(id).issues.push('重複 UUID');
+            continue;
+          }
+          cards.set(id, c);
+        } catch {
+          warn(path, '部分卡片內容無法解析，已略過');
         }
-        const body = item.markdown ?? item.body ?? item.content ?? item.text ?? item.blocks ?? '';
-        const c = card(plain(body), id, item.title || item.name);
-        c.id = id;
-        c.original = item;
-        if (Array.isArray(item.groups)) c.groups = item.groups.filter((g) => typeof g === 'string');
-        if (typeof item.type === 'string' && ['概念卡', '資料卡', '問題卡', '判斷卡'].includes(item.type))
-          c.type = item.type;
-        c.createdAt = String(item.createdAt ?? item.created_at ?? c.createdAt);
-        if (typeof body !== 'string') c.issues.push('結構化正文需核對');
-        if (!c.body.trim()) c.issues.push('空白正文需核對');
-        if (cards.has(id)) {
-          conflicts.push(item);
-          cards.get(id).issues.push('重複 UUID');
-          continue;
-        }
-        cards.set(id, c);
       }
     } else if (/\.md$/i.test(path)) docs.push([path, file]);
     else assets.set(path, file);
   }
+  const unknown = [...warnings];
   const diagnostic = '無法辨識 ' + unknown.join('、');
-  if (unknown.length && (!allowPartial || !docs.length))
-    throw Error(
-      diagnostic +
-        '。' +
-        (!docs.length ? '找不到 Markdown，請選含 .md 與圖片的匯出資料夾。' : '') +
-        '未匯入',
-    );
+  if (unknown.length && !allowPartial) throw Error(diagnostic + '。未匯入');
+  if (unknown.length && !docs.length && !cards.size)
+    throw Error(diagnostic + '。找不到 Markdown 或可解析的 JSON 卡片，未匯入');
   const paired = new Set();
   for (const [path, file] of docs) {
     const raw = await file.text(),

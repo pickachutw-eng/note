@@ -1,5 +1,5 @@
 import { bindImages } from '../assets/js/ui/attachments.js';
-import { readImport, prepareImport } from './direct-import.js';
+import { readImport, prepareImport } from './direct-import.js?v=2.2.5';
 
 // The authenticated parent alone may write to Firebase. Selected files and the
 // checked import package live only in memory for this operation, never IndexedDB.
@@ -82,13 +82,16 @@ if (!review) {
       try {
         status('讀取選取的檔案…');
         const workspace = await readImport(files, window.JSZip);
+        const partial = [];
         if (workspace.unknown?.length) {
-          if (!confirm('部分 All-Data.json 無法辨識，群組、連線、時間、座標及垃圾桶狀態可能不完整。仍要匯入可解析卡片嗎？')) {
-            message = '已取消匯入。'; return;
-          }
           issues.push(...workspace.unknown.map(name => '未解析：' + name));
+          partial.push('部分 JSON 欄位或檔案無法解析，將略過；群組、連線、時間、座標及垃圾桶狀態可能不完整。');
         }
-        if (workspace.unresolved?.length) issues.push('有 ' + workspace.unresolved.length + ' 筆來源關聯無法配對。');
+        if (workspace.unresolved?.length) {
+          const note = '有 ' + workspace.unresolved.length + ' 筆來源關聯無法配對。';
+          issues.push(note);
+          partial.push(note);
+        }
         if (!workspace.cards.length) { message = '沒有可匯入的卡片，請選擇 Markdown、JSON 或完整匯出資料夾。'; return; }
         const prepared = await prepareImport(workspace, status);
         issues.push(...prepared.failures);
@@ -96,7 +99,7 @@ if (!review) {
           message = '沒有可匯入的卡片，請查看匯入問題。'; return;
         }
         if (uid !== frame.importScope()) throw Error('登入帳戶已變更');
-        const result = await frame.submitCards(prepared.files, status, {expectedUid:uid});
+        const result = await frame.submitCards(prepared.files, status, {expectedUid:uid, partial:partial.join('\n')});
         if (!result) { message = '已取消匯入，原始檔案未變更。'; return; }
         issues.push(...result.errors);
         message = '已匯入雲端 ' + result.added.length + ' 張，原已存在 ' + result.duplicates.length +

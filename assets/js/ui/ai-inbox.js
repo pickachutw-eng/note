@@ -41,7 +41,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.4';
+    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.5';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -120,7 +120,6 @@ export function bindInbox({
       doc.getElementById('importTab').hidden = doc.getElementById('folderTab').hidden = pool !== 'import';
       const report = doc.getElementById('importReport');
       report.hidden = pool !== 'import' || !report.querySelector('li');
-      ui.batchToggle.hidden = pool === 'accepted';
     }
     function actionsFor(r) {
       if (!r) return [];
@@ -288,10 +287,10 @@ export function bindInbox({
       ui.duplicates.textContent =
         name && found.length ? '同名正式卡片 · ' + found.map((n) => n.id).join('、') + '（可選擇合併）' : '';
     }
-    function list() {
-      ui.list.replaceChildren();
+    const batchActive = () => pool === 'candidate' || batchMode;
+    function filteredItems(view = views()) {
       const q = ui.query.value.trim().toLowerCase();
-      const items = Object.entries(views())
+      return Object.entries(view)
         .filter(
           ([, r]) =>
             (!ui.source.value || ui.source.value === r.provider) &&
@@ -299,6 +298,10 @@ export function bindInbox({
             (r.title + ' ' + r.content + ' ' + (r.importMeta || '')).toLowerCase().includes(q),
         )
         .sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+    }
+    function list() {
+      ui.list.replaceChildren();
+      const items = filteredItems();
       for (const [id, r] of items) {
         const item = doc.createElement('button');
         item.textContent = r.title;
@@ -311,7 +314,7 @@ export function bindInbox({
         item.onclick = () => {
           if (discard()) show(id);
         };
-        if (batchMode && actionsFor(r).length) {
+        if (batchActive() && actionsFor(r).length) {
           const row = doc.createElement('div');
           row.className = 'candidate-batch-row';
           const check = doc.createElement('input');
@@ -333,24 +336,39 @@ export function bindInbox({
     const batchActions = { stage: 'batchStage', accept: 'batchAccept', archive: 'batchArchive', delete: 'batchDelete', restore: 'batchRestore', purge: 'batchPurge' };
     const batchLabels = {stage:'移入備選',accept:'收錄',archive:'封存',delete:'刪除',restore:'還原',purge:'永久刪除'};
     function batchControls() {
-      ui.batchToggle.textContent = batchMode ? '取消多選' : '多選';
-      ui.batchAll.hidden = !batchMode;
-      const visible = views();
-      const allowed = Object.values(visible).flatMap(actionsFor);
+      const candidate = pool === 'candidate', selecting = batchActive(), view = views();
+      const selectable = filteredItems(view).filter(([,row]) => actionsFor(row).length);
+      const allSelected = selectable.length > 0 && selectable.every(([id]) => batch.has(id));
+      ui.batchToggle.hidden = pool === 'accepted' || (candidate && !batch.size);
+      ui.batchToggle.textContent = candidate ? '清除選取' : batchMode ? '取消多選' : '多選';
+      ui.batchToggle.disabled = busy;
+      ui.batchAll.hidden = !selecting;
+      ui.batchAll.disabled = busy || !selectable.length;
+      ui.batchAll.textContent = allSelected ? '取消全選' : '全選目前列表';
+      ui.batchAll.setAttribute('aria-pressed', String(allSelected));
+      // The main action is always visible in the candidate pool, including
+      // before a selection is made. No separate "multi-select" mode is needed.
+      const allowed = Object.values(view).flatMap(actionsFor);
       for (const [action, key] of Object.entries(batchActions)) {
-        ui[key].hidden = !batchMode || !allowed.includes(action);
-        ui[key].textContent = batchLabels[action] + ' ' + batch.size;
-        ui[key].disabled = !batch.size || busy || [...batch].some(id => !actionsFor(visible[id]).includes(action));
+        const mainAction = candidate && action === 'accept';
+        ui[key].hidden = !mainAction && (!selecting || !allowed.includes(action) || (candidate && !batch.size));
+        ui[key].textContent = mainAction ? '批次放入地圖' + (batch.size ? '（' + batch.size + ' 張）' : '') : batchLabels[action] + ' ' + batch.size;
+        ui[key].disabled = !batch.size || busy || [...batch].some(id => !actionsFor(view[id]).includes(action));
       }
     }
     ui.batchToggle.onclick = () => {
       if (busy || pool === 'accepted') return;
-      batchMode = !batchMode;
+      if (pool !== 'candidate') batchMode = !batchMode;
       batch.clear();
       list();
     };
     ui.batchAll.onclick = () => {
-      for (const [id, row] of list()) if (actionsFor(row).length) batch.add(id);
+      if (busy) return;
+      const items = filteredItems().filter(([,row]) => actionsFor(row).length);
+      const allSelected = items.length > 0 && items.every(([id]) => batch.has(id));
+      for (const [id] of items) {
+        if (allSelected) batch.delete(id); else batch.add(id);
+      }
       list();
     };
     function show(id) {
@@ -700,7 +718,10 @@ export function bindInbox({
       if (!chosen.length || chosen.some(([,r]) => !actionsFor(r).includes(action))) return tell('所選分區不支援該操作。');
       const prompt = action === 'accept' ? '確定收錄？同 ID 衝突及未解析的 AI 連結將略過，不會自動合併。' :
         action === 'purge' ? '永久刪除後無法復原，共用圖片不會刪除。確定？' : '確定進行批次操作？';
-      if (!confirm(batchLabels[action] + ' ' + chosen.length + ' 張。' + prompt)) return;
+      const displayed = new Set(filteredItems(view).map(([id]) => id));
+      const hiddenCount = chosen.filter(([id]) => !displayed.has(id)).length;
+      if (!confirm((action === 'accept' ? '批次放入地圖' : batchLabels[action]) + ' ' + chosen.length + ' 張。' +
+        (hiddenCount ? '其中 ' + hiddenCount + ' 張不在目前篩選結果。' : '') + prompt)) return;
       const db = getFirebaseDatabase(), user = session.authController.user, nodes = new Map(state.nodeMap);
       let done = 0, unmarked = 0;
       const failed = [];

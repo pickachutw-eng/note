@@ -75,3 +75,43 @@ test('retired local workspace page and persistence modules no longer exist', () 
   assert.doesNotMatch(controller,/direct = false|onBatchUndone/);
   assert.match(controller,/!expectedUid/);
 });
+
+test('JSON-only partial sources retain valid fields, boards and edges while reporting skipped data', async () => {
+  const workspace = await readImport([file('Export/All-Data(4).json', JSON.stringify({
+    cards: [
+      {id:'a',title:'Alpha',body:'Text',type:'資料卡',groups:['Topics',null,{}],createdAt:'2001-01-01',unknownField:{private:'secret'}},
+      null, {id:{invalid:true},body:'broken'}, {id:'b',title:'Beta',body:'Other',groups:42},
+      {id:'gone',title:'Deleted',body:'never import'}
+    ],
+    trash:{gone:true},
+    whiteboards:[null,{id:'board',name:'Research',sections:[null,{id:'s',name:'Section'}],
+      cards:[null,{cardId:'a',sectionId:'s',x:10,y:20},{cardId:'b',position:{x:'bad'}}],
+      connections:[null,{from:'a',to:'b'}]}],
+    unsupportedRoot:'private'
+  }), 'application/json')]);
+  assert.deepEqual(workspace.cards.map(c=>c.id),['a','b']);
+  assert.match(workspace.unknown.join('\n'),/unknownField/);
+  assert.match(workspace.unknown.join('\n'),/unsupportedRoot/);
+  assert.match(workspace.unknown.join('\n'),/groups/);
+  assert.doesNotMatch(workspace.unknown.join('\n'),/secret|private/);
+  const result = await prepareImport(workspace);
+  assert.deepEqual(result.failures,[]);
+  const {cards} = await unpack(result.files);
+  assert.deepEqual(cards[0].groups,['Topics','Research/Section']);
+  assert.deepEqual(cards[0].links,['b']);
+  assert.equal(cards[0].createdAt,'2001-01-01');
+  assert.equal(cards[0].type,'資料卡');
+  assert.deepEqual(cards[0].positions,[{board:'board',name:'Research',x:10,y:20}]);
+  assert.deepEqual(cards[1].groups,['Research']);
+});
+test('broken JSON syntax does not prevent importing valid Markdown or another JSON file', async () => {
+  const w = await readImport([
+    file('Export/broken.json','{"cards": [ bad', 'application/json'),
+    file('Export/metadata.json',JSON.stringify({cards:[{id:'a',title:'A',body:'valid'}]}),'application/json'),
+    file('Export/b.md','---\nid: b\n---\n# B\n\nvalid')
+  ]);
+  assert.deepEqual(w.cards.map(c=>c.id),['a','b']);
+  assert.match(w.unknown.join('\n'),/broken\.json.*JSON 語法無法解析/);
+  assert.deepEqual((await unpack((await prepareImport(w)).files)).cards.map(c=>c.id),['a','b']);
+  await assert.rejects(readImport([file('broken.json','{bad','application/json')]),/找不到 Markdown/);
+});
