@@ -106,7 +106,7 @@ export async function compile(files, { allowPartial = false } = {}) {
       diagnostic +
         '。' +
         (!docs.length ? '找不到 Markdown，請選含 .md 與圖片的匯出資料夾。' : '') +
-        '未取代工作區',
+        '未匯入',
     );
   const paired = new Set();
   for (const [path, file] of docs) {
@@ -149,7 +149,7 @@ export async function compile(files, { allowPartial = false } = {}) {
     paired.add(id);
   }
   for (const id of trash) cards.delete(id);
-  if (unknown.length && !cards.size) throw Error(diagnostic + '。沒有可用卡片，未取代工作區');
+  if (unknown.length && !cards.size) throw Error(diagnostic + '。沒有可用卡片，未匯入');
   const titles = new Map();
   for (const c of cards.values()) titles.set(c.title, (titles.get(c.title) || 0) + 1);
   for (const c of cards.values()) if (titles.get(c.title) > 1) c.issues.push('標題重複');

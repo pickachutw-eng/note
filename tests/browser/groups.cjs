@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 
 module.exports = async (page) => {
-  await page.goto('http://localhost/compiler.html');
+  await page.goto('http://localhost/library.html');
   await page.evaluate(async () => {
     const { mountGroups } = await import('/assets/js/ui/group-picker.js');
     const host = document.createElement('div');

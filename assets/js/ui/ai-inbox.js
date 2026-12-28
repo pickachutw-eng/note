@@ -41,7 +41,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.3';
+    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.4';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -144,7 +144,6 @@ export function bindInbox({
     };
     const viewCard = (id) => {
       dirty = false;
-      editor.flush?.();
       panel.close();
       focusNode(id);
       selectNode(id);
@@ -459,7 +458,7 @@ export function bindInbox({
       rows = next;
       for (const id of batch) if (!views()[id] || !actionsFor(views()[id]).length) batch.delete(id);
       updateTabs();
-      if (!panel.open || !editor.active || !active()) return;
+      if (!panel.open || !active()) return;
       refreshList();
       if (!busy && !editor.busy && !dirty && selected !== '')
         show(selected && Object.hasOwn(views(), selected) ? selected : (list()[0]?.[0] ?? null));
@@ -495,7 +494,6 @@ export function bindInbox({
       if (!panel.open || frame.inert || editor.busy) return;
       if (afterImport) next = 'import';
       if (!switchPool(next)) return;
-      if (!editor.active && !editor.enter()) return;
       updateTabs();
       doc.getElementById('ai-targets').replaceChildren(...state.nodes.map((n) => new Option(n.title, n.id)));
       doc.getElementById('relation-targets').replaceChildren(...state.nodes.map(n=>new Option(n.title,n.id)));
@@ -542,7 +540,7 @@ export function bindInbox({
     ui.query.oninput = filter;
     ui.kind.onchange = ui.source.onchange = filter;
     const changed = () => {
-      if (!editor.active || ui.body.disabled) return;
+      if (ui.body.disabled) return;
       dirty = true;
       tell('尚未儲存備選修改');
       if (!ui.mapView.hidden) drawMap();
@@ -554,11 +552,11 @@ export function bindInbox({
     ui.links.onkeydown = event=>{ if(event.key === 'Enter') {event.preventDefault();addRelation();} };
     ui.addLink.onclick = addRelation;
     ui.title.addEventListener('input', () => {
-      if (editor.active) duplicates();
+      duplicates();
     });
     ui.merge.oninput = () => { ui.accept.textContent = ui.merge.value.trim() ? '合併至正式卡' : '收錄至大地圖'; };
     ui.body.onpaste = (e) => {
-      if (!editor.active || ui.body.disabled) return;
+      if (ui.body.disabled) return;
       const md = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
       const m = md.match(/^#\s+([^\n]+)\n+([\s\S]*)$/);
       if (!m || ui.title.value || ui.body.value) return;
@@ -614,7 +612,7 @@ export function bindInbox({
       ui.preview.textContent = ui.body.hidden ? '編輯' : '預覽';
       if (ui.body.hidden) renderPreview();
     };
-    const ready = () => editor.active && panel.open && !busy && !frame.inert && active() &&
+    const ready = () => panel.open && !busy && !frame.inert && active() &&
       !session.syncBusy && !session.syncSuspended && !session.recoveryBusy && !pendingCardSaves.size;
     function edit(input, previous, user) {
       return editDraft(input, previous, user);
@@ -741,7 +739,7 @@ export function bindInbox({
     }
     for (const action of ['save','stage','archive','accept','delete','restore','purge']) ui[action].onclick = () => submit(action);
     for (const [action,key] of Object.entries(batchActions)) ui[key].onclick = () => batchAction(action);
-    review = { enter, leave, canImport, finishImport, get pool() { return pool; }, receive: update, preview, changed, unsaved: () => busy || dirty || editor.busy || editor.unsaved };
+    review = { enter, leave, canImport, finishImport, get pool() { return pool; }, receive: update, preview, changed, unsaved: () => busy || dirty || editor.busy };
     return review;
   };
   return function start() {

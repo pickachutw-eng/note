@@ -27,15 +27,12 @@ if (frame?.connectInbox) {
 
 // Retain the cloud editor's undo/redo and attachment previews.
 const review = frame?.connectInbox?.({
-  enter: () => !busy,
   bindImages,
   reset(value) {
     candidate = {body: value, undo: [], redo: []};
     $('article').scrollTop = 0;
   },
-  get active() { return true; },
   get busy() { return busy; },
-  get unsaved() { return busy; },
 });
 if (!review) {
   status('請從卡片地圖開啟卡片庫並登入 Firebase。');
@@ -99,7 +96,7 @@ if (!review) {
           message = '沒有可匯入的卡片，請查看匯入問題。'; return;
         }
         if (uid !== frame.importScope()) throw Error('登入帳戶已變更');
-        const result = await frame.submitCards(prepared.files, status, {direct:true, expectedUid:uid});
+        const result = await frame.submitCards(prepared.files, status, {expectedUid:uid});
         if (!result) { message = '已取消匯入，原始檔案未變更。'; return; }
         issues.push(...result.errors);
         message = '已匯入雲端 ' + result.added.length + ' 張，原已存在 ' + result.duplicates.length +

@@ -80,16 +80,10 @@ button.active {
 }
 input,
 select,
-textarea,
-nav button,
-#links button {
+textarea {
   width: 100%;
   margin-bottom: 8px;
   text-align: left;
-}
-nav button,
-#links button {
-  overflow-wrap: anywhere;
 }
 h2 {
   font-size: 13px;
@@ -102,20 +96,12 @@ h2 {
   border: 0;
   padding: 0;
 }
-#empty {
-  margin: 18vh auto;
-  text-align: center;
-}
-#empty p {
-  color: #637779;
-}
 #body {
   height: 55vh;
   margin-top: 20px;
   font: 15px/1.7 monospace;
 }
 #preview,
-#props,
 pre {
   overflow-wrap: anywhere;
   white-space: normal;
@@ -149,10 +135,6 @@ button:disabled {
   article {
     max-height: 70vh;
   }
-  nav {
-    max-height: 25vh;
-    overflow: auto;
-  }
   article {
     min-height: 40vh;
   }
@@ -170,30 +152,10 @@ main {
   min-height: 0;
   height: auto;
 }
-#pools,
-#actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-#actions button,
 #tools button {
   font-size: 13px;
   line-height: 1.4;
   padding: 4px 8px;
-}
-#pools button.active,
-#send {
-  background: #126756;
-  color: white;
-}
-#sendPanel {
-  display: grid;
-  gap: 6px;
-}
-#sendPanel small {
-  color: #425950;
 }
 .danger {
   color: #b2392e;
@@ -210,56 +172,6 @@ main {
   main {
     flex: auto;
   }
-  #empty {
-    margin: 5vh auto;
-  }
-}
-#partial {
-  padding: 8px 16px;
-  color: #633800;
-  background: #fff0cb;
-}
-.thumbnails {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
-  gap: 8px;
-  margin: 12px 0;
-}
-.thumbnails button {
-  min-width: 0;
-  padding: 5px;
-  background: white;
-  border: 1px solid #ccdcd6;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-  cursor: zoom-in;
-}
-.thumbnails button:disabled {
-  cursor: default;
-}
-.thumbnails img {
-  display: block;
-  width: 100%;
-  height: 100px;
-  object-fit: contain;
-  margin-bottom: 4px;
-  background: #f3f5f6;
-  border-radius: 5px;
-}
-.thumbnails span {
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.thumbnails button[aria-expanded='true'] {
-  grid-column: 1/-1;
-  cursor: zoom-out;
-  border-color: var(--accent);
-}
-.thumbnails button[aria-expanded='true'] img {
-  height: auto;
-  max-height: 55vh;
 }
 
 header {
@@ -270,19 +182,11 @@ header strong {
   font-size: 16px;
 }
 header strong,
-header small,
-.file-actions > *,
 #closeStudio {
   white-space: nowrap;
 }
-.file-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
 header button,
-header label,
-#pools button {
+header label {
   font-size: 13px;
   line-height: 18px;
   padding: 4px 9px;
@@ -297,27 +201,6 @@ header label,
 #closeStudio:hover {
   background: #ffffff26;
 }
-#pools {
-  background: #183734;
-  border-top: 1px solid #ffffff26;
-  padding: 5px 14px;
-  gap: 6px;
-  margin: 0;
-}
-#history button {
-  width: 100%;
-  margin: 0 0 10px;
-}
-@media (max-width: 900px) {
-  .file-actions {
-    order: 1;
-    flex-basis: 100%;
-  }
-  .file-actions > * {
-    flex: auto;
-    text-align: center;
-  }
-}
 @media (max-width: 540px) {
   header {
     padding: 6px 9px;
@@ -329,56 +212,16 @@ header label,
     font-size: 15px;
     line-height: 20px;
   }
-  header small {
-    grid-row: 2;
-    line-height: 14px;
-    margin-top: -4px;
-    font-size: 12px;
-  }
   #closeStudio {
     grid-column: 2;
     grid-row: 1/3;
   }
-  .file-actions {
-    grid-column: 1/-1;
-    gap: 4px;
-  }
-  #pools {
-    gap: 4px;
-    padding: 5px 9px;
-  }
-  #pools button {
-    flex: auto;
-  }
   header button,
   header label,
-  #pools button {
-    font-size: 12px;
-    padding: 5px 4px;
-    min-height: 32px;
-  }
-}
-@media (max-width: 350px) {
-  .file-actions {
-    display: grid;
-    grid-template-columns: repeat(6, 1fr);
-  }
-  .file-actions > * {
-    grid-column: span 2;
-  }
-  .file-actions label {
-    grid-column: span 3;
-  }
-  #pools {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-  }
 }
 @media (pointer: coarse) {
   header button,
   header label,
-  #pools button,
-  #actions button,
   #tools button {
     min-height: 34px;
   }
