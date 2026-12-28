@@ -50,7 +50,7 @@ module.exports = async function (page, errors, fixture) {
     mimeType: 'application/zip',
     buffer: await zip.generateAsync({ type: 'nodebuffer' }),
   };
-  await page.goto('http://localhost/compiler.html');
+  await page.goto('http://localhost/library.html');
   const compressed = await page.evaluate(async () => {
     const { compressImage, compressImport } = await import('/assets/js/exchange/compress.js');
     const { pack, unpack } = await import('/assets/js/exchange/archive.js');
@@ -102,71 +102,6 @@ module.exports = async function (page, errors, fixture) {
   assert.ok(compressed.ok && compressed.size < compressed.original);
   assert.deepEqual(compressed.dimensions, [2048, 1024]);
   assert.equal(compressed.alpha, 0);
-  const path = require('node:path');
-  const folder = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'note-folder-'));
-  try {
-    fs.mkdirSync(path.join(folder, 'images'));
-    fs.writeFileSync(path.join(folder, 'All-Data.json'), '{"unsupported":{}}');
-    fs.writeFileSync(path.join(folder, 'card.md'), '# Test\n\n![pic](images/圖 例.png)\n\n![[圖 例.PNG|240]]');
-    fs.writeFileSync(path.join(folder, 'images/圖 例.PNG'), png);
-    await page.locator('#folder').setInputFiles(folder);
-    await page.locator('#partial').waitFor();
-    const thumbs = page.locator('#props .thumbnails img');
-    await page.waitForFunction(
-      () =>
-        [...document.querySelectorAll('#props .thumbnails img')].filter((img) => img.naturalWidth > 0)
-          .length === 2,
-    );
-    await thumbs.first().click();
-    assert.equal(await page.locator('.thumbnails button[aria-expanded=true]').count(), 1);
-    const source = await page.locator('#body').inputValue();
-    await page.locator('#body').fill('純文字');
-    assert.equal(await page.locator('.thumbnails').count(), 0);
-    await page.locator('#body').fill(source);
-    assert.equal(await thumbs.count(), 2);
-    await page.locator('#mode').click();
-    assert.match(await page.locator('#props').innerText(), /已配對 2/);
-    await page.locator('.note-image').first().click();
-    await page.locator('.note-image').last().click();
-    await page.waitForFunction(
-      () => [...document.querySelectorAll('.image-open')].filter((img) => img.naturalWidth > 0).length === 2,
-    );
-    await page.locator('#reset').click();
-    await page.locator('#partial').waitFor({ state: 'hidden' });
-  } finally {
-    fs.rmSync(folder, { recursive: true, force: true });
-  }
-  await page.locator('#files').setInputFiles(input);
-  await page.locator('#body').waitFor();
-  assert.equal(await page.locator('#preview').isVisible(), false);
-  await page.locator('#mode').click();
-  await page.locator('#preview .note-image').first().waitFor();
-  assert.equal(await page.locator('nav button').count(), 2);
-  assert.equal(await page.locator('#links button').count(), 1);
-  assert.equal(await page.locator('.thumbnails button:disabled').count(), 1);
-  await page.locator('#issues').selectOption('缺少圖片');
-  assert.equal(await page.locator('nav button').count(), 1);
-  await page.locator('#preview .note-image.missing').click({ button: 'right' });
-  const choose = page.waitForEvent('filechooser');
-  await page.getByText('重新配對', { exact: true }).click();
-  await (await choose).setFiles({ name: 'fixed.png', mimeType: 'image/png', buffer: png });
-  await page.locator('#preview .note-image.missing').waitFor({ state: 'detached' });
-  assert.equal(await page.locator('.thumbnails img').count(), 2);
-  await page.locator('#issues').selectOption('');
-  await page.locator('nav button').last().click();
-  assert.equal(await page.locator('.thumbnails').count(), 0);
-  await page.locator('nav button').first().click();
-  await page.locator('#search').fill('圖例');
-  assert.equal(await page.locator('nav button').count(), 1);
-  await page.locator('#search').fill('');
-  assert.equal(await page.locator('#map, #export').count(), 0);
-  await page.locator('#title').fill('整編圖例');
-  await page.locator('#save').click();
-  await page.waitForFunction(() => document.querySelector('footer').textContent.includes('已保存'));
-  await page.reload();
-  await page.locator('#resume').click();
-  await page.waitForFunction(() => document.querySelector('#title').value === '整編圖例');
-  assert.equal(await page.evaluate(() => typeof window.firebase), 'undefined');
   const version = fs.readFileSync('VERSION', 'utf8').trim();
   const loaded = [];
   page.on('request', (request) => {

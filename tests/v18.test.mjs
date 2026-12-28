@@ -129,19 +129,6 @@ test('prefer exact relative image path and never guess ambiguous names', () => {
   assert.equal(locate(files, 'card.md', 'a%20b.png').issue, '配對衝突');
   assert.equal(locate(files, 'card.md', 'missing.jpg').issue, '缺少圖片');
 });
-import { suggest } from '../compiler/suggestions.js';
-test('recommendations do not mutate inputs or trust invented IDs', async () => {
-  const a = card('abc', 'a'),
-    b = card('abc', 'b'),
-    old = JSON.stringify(a);
-  const result = await suggest([a, b], a, {
-    availability: async () => 'available',
-    create: async () => ({ prompt: async () => '{"links":["not-found"],"type":"資料卡"}', destroy() {} }),
-  });
-  assert.deepEqual(result.duplicates, ['b']);
-  assert.deepEqual(result.links, []);
-  assert.equal(JSON.stringify(a), old);
-});
 import { pack, unpack } from '../assets/js/exchange/archive.js';
 test('archive round trip verifies hashes, positions and deduplicates embedded files', async () => {
   const data =
@@ -255,18 +242,17 @@ test('unknown All-Data requires explicit partial mode and usable Markdown', asyn
   await assert.rejects(compile(files, { allowPartial: true }), /沒有可用卡片/);
   files.set('top/cards/book.md', new Blob(['# Book\n![pic](../images/a.png)']));
   files.set('top/images/a.png', new Blob());
-  await assert.rejects(compile(files), /未取代工作區/);
+  await assert.rejects(compile(files), /未匯入/);
   const w = await compile(files, { allowPartial: true });
   assert.equal(w.cards.length, 1);
   assert.equal(locate(w.assets, w.cards[0].path, '../images/a.png').key, 'top/images/a.png');
   assert.doesNotMatch(w.unknown[0], /private/);
 });
-import { previewBody, mediaSummary } from '../compiler/media.js';
+import { previewBody } from '../compiler/media.js';
 test('image aliases and spaced paths resolve without rewriting original or code samples', async () => {
   const body = '![圖](images/圖 例 (1).png) ![[圖 例 (1).PNG|123]] `![[code.png]]`';
   const assets = new Map([['root/images/圖 例 (1).PNG', new Blob(['test'], { type: 'image/png' })]]);
   const c = card('# Test\n\n' + body, 'test');
-  assert.match(mediaSummary({ assets }, c), /已配對 2/);
   const converted = previewBody(c.body);
   assert.equal(imageRefs(converted).length, 2);
   assert.ok(converted.includes('`![[code.png]]`'));

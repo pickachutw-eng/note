@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { readImport, prepareImport } from '../compiler/direct-import.js';
 import { unpack, pack } from '../assets/js/exchange/archive.js';
 import { card } from '../assets/js/exchange/schema.js';
@@ -65,4 +65,13 @@ test('the main library has only the direct-cloud interface and no local workspac
   assert.doesNotMatch(html,/\sid="(?:localTab|cloudTab|poolFilter|send|save|resume|reset|localScope)"/);
   assert.match(read('assets/js/ui/ai-inbox.js'),/frame\.src = 'library\.html/);
   assert.doesNotMatch(read('compiler/cloud.js'),/indexedDB\.open|autoProgress\(/);
+});
+
+test('retired local workspace page and persistence modules no longer exist', () => {
+  for (const file of ['compiler.html','compiler/main.js','compiler/progress.js','compiler/pools.js','compiler/suggestions.js']) {
+    assert.equal(existsSync(new URL('../'+file,import.meta.url)),false,file);
+  }
+  const controller = readFileSync(new URL('../assets/js/exchange/controller.js',import.meta.url),'utf8');
+  assert.doesNotMatch(controller,/direct = false|onBatchUndone/);
+  assert.match(controller,/!expectedUid/);
 });

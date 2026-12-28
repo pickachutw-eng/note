@@ -27,8 +27,6 @@ function visit(url) {
 const entry = visit(new URL('app.js', root));
 await entry.link((spec, parent) => modules.get(new URL(spec, parent.identifier).href));
 const appCount = modules.size;
-const tool = visit(new URL('main.js', compiler));
-await tool.link((spec, parent) => modules.get(new URL(spec, parent.identifier).href));
 const cloud = visit(new URL('cloud.js', compiler));
 await cloud.link((spec, parent) => modules.get(new URL(spec, parent.identifier).href));
 const files = new Set([...modules.keys()].map((url) => fileURLToPath(url)));

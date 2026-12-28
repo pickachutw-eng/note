@@ -87,9 +87,9 @@ export function bindExchange({
     if (reload) await loadFirebaseCards();
   }
   // Only the embedded same-origin editor receives this capability. Never send credentials.
-  frame.submitCards = async (files, report = () => {}, {direct = false, expectedUid} = {}) => {
+  frame.submitCards = async (files, report = () => {}, {expectedUid} = {}) => {
     if (!studio.open || frame.inert) throw Error('請從卡片庫開啟匯入區');
-    if (direct && (!expectedUid || expectedUid !== session.authController?.user?.uid)) throw Error('登入帳戶已變更');
+    if (!expectedUid || expectedUid !== session.authController?.user?.uid) throw Error('登入帳戶已變更');
     let receipt, stage = '驗證匯入資料';
     await run(
       async (_ref, _key, guard, cloudView) => {
@@ -109,7 +109,7 @@ export function bindExchange({
         const saved = savings(new Set(w.assets.keys()));
         // Ordinary file selection is the explicit import action. Ask only when
         // the existing compression policy would convert original images.
-        if ((!direct || saved) && !confirm('將 ' + w.cards.length + ' 張卡片存入雲端匯入區？已授權的 AI 可讀取其文字；圖片仍由本人帳戶管理。相同來源 ID 不會覆蓋既有備選卡。' + saved))
+        if (saved && !confirm('將 ' + w.cards.length + ' 張卡片存入雲端匯入區？已授權的 AI 可讀取其文字；圖片仍由本人帳戶管理。相同來源 ID 不會覆蓋既有備選卡。' + saved))
           return;
         stage = '寫入雲端匯入區';
         receipt = await importCandidates({
@@ -147,7 +147,6 @@ export function bindExchange({
         return;
       guard();
       await rollback(ref, target);
-      if (target.batchId) frame.onBatchUndone?.(target.batchId);
       return true;
     });
   document.getElementById('exportNote').onclick = () =>

@@ -1,6 +1,5 @@
-/* One review workspace, with isolated local import and cloud candidate controls. */
-body:not(.reviewing) [data-cloud],
-.reviewing :is([data-local], .file-actions, #partial) {
+/* Cloud card library; inaccessible outside the authenticated parent. */
+body:not(.reviewing) [data-cloud] {
   display: none !important;
 }
 body {
@@ -44,8 +43,6 @@ header strong {
   color: var(--muted);
   background: transparent;
 }
-#sources button[aria-pressed='true'],
-#send,
 button.primary {
   color: #0d2039;
   background: #a1caff;
@@ -78,8 +75,7 @@ button.active,
   background: #70acff20;
   border-color: #70acff88;
 }
-button.primary:hover,
-#send:hover {
+button.primary:hover {
   color: #10233c;
   background: #c4e0ff;
 }
@@ -117,7 +113,6 @@ aside h2 {
 aside h2:not(:first-child) {
   margin-top: 18px;
 }
-nav,
 [data-id='list'] {
   margin-top: 10px;
 }
@@ -131,9 +126,7 @@ nav,
 }
 [data-id='list'] small,
 [data-id='byline'],
-#sendPanel small,
-small,
-#empty p {
+small {
   display: block;
   color: var(--muted);
   font-size: 12px;
@@ -204,9 +197,6 @@ small,
 .danger {
   color: #ffa991;
 }
-#empty {
-  margin: 14vh auto;
-}
 footer {
   color: #c4d3ee;
   background: #17243d;
@@ -221,9 +211,6 @@ footer:empty {
     gap: 6px;
     padding: 6px 10px;
   }
-  .file-actions {
-    gap: 4px;
-  }
   header button,
   header label {
     padding: 4px 6px;
@@ -234,16 +221,12 @@ footer:empty {
   article {
     max-height: none;
   }
-  [data-id='list'],
-  nav {
+  [data-id='list'] {
     max-height: 23vh;
     overflow: auto;
   }
   [data-id='controls'] {
     bottom: 0;
-  }
-  #empty {
-    margin: 5vh auto;
   }
   main {
     display: flex;
@@ -281,9 +264,6 @@ footer:empty {
     white-space: nowrap;
   }
   .cloud-tools,
-  .file-actions {
-    grid-column: 1/-1;
-  }
   .cloud-tools button {
     flex: 1;
   }
@@ -346,34 +326,20 @@ footer:empty {
 }
 
 
-/* A single six-area navigation remains visible in both cloud and local views. */
-body.embedded .file-actions label {display:none}
+/* Six-area cloud navigation and direct import buttons. */
 #sources {flex-wrap:wrap; align-items:center}
 #sources :is(#importTab,#folderTab) {border-color:var(--edge); color:#edf3ff; background:#ffffff0c}
 #sources :is(#importTab,#folderTab):hover {background:#70acff20}
-#localScope {
-  color:var(--muted); font-size:12px; padding:4px 16px;
-  background:#131e31; border-bottom:1px solid var(--edge);
-}
-#localScope.issue {color:#ffa991}
-.filter-label {display:block; color:var(--muted); font-size:12px; padding:0; border:none; background:none; margin-bottom:4px; cursor:default}
-#actions {display:flex; flex-wrap:wrap; gap:8px; position:sticky; bottom:-24px; padding:12px 0; margin:0; background:#151f33; box-shadow:0 -10px 14px #151f33}
-#actions button {font-size:14px}
-#actions button:last-child {margin-left:auto}
 body.embedded #cloudPools {flex-shrink:0}
-#localPoolTitle {letter-spacing:0}
 #title:disabled, #body:disabled {opacity:1}
 @media (max-width:820px) {
-  #actions {bottom:0}
   body.embedded #cloudPools {position:sticky;top:0;z-index:4}
   #sources {gap:4px}
-  #localScope {padding:4px 10px}
 }
 @media (max-width:540px) {
   body.embedded #sources {grid-column:1/-1; grid-row:auto}
   body.embedded #closeStudio {grid-column:3; grid-row:1}
   body.embedded #sources button {white-space:normal}
-  body.embedded #actions button:last-child {margin-left:0}
 }
 @media (max-width:360px) {
   body.embedded #closeStudio {grid-column:2}
