@@ -1,11 +1,12 @@
 import { mountGroups } from './group-picker.js';
 import { previewMap } from './ai-map.js';
-import { editDraft, promote, targetFor, types, values, pools, candidatePool, homePool, transitionCandidate, sharedTrashEntries, trashCandidate, restoreSharedTrash, purgeSharedTrash } from '../data/ai-inbox.js';
+import { editDraft, candidateTime, promote, targetFor, types, values, pools, candidatePool, homePool, transitionCandidate, sharedTrashEntries, trashCandidate, restoreSharedTrash, purgeSharedTrash } from '../data/ai-inbox.js';
 import { compareWrite } from '../card-recovery.js?v=2.2.1';
 import { importMeta } from '../data/candidate-source.js';
-import { editableBody } from '../markdown-editor.js?v=1.3.7';
+import { editableBody, editorToMarkdown } from '../markdown-editor.js?v=1.3.7';
+import { snapshot } from './attachments.js';
 import { normalizeLinkKey } from '../core/card-index.js';
-import { list as metaList } from '../exchange/schema.js';
+import { field as metaField, list as metaList } from '../exchange/schema.js';
 import { relationsFor, relationLimit, reasonLimit, adoptedLinks, withRelationBody } from '../data/relationship-review.js';
 
 export function bindInbox({
@@ -41,7 +42,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.6';
+    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.7';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -61,6 +62,7 @@ export function bindInbox({
   frame.connectInbox = (editor) => {
     const doc = frame.contentDocument;
     let draftGroups = [], draftRelations = [], relationReadonly = false, alreadyMaterialized = false;
+    let sourceMode = false, composing = false, lastRich = '', loadedCardTime = '';
     const ui = Object.fromEntries([...doc.querySelectorAll('[data-id]')].map((x) => [x.dataset.id, x]));
     ui.editor = doc.getElementById('editor');
     const tabs = [...doc.querySelectorAll('#cloudPools [data-pool]')];
@@ -95,6 +97,7 @@ export function bindInbox({
         const v = record.payload;
         const title = v.title || String(v.rawContent || '').match(/^#\s+(.+)$/m)?.[1] || record.originalKey;
         return [id, { ...v, title, content: v.rawContent ? editableBody(v.rawContent, title) : v.content || '',
+          cardTime: record.kind === 'candidate' ? undefined : metaField(v.rawContent || '', 'noteCreatedAt') || metaField(v.rawContent || '', 'createdAt') || v.noteCreatedAt || v.createdAt || '',
           type: v.type || '', provider: record.kind === 'candidate' ? v.provider : '正式卡片',
           updatedAt: Date.parse(record.deletedAt) || 0, record }];
       }));
@@ -103,6 +106,7 @@ export function bindInbox({
         if (pool !== 'accepted') return [id, r];
         const n = liveOfficial(r, id);
         return [id, { ...r, title: n.title, content: editableBody(n.rawContent, n.title),
+          cardTime: metaField(n.rawContent || '', 'noteCreatedAt') || metaField(n.rawContent || '', 'createdAt') || n.firebaseOriginal?.noteCreatedAt || n.firebaseOriginal?.createdAt || '',
           type: state.typeConfig[n.type]?.label || n.type || r.type,
           suggestedGroups: cardGroupPaths(n), suggestedLinks: n.links, suggestedRelations: undefined, relationReview: undefined }];
       }));
@@ -402,12 +406,14 @@ export function bindInbox({
       let source;
       try { source = importMeta(r); } catch { tell('匯入屬性異常，請勿收錄。'); }
       ui.importInfo.hidden = !source;
-      ui.importInfo.textContent = source ? '原始 ID：' + source.id + (source.createdAt ? ' · ' + source.createdAt : '') : '';
+      ui.importInfo.textContent = source ? '原始 ID：' + source.id : '';
+      try { loadedCardTime = r.cardTime ?? candidateTime(r); } catch { loadedCardTime = ''; }
       for (const [key, v] of Object.entries({
         title: r.title,
         body: r.content,
         model: r.model,
         type: r.type || types[0],
+        cardTime: loadedCardTime,
         links: '',
 
         merge: '',
@@ -434,18 +440,18 @@ export function bindInbox({
         read: () => draftGroups,
         write: paths => { draftGroups = paths; changed(); },
       });
+      sourceMode = false;
+      composing = false;
       ui.mapView.hidden = true;
       ui.map.textContent = '關聯預覽';
-      ui.rendered.hidden = true;
-      ui.body.hidden = false;
-      ui.preview.textContent = '預覽';
-      for (const button of doc.querySelectorAll('#tools button')) {
-        if (button !== ui.map && button !== ui.preview && !button.hasAttribute('data-local')) button.hidden = readonly;
+      ui.richBody.contentEditable = readonly ? 'false' : 'true';
+      ui.preview.hidden = ui.map.hidden = readonly;
+      for (const button of doc.querySelectorAll('#tools > button')) {
+        if (button !== ui.map && button !== ui.preview) button.hidden = readonly;
       }
       ui.controls.hidden = done;
-      ui.map.hidden = readonly;
-      ui.preview.hidden = readonly;
-      if (readonly) preview(true);
+      showBodyMode();
+      loadRich();
       ui.open.hidden = !done;
       ui.open.onclick = () => liveOfficial(r, id) ? viewCard(r.promotion.id) : tell('正式卡片已不存在。');
       const actions = actionsFor(current);
@@ -552,7 +558,7 @@ export function bindInbox({
     ui.new.onclick = () => {
       if (pool === 'candidate' && discard()) {
         show('');
-        ui.body.focus();
+        ui.richBody.focus();
       }
     };
     ui.query.oninput = filter;
@@ -562,9 +568,14 @@ export function bindInbox({
       dirty = true;
       tell('尚未儲存備選修改');
       if (!ui.mapView.hidden) drawMap();
-      else if (!ui.rendered.hidden && !alreadyMaterialized) renderPreview();
+      else if (!ui.rendered.hidden) renderRelationPreview();
     };
-    ui.editor.addEventListener('input', changed);
+    ui.editor.addEventListener('input', event => {
+      if (event.target === ui.richBody || ui.richBody.contains(event.target)) {
+        if (!syncRich()) return;
+      }
+      changed();
+    });
     ui.properties.addEventListener('input', changed);
     ui.links.addEventListener('input',event=>event.stopPropagation());
     ui.links.onkeydown = event=>{ if(event.key === 'Enter') {event.preventDefault();addRelation();} };
@@ -573,18 +584,32 @@ export function bindInbox({
       duplicates();
     });
     ui.merge.oninput = () => { ui.accept.textContent = ui.merge.value.trim() ? '合併至正式卡' : '收錄至大地圖'; };
-    ui.body.onpaste = (e) => {
+    const pasteNewCard = (e) => {
       if (ui.body.disabled) return;
       const md = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
       const m = md.match(/^#\s+([^\n]+)\n+([\s\S]*)$/);
-      if (!m || ui.title.value || ui.body.value) return;
+      if (!m || ui.title.value || ui.body.value) return false;
       e.preventDefault();
       ui.title.value = m[1];
       ui.body.value = m[2];
       editor.reset(m[2]);
+      if (!sourceMode) loadRich();
       changed();
       duplicates();
+      return true;
     };
+    ui.body.onpaste = pasteNewCard;
+    ui.richBody.onpaste = e => {
+      if (ui.body.disabled) return;
+      if (pasteNewCard(e)) return;
+      // Paste text, not arbitrary untrusted HTML, into the cloud editor.
+      e.preventDefault();
+      const text = e.clipboardData?.getData('text/plain') || '';
+      if (text) doc.execCommand('insertText', false, text);
+    };
+    ui.richBody.addEventListener('compositionstart', () => { composing = true; });
+    ui.richBody.addEventListener('compositionend', () => { composing = false; if (syncRich()) changed(); });
+    ui.richBody.addEventListener('blur', () => { if (syncRich()) changed(); });
     function drawMap() {
       previewMap(
         ui.mapView.querySelector('svg'),
@@ -602,36 +627,81 @@ export function bindInbox({
         { layoutRadius, cardGroupPaths },
       );
     }
-    ui.map.onclick = () => {
-      ui.mapView.hidden = !ui.mapView.hidden;
-      ui.map.textContent = ui.mapView.hidden ? '關聯預覽' : '返回正文';
-      if (!ui.mapView.hidden) drawMap();
-      ui.body.hidden = !ui.mapView.hidden;
-      ui.rendered.hidden = true;
-      ui.preview.textContent = '預覽';
-    };
-    function renderPreview() {
-      const content = alreadyMaterialized ? ui.body.value : withRelationBody(ui.body.value, currentRelations(), ui.merge.value.trim());
-      ui.rendered.innerHTML = renderMarkdown(content);
-      editor.bindImages?.(ui.rendered, resolveAttachment);
-      for (const link of ui.rendered.querySelectorAll('.internal-card-link')) {
+    function bindPreviewLinks(root) {
+      editor.bindImages?.(root, resolveAttachment);
+      for (const link of root.querySelectorAll('.internal-card-link')) {
+        // Preserve the actual reference markup in rich editing. Link labels
+        // can be opened without being accidentally rewritten as body text.
+        link.setAttribute('contenteditable','false');
         link.onclick = () => openRelated(link.dataset.target);
-        link.onkeydown = event=>{ if (event.key === 'Enter') openRelated(link.dataset.target); };
+        link.onkeydown = event=>{ if (event.key === 'Enter') { event.preventDefault(); openRelated(link.dataset.target); } };
       }
-      for (const a of ui.rendered.querySelectorAll('a')) {
+      for (const a of root.querySelectorAll('a')) {
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
       }
     }
-    const preview = (force = false) => {
-      if (!ui.mapView.hidden) ui.map.click();
-      ui.body.hidden = force || !ui.body.hidden;
-      ui.rendered.hidden = !ui.body.hidden;
-      ui.preview.textContent = ui.body.hidden ? '編輯' : '預覽';
-      if (ui.body.hidden) renderPreview();
+    function renderRelationPreview() {
+      const markdown = alreadyMaterialized ? '' : withRelationBody('', currentRelations(), ui.merge.value.trim());
+      ui.relationPreview.hidden = !markdown;
+      ui.relationPreview.innerHTML = markdown ? renderMarkdown(markdown) : '';
+      bindPreviewLinks(ui.relationPreview);
+    }
+    function loadRich() {
+      ui.richBody.innerHTML = renderMarkdown(ui.body.value) || '<p></p>';
+      bindPreviewLinks(ui.richBody);
+      lastRich = snapshot(ui.richBody);
+      renderRelationPreview();
+    }
+    function syncRich() {
+      if (ui.body.disabled || sourceMode || composing || ui.rendered.hidden) return false;
+      const next = snapshot(ui.richBody);
+      if (next === lastRich) return false;
+      lastRich = next;
+      const markdown = editorToMarkdown(ui.richBody);
+      if (markdown === ui.body.value) return false;
+      ui.body.value = markdown;
+      editor.record(markdown);
+      return true;
+    }
+    function showBodyMode() {
+      const map = !ui.mapView.hidden;
+      ui.body.hidden = map || !sourceMode;
+      ui.rendered.hidden = map || sourceMode;
+      ui.preview.textContent = sourceMode ? '渲染' : '原檔';
+      ui.richTools.hidden = map || sourceMode || ui.body.disabled;
+    }
+    ui.map.onclick = () => {
+      if (syncRich()) changed();
+      ui.mapView.hidden = !ui.mapView.hidden;
+      ui.map.textContent = ui.mapView.hidden ? '關聯預覽' : '返回正文';
+      showBodyMode();
+      if (!ui.mapView.hidden) drawMap();
+      else if (!sourceMode) loadRich();
     };
-    // The shared cloud editor owns this control, not the retired local compiler.
-    ui.preview.onclick = () => preview();
+    ui.preview.onclick = () => {
+      if (ui.body.disabled || composing) return;
+      if (syncRich()) changed();
+      sourceMode = !sourceMode;
+      ui.mapView.hidden = true;
+      ui.map.textContent = '關聯預覽';
+      showBodyMode();
+      if (sourceMode) ui.body.focus();
+      else { loadRich(); ui.richBody.focus(); }
+    };
+    for (const button of ui.richTools.querySelectorAll('[data-format]')) {
+      button.onmousedown = e => e.preventDefault();
+      button.onclick = () => {
+        if (ui.richTools.hidden || composing) return;
+        ui.richBody.focus();
+        doc.execCommand(button.dataset.format, false, button.dataset.value || null);
+        if (syncRich()) changed();
+      };
+    }
+    function historyChanged() {
+      if (!sourceMode) loadRich();
+      changed();
+    }
     const ready = () => panel.open && !busy && !frame.inert && active() &&
       !session.syncBusy && !session.syncSuspended && !session.recoveryBusy && !pendingCardSaves.size;
     function edit(input, previous, user) {
@@ -639,7 +709,9 @@ export function bindInbox({
     }
     function editorDraft(user) {
       if (relationReadonly) throw Error('關聯資料無法安全儲存。');
+      if (syncRich()) dirty = true;
       return edit({
+        ...(ui.cardTime.value !== loadedCardTime ? {cardTime:ui.cardTime.value} : {}),
         title: ui.title.value.trim(), content: ui.body.value, type: ui.type.value,
         model: ui.model.value, conversationUrl: current?.conversationUrl,
         suggestedGroups: draftGroups, relationReview: currentRelations(),
@@ -762,7 +834,7 @@ export function bindInbox({
     }
     for (const action of ['save','stage','archive','accept','delete','restore','purge']) ui[action].onclick = () => submit(action);
     for (const [action,key] of Object.entries(batchActions)) ui[key].onclick = () => batchAction(action);
-    review = { enter, leave, canImport, finishImport, get pool() { return pool; }, receive: update, preview, changed, unsaved: () => busy || dirty || editor.busy };
+    review = { enter, leave, canImport, finishImport, get pool() { return pool; }, receive: update, historyChanged, changed, unsaved: () => busy || dirty || editor.busy };
     return review;
   };
   return function start() {

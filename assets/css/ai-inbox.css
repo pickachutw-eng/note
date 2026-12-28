@@ -386,3 +386,11 @@ body.embedded #cloudPools {flex-shrink:0}
 #importReport { padding: 6px 16px; background: #17243d; color: #ffa991; border-top: 1px solid var(--edge); font-size: 13px; }
 #importReport summary { cursor: pointer; }
 #importReport ul { max-height: 20vh; overflow: auto; overflow-wrap: anywhere; margin: 6px 0; padding-left: 20px; }
+
+/* Editable Markdown rendering; derived relation notes stay outside the editable body. */
+.inbox-rich-body { min-height: 200px; outline: none; padding: 4px 0; overflow-wrap: anywhere; }
+.inbox-rich-body[contenteditable="true"] { cursor: text; }
+.inbox-rich-body[contenteditable="true"]:focus { box-shadow: inset 0 -1px var(--accent); }
+.inbox-relation-preview { border-top: 1px solid var(--edge); margin-top: 16px; padding-top: 8px; }
+.rich-tools { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.card-time-label { display: block; padding: 0; background: transparent; border: 0; font-size: 12px; margin-top: 8px; cursor: default; }

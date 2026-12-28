@@ -24,7 +24,7 @@ module.exports = async (page) => {
   assert.equal(await page.evaluate(() => window.copiedUID), 'test');
   await page.click('#closeSettingsBtn');
   await page.click('#aiInbox');
-  await item('body').waitFor();
+  await item('richBody').waitFor();
   assert.equal(await pool('ai').getAttribute('aria-pressed'),'true');
   assert.equal(await item('accept').isHidden(),true);
   assert.equal(await studio.locator('#cloudPools button').count(),6);
@@ -41,50 +41,59 @@ module.exports = async (page) => {
   assert.equal(await page.evaluate(() => Object.keys(window.library.aiCandidates).length), 2);
   assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length), 2);
   await studio.locator('[data-id="list"] button').filter({hasText:'Local draft'}).click();
-  // Imported Markdown must open in preview and toggle back without data changes.
-  await item('preview').click();
+  // Imported Markdown opens as an editable rendered card. Editing inside
+  // emphasis preserves formatting and syncs the hidden Markdown source.
   assert.equal(await item('rendered').isVisible(), true);
+  assert.equal(await item('richBody').getAttribute('contenteditable'),'true');
   assert.equal(await item('body').isHidden(), true);
-  assert.equal(await item('rendered').locator('strong').textContent(), 'Local content');
-  assert.equal(await item('preview').textContent(), '編輯');
+  assert.equal(await item('preview').textContent(), '原檔');
+  assert.equal(await item('richBody').locator('strong').textContent(), 'Local content');
+  await item('richBody').locator('strong').evaluate(el => {
+    el.closest('[contenteditable=true]').focus();
+    const range=el.ownerDocument.createRange();
+    range.setStart(el.firstChild,0); range.setEnd(el.firstChild,5);
+    const sel=el.ownerDocument.defaultView.getSelection(); sel.removeAllRanges();sel.addRange(range);
+  });
+  await page.keyboard.insertText('New');
+  assert.equal(await item('body').inputValue(), '**New content**');
+  await studio.locator('#tools').getByText('復原', {exact:true}).click();
+  assert.equal(await item('richBody').locator('strong').textContent(), 'Local content');
+  await studio.locator('#tools').getByText('重做', {exact:true}).click();
+  assert.equal(await item('richBody').locator('strong').textContent(), 'New content');
   await item('preview').click();
-  assert.equal(await item('body').isVisible(), true);
-  assert.equal(await item('rendered').isHidden(), true);
-  assert.equal(await item('body').inputValue(), '**Local content**');
-  // Undo and redo should refresh the visible preview, not switch to editing.
+  assert.equal(await item('body').isVisible(),true);
+  assert.equal(await item('preview').textContent(),'渲染');
+  assert.equal(await item('body').inputValue(),'**New content**');
   await item('body').fill('cloud work');
   await item('preview').click();
-  await studio.locator('#tools').getByText('復原', {exact:true}).click();
-  assert.equal(await item('rendered').isVisible(), true);
-  assert.equal(await item('rendered').locator('strong').textContent(), 'Local content');
-  await studio.locator('#tools').getByText('重做', {exact:true}).click();
-  assert.equal(await item('rendered').isVisible(), true);
-  assert.equal(await item('rendered').textContent(), 'cloud work\n');
+  assert.equal(await item('richBody').textContent(),'cloud work\n');
   await item('map').click();
   assert.equal(await item('mapView').isVisible(), true);
   assert.equal(await item('rendered').isHidden(), true);
   assert.equal(await item('mapView').locator('svg g title').textContent(), 'Local draft');
   await item('map').click();
-  assert.equal(await item('body').isVisible(), true);
-  assert.equal(await item('body').inputValue(), 'cloud work');
+  assert.equal(await item('richBody').isVisible(),true);
+  await item('cardTime').fill('1999-12-31 15:30');
   await studio.locator('.group-add').click();
   await studio.locator('.group-search').fill('本地/測試');
   await studio.locator('.group-search').press('Enter');
   await item('save').click();
   await studio.locator('footer').filter({hasText:'已儲存'}).waitFor();
   await pool('ai').click();
-  await item('body').waitFor();
+  await item('richBody').waitFor();
   assert.notEqual(await item('body').inputValue(), 'cloud work');
   await pool('import').click();
   await studio.locator('[data-id="list"] button').filter({hasText:'Local draft'}).click();
   assert.equal(await item('body').inputValue(), 'cloud work');
+  assert.equal(await item('cardTime').inputValue(),'1999-12-31 15:30');
   assert.equal(await studio.locator('.group-grip').textContent(),'本地 / 測試');
   await pool('ai').click();
-  await item('body').waitFor();
+  await item('richBody').waitFor();
   assert.equal(await item('type').inputValue(), '判斷卡');
   await studio.locator(".group-add").click();
   await studio.locator(".group-search").fill("測試 / 備選");
   await studio.locator(".group-search").press("Enter");
+  await item('preview').click();
   await item('body').fill('**人工修訂**');
   await page.evaluate(() => {
     const confirm = window.confirm;
@@ -113,7 +122,6 @@ module.exports = async (page) => {
   await beta.locator('.relation-mode').selectOption('body');
   assert.equal(await item('mapView').locator('line[data-adopted="true"]').count(),2);
   await item('map').click();
-  await item('preview').click();
   assert.match(await item('rendered').innerText(),/關聯卡片[\s\S]*提供另一種方法/);
   assert.equal(await item('rendered').locator('.internal-card-link[data-target="beta"]').count(),1);
   assert.equal(await page.locator('g.node').count(), 2);
@@ -152,7 +160,7 @@ module.exports = async (page) => {
   await pool('candidate').click();
   await item('new').click();
   await item('title').fill('追加段落');
-  await item('body').fill('補充論點');
+  await item('richBody').fill('補充論點');
   await item('save').click();
   await item('archive').click();
   await pool('archived').click();
@@ -172,7 +180,7 @@ module.exports = async (page) => {
   await pool('candidate').click();
   await item('new').click();
   await item('title').fill('回收測試');
-  await item('body').fill('待保留內容');
+  await item('richBody').fill('待保留內容');
   await item('save').click();
   await item('delete').click();
   await pool('trash').click();

@@ -168,8 +168,7 @@ module.exports = async function (page, errors, fixture) {
   assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length), 2);
   assert.equal(await page.evaluate(() => Object.values(window.library.aiCandidates).filter(r=>r.provider==='檔案匯入').length), 2);
   await studio.locator('[data-id="list"] button').filter({hasText:'整編圖例'}).click();
-  await studio.locator('[data-id="preview"]').click();
-  // Do not resolve the attachment yet: exercise a cold formal-card fallback below.
+  // Rendered editor opens by default. Do not resolve the attachment yet: exercise a cold formal-card fallback below.
   await studio.locator('[data-id="rendered"] .note-image').first().waitFor();
   await studio.locator('[data-id="batchToggle"]').click();
   await studio.locator('[data-id="batchAll"]').click();

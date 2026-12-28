@@ -26,8 +26,16 @@ if (frame?.connectInbox) {
 }
 
 // Retain the cloud editor's undo/redo and attachment previews.
+function record(value) {
+  if (!candidate || body.disabled || candidate.body === value) return;
+  candidate.undo.push(candidate.body);
+  if (candidate.undo.length > 50) candidate.undo.shift();
+  candidate.redo = [];
+  candidate.body = value;
+}
 const review = frame?.connectInbox?.({
   bindImages,
+  record,
   reset(value) {
     candidate = {body: value, undo: [], redo: []};
     $('article').scrollTop = 0;
@@ -37,24 +45,31 @@ const review = frame?.connectInbox?.({
 if (!review) {
   status('請從卡片地圖開啟卡片庫並登入 Firebase。');
 } else {
-  body.oninput = () => {
-    if (!candidate || body.disabled) return;
-    candidate.undo.push(candidate.body);
-    if (candidate.undo.length > 50) candidate.undo.shift();
-    candidate.redo = [];
-    candidate.body = body.value;
+  body.oninput = () => record(body.value);
+  const travel = (redo) => {
+    const key = redo ? 'redo' : 'undo', opposite = redo ? 'undo' : 'redo';
+    if (!candidate || body.disabled || !candidate[key].length) return;
+    candidate[opposite].push(candidate.body);
+    candidate.body = body.value = candidate[key].pop();
+    review.historyChanged();
   };
-  for (const [label, key, opposite] of [['復原','undo','redo'], ['重做','redo','undo']]) {
+  for (const [label, redo] of [['復原',false], ['重做',true]]) {
     const button = document.createElement('button');
     button.textContent = label;
-    button.onclick = () => {
-      if (!candidate || body.disabled || !candidate[key].length) return;
-      candidate[opposite].push(candidate.body);
-      candidate.body = body.value = candidate[key].pop();
-      // changed() redraws the active text or relation preview without switching views.
-      review.changed();
-    };
+    button.onclick = () => travel(redo);
     tools.append(button);
+  }
+  for (const el of [body,$('[data-id="richBody"]')]) {
+    el.addEventListener('keydown', e => {
+      if (body.disabled || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' || key === 'y') { e.preventDefault(); travel(key === 'y' || e.shiftKey); }
+    });
+    el.addEventListener('beforeinput', e => {
+      if (e.cancelable && ['historyUndo','historyRedo'].includes(e.inputType)) {
+        e.preventDefault(); travel(e.inputType === 'historyRedo');
+      }
+    });
   }
   // Image paste/drop in the cloud editor is not an upload surface. Import the
   // source files in the import area instead; avoid the browser navigating away.

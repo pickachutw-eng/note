@@ -52,6 +52,28 @@ export async function purgeSharedTrash(db, trashPath, id, expected) {
 }
 
 
+// Use the existing owner-editable timestamp fields: imported source time is
+// distinct from the time the candidate reached Firebase.
+export function candidateTime(row, now = Date.now()) {
+  const source = importMeta(row);
+  if (source?.createdAt) return source.createdAt;
+  const value = Number.isFinite(row?.createdAt) ? row.createdAt : now;
+  const d = new Date(value);
+  if (!Number.isFinite(d.getTime())) return '';
+  return new Date(value - d.getTimezoneOffset() * 60000).toISOString().slice(0,19).replace('T',' ');
+}
+
+function parseCardTime(input) {
+  const value = typeof input === 'string' ? input.trim() : '';
+  const m = value.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?)?$/i);
+  const valid = m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 &&
+    +m[3] <= new Date(Date.UTC(+m[1], +m[2], 0)).getUTCDate() &&
+    +(m[4] || 0) < 24 && +(m[5] || 0) < 60 && +(m[6] || 0) < 60;
+  const stamp = valid ? Date.parse(m[4] ? value.replace(' ','T') : value + 'T00:00:00') : NaN;
+  if (!Number.isFinite(stamp)) throw Error('卡片時間請使用 YYYY-MM-DD 或 YYYY-MM-DD HH:mm[:ss]（可含時區）。');
+  return {value, stamp};
+}
+
 export function editDraft(input, previous, user) {
   const { title, content, type, domain = '', model = '', conversationUrl = '' } = input;
   const relations = input.relationReview !== undefined
@@ -92,6 +114,14 @@ export function editDraft(input, previous, user) {
     reviewed: true,
     status: 'pending',
   };
+  if (input.cardTime !== undefined && input.cardTime !== candidateTime(previous, now)) {
+    const time = parseCardTime(input.cardTime);
+    const source = importMeta(previous);
+    if (source) {
+      // Keep the original ID, raw metadata, layout and source digest unchanged.
+      row.importMeta = JSON.stringify({...source, createdAt:time.value});
+    } else row.createdAt = time.stamp;
+  }
   // RTDB removes empty arrays. Keep expected records identical across retries.
   delete row.suggestedLinks;
   delete row.suggestedGroups;
