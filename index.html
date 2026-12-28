@@ -45,7 +45,7 @@
 <section class="settings-section" data-settings-page="overview" ><h2>系統概覽</h2>          <div class="stats">
             <button type="button" class="stat-card stat-card-button" id="cardListBtn" title="查看目前讀取的卡片列表"><div class="value" id="statNodes">0</div><div class="label">卡片數</div></button>
             <button type="button" class="stat-card stat-card-button" id="linkStatsBtn" title="查看卡片連結統計"><div class="value" id="statLinks">0</div><div class="label">連結數</div></button>
-            <div class="stat-card"><div class="value" id="statGroups">0</div><div class="label">群組數</div></div>
+            <button type="button" id="openGroupCenterBtn" class="stat-card" title="開啟群組管理" aria-label="群組數，開啟群組管理"><span class="value" id="statGroups">0</span><span class="label">群組數</span></button>
           </div>
 <div class="setting-row"><div><strong>資料來源</strong><div class="hint">目前載入的卡片庫</div></div><span id="settingsDataSource">尚未載入</span></div><div class="setting-row"><div><strong>雲端同步</strong><div class="hint">工作區配置狀態</div></div><span id="settingsSyncSummary">未啟用</span></div><div class="setting-row"><div><strong>系統版本</strong><div class="hint">目前開發版本</div></div><span>v2.2.1</span></div>
   <div id="authUserBar" hidden>
@@ -173,7 +173,6 @@
           <button type="submit" class="primary">搜尋</button>
         </form>
       </div>
-      <button id="openGroupCenterBtn" type="button" class="icon-btn" title="群組管理">群組管理</button>
       <button id="openSettingsBtn" class="icon-btn primary gear-btn" aria-label="開啟設置" title="設置">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
           <path d="m10 2-.6 2.5-2 .9L5 4.6 2.8 8.3l1.9 1.8v3.8l-1.9 1.8L5 19.4l2.4-.8 2 .9L10 22h4l.6-2.5 2-.9 2.4.8 2.2-3.7-1.9-1.8v-3.8l1.9-1.8L19 4.6l-2.4.8-2-.9L14 2Z"/>
