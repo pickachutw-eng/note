@@ -1,6 +1,6 @@
 import { imageRefs, imageMarkdown } from '../assets/js/exchange/schema.js';
 import { safeDecode } from '../assets/js/markdown-editor.js?v=1.3.7';
-import { uuid } from './import.js';
+import { uuid } from './import.js?v=2.2.5';
 // Preserve source offsets when normalizing nonstandard image references.
 const extra =
   /!\[\[([^\]\n|]+?\.(?:jpe?g|png|webp|gif))(?:\|[^\]\n]*)?\]\]|!\[([^\]\n]*)\]\(\s*((?:[^<>()\n]|\([^()\n]*\))*?\.(?:jpe?g|png|webp|gif))\s*\)/gi;

@@ -87,7 +87,7 @@ export function bindExchange({
     if (reload) await loadFirebaseCards();
   }
   // Only the embedded same-origin editor receives this capability. Never send credentials.
-  frame.submitCards = async (files, report = () => {}, {expectedUid} = {}) => {
+  frame.submitCards = async (files, report = () => {}, {expectedUid, partial = ''} = {}) => {
     if (!studio.open || frame.inert) throw Error('請從卡片庫開啟匯入區');
     if (!expectedUid || expectedUid !== session.authController?.user?.uid) throw Error('登入帳戶已變更');
     let receipt, stage = '驗證匯入資料';
@@ -108,8 +108,9 @@ export function bindExchange({
         guard();
         const saved = savings(new Set(w.assets.keys()));
         // Ordinary file selection is the explicit import action. Ask only when
-        // the existing compression policy would convert original images.
-        if (saved && !confirm('將 ' + w.cards.length + ' 張卡片存入雲端匯入區？已授權的 AI 可讀取其文字；圖片仍由本人帳戶管理。相同來源 ID 不會覆蓋既有備選卡。' + saved))
+        // parsing was partial or the compression policy would convert original images.
+        // Combine both warnings into a single confirmation before any cloud write.
+        if ((partial || saved) && !confirm('將 ' + w.cards.length + ' 張卡片存入雲端匯入區？已授權的 AI 可讀取其文字；圖片仍由本人帳戶管理。相同來源 ID 不會覆蓋既有備選卡。' + (partial ? '\n' + partial : '') + saved))
           return;
         stage = '寫入雲端匯入區';
         receipt = await importCandidates({

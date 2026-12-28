@@ -1,5 +1,5 @@
 import { extractInternalLinks } from '../assets/js/core/card-index.js';
-import { idOf, rows, deleted, uuid } from './import.js';
+import { idOf, rows, deleted, uuid, collectionProblems } from './import.js?v=2.2.5';
 const unique = (values) => [...new Set(values.filter(Boolean))];
 export function references(cards, c) {
   const matches = [],
@@ -16,6 +16,13 @@ export function restoreRelations(w) {
   const cards = new Map(w.cards.map((c) => [c.id, c]));
   w.edges = [];
   w.unresolved = [];
+  w.unknown ||= [];
+  const warn = message => { if (!w.unknown.includes(message)) w.unknown.push(message); };
+  const nameOf = (item, fallback) => {
+    const name = item.name ?? item.title;
+    if (name != null && typeof name !== 'string') warn('白板或群組名稱格式不支援');
+    return typeof name === 'string' && name.trim() ? name : fallback;
+  };
   for (const data of w.sources) {
     const objects = new Map();
     const add = (a, b, edge) => {
@@ -32,17 +39,19 @@ export function restoreRelations(w) {
     };
     const edges = rows(data, 'connections', 'edges', 'links').slice();
     for (const b of rows(data, 'whiteboards', 'boards', 'whiteBoards').filter((v) => !deleted(v))) {
-      const bid = idOf(b),
-        name = b.name || b.title || bid;
+      const bid = idOf(b);
+      if (!bid) { warn('白板缺少有效識別碼'); continue; }
+      const name = nameOf(b, bid);
+      collectionProblems(b, ['sections','cards','nodes','objects','cardIds','connections','edges','arrows'], warn);
       const onBoard = (v) => idOf(v.whiteboardId ?? v.boardId ?? v.whiteboard_id) === bid;
       const sections = [...rows(b, 'sections'), ...rows(data, 'sections').filter(onBoard)].filter(
-        (s) => !deleted(s),
+        (s) => !deleted(s) && (idOf(s) || (warn('群組缺少有效識別碼'), false)),
       );
       const members = [
         ...rows(b, 'cards', 'nodes', 'objects', 'cardIds'),
         ...rows(data, 'whiteboardCards', 'whiteboardObjects', 'placements', 'whiteboard_cards').filter(onBoard),
       ];
-      for (const parent of rows(data, 'cards')) {
+      for (const parent of rows(data, 'cards', 'card', 'Cards', 'cardMap')) {
         if (deleted(parent)) continue;
         for (const placement of rows(parent, 'whiteboards', 'placements')) {
           if (
@@ -53,9 +62,11 @@ export function restoreRelations(w) {
             members.push({ ...(typeof placement === 'object' ? placement : {}), cardId: idOf(parent) });
         }
       }
-      for (const s of sections)
+      for (const s of sections) {
+        collectionProblems(s, ['cards','cardIds'], warn);
         for (const item of rows(s, 'cards', 'cardIds'))
           members.push({ cardId: idOf(item.cardId ?? item), sectionId: idOf(s) });
+      }
       for (const item of members) {
         if (deleted(item)) continue;
         const id = idOf(item.cardId ?? item.card_id ?? item.card ?? item),
@@ -65,14 +76,16 @@ export function restoreRelations(w) {
           continue;
         }
         if (item.id) objects.set(String(item.id), id);
-        const section = sections.find(
-          (s) => idOf(s) === idOf(item.sectionId ?? item.section_id ?? item.section),
-        );
-        const group = section ? name + '/' + (section.name || section.title || idOf(section)) : name;
+        const sectionId = idOf(item.sectionId ?? item.section_id ?? item.section);
+        const section = sectionId && sections.find(s => idOf(s) === sectionId);
+        if (sectionId && !section) warn('部分白板群組無法配對');
+        const group = section ? name + '/' + nameOf(section, idOf(section)) : name;
         c.groups = unique([...c.groups, group]);
-        const p = item.position || item;
+        const p = item.position ?? (typeof item === 'object' ? item : {});
         const x = p.x ?? p[0],
           y = p.y ?? p[1];
+        if ((item.position != null || x != null || y != null) && !(Number.isFinite(x) && Number.isFinite(y)))
+          warn('部分白板座標格式不支援');
         if (
           Number.isFinite(x) &&
           Number.isFinite(y) &&
@@ -105,7 +118,7 @@ export function restoreRelations(w) {
     for (const link of rows(c.original, 'links', 'references')) {
       const id = idOf(link.targetCardId ?? link.target ?? link);
       if (cards.has(id)) c.links = unique([...c.links, id]);
-      else c.issues.push('未知連線 ' + id);
+      else { c.issues.push('未知連線 ' + id); w.unresolved.push(link); }
     }
     c.issues.push(...references(w.cards, c).issues);
   }

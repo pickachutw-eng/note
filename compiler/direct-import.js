@@ -1,5 +1,5 @@
-import { collect, compile } from './import.js';
-import { restoreRelations } from './relations.js';
+import { collect, compile } from './import.js?v=2.2.5';
+import { restoreRelations } from './relations.js?v=2.2.5';
 import { locate, typed, previewBody } from './media.js';
 import { pack, unpack } from '../assets/js/exchange/archive.js';
 
