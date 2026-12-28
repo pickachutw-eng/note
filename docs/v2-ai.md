@@ -1,4 +1,33 @@
-# v2.1.2 卡片庫與 AI 串接
+# v2.2.1 卡片庫與 AI 串接
+
+## 建議關聯審閱（v2.2.1）
+
+在 AI 建議或備選區，右欄逐條顯示正式卡片、關聯理由及勾選狀態。未人工審閱的 AI 建議預設不採納，既有已審閱稿及匯入稿的連線保留。按卡片名稱閱讀內容；勾選後選「僅建立連線」或「納入正文＋連線」。後者需提供理由，在正文預覽及正式收錄時追加「關聯卡片」小節，使用穩定 ID 的 Markdown 卡片引用（不是覆寫原文）。取消採納不刪除正文原本作者自行建立的引用。合併時避免新增指向合併目標本身的連線。
+
+「關聯預覽」中藍線是採納或正文已有的引用，灰虛線是未採納建議；不修改正式座標。對 AI 建議進行批量移入備選並不等於採納其所有建議。收錄使用已保存的審閱選擇，並可安全續行中斷的正式交易。
+
+### 上線須更新的 Firebase 規則與 AI 服務
+
+1. 備份已發布的 Realtime Database 規則。
+2. 逐項合併 [規則片段](../rules/ai.fragment.json) 的 `aiCandidates.$id.suggestedRelations`、`aiCandidates.$id.relationReview` 和新版 `aiCandidates.$id/.write`，確認 `REPLACE_WITH_OWNER_UID` 替換為真正的本人 UID；保留原有 pool、importMeta、status 等限制與其他路徑。不要整份覆蓋既有規則。AI 可以投稿關聯理由，只有本人能寫入審閱結果。
+3. 部署 v2.2.1 前端及新版 ai-service；重新整理 MCP 工具清單，使 create_candidate、update_candidate 顯示新欄位。舊 `suggestedLinks` 仍然可投稿 ID，未附理由時顯示為未提供；可自行填寫。
+4. 使用少量測試卡驗收：新增 AI 建議、勾選一筆為連線、一筆納入正文、留一筆未採納，儲存後移入備選並收錄，檢查圖譜與正文。
+
+投稿範例（請以實際卡片 ID 及具體理由替換）：
+
+```json
+{
+  "id": "5f966d61-55e9-481f-9777-728bf60ffc59",
+  "title": "知識與工具",
+  "content": "一段待審閱的 Markdown 正文。",
+  "type": "問題卡",
+  "suggestedRelations": [
+    { "id": "正式卡ID", "reason": "說明該卡片如何提供此命題的理論基礎或反例。" }
+  ]
+}
+```
+
+`suggestedRelations` 與 `suggestedLinks` 的不同 ID 合計最多 32 筆，理由每筆最多 500 字元、單行文字。新版服務同時寫入對應 ID 以維持舊版相容；未部署新版之前 AI 連接器仍僅能投稿 ID。此版本不自動修改 Firebase 正式規則或部署中的服務。
 
 ## 六個分區
 
@@ -35,7 +64,7 @@
 - rules.aiCandidates.$id.pool：僅本人可設定為 candidate。尚未加入 importMeta 的部署也補上對應驗證。
 - rules.cards_trash：確認只允許本人讀寫。不把回收桶開放給 AI。
 
-其他路徑及驗證規則不變；不要整份覆蓋 Firebase 規則。必須發布更新規則才具備伺服器端分區保護。原有已授權的 AI 投稿／查詢服務不需要重新部署。
+其他路徑及驗證規則不變；不要整份覆蓋 Firebase 規則。必須發布更新規則才具備伺服器端分區保護。上述舊版分區規則不要求重新部署服務；v2.2.1 的結構化關聯理由則須按照本文開頭更新 AI 服務及 MCP 工具。
 
 1. 備份目前資料與規則。確認擁有者使用已驗證的 Google 帳號。從 Authentication 的使用者清單取得正確 UID。
 2. 將 [規則片段](../rules/ai.fragment.json) 中的 REPLACE_WITH_OWNER_UID 替換成該 UID，逐項合併到 Realtime Database 現有 rules 下。保留其他路徑、索引與原有驗證條件，不要用片段整份覆蓋。檢查根層與子層有無較寬的放行條件。根層若已授權任何登入者，子層無法撤銷這項權限。特別要確認垃圾桶、附件、工作區、備份只能由本人存取。確認後才發布。

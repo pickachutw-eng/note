@@ -88,3 +88,42 @@ test('legacy AI domain stays on draft only, suggestedGroups governs promotion', 
   assert.doesNotMatch(saved.rawContent,/^domain:/m);
   assert.equal(saved.domain,undefined);
 });
+
+test('unreviewed AI proposals require opt-in while legacy reviewed/imported links remain', async () => {
+  const {relationsFor, adoptedLinks} = await import('../assets/js/data/relationship-review.js');
+  const ai = {title:'AI 草稿',content:'本體',type:'問題卡',provider:'ChatGPT',authorUid:'ai',createdAt:10,revision:1,status:'pending',
+    suggestedLinks:['alpha','beta','gamma'],suggestedRelations:[{id:'alpha',reason:'說明關係'},{id:'beta',reason:'延伸概念'}]};
+  assert.deepEqual(adoptedLinks(relationsFor(ai)), []);
+  const saved = editDraft(ai, ai, user); // the same path is used by bulk stage
+  assert.equal(saved.suggestedLinks,undefined);
+  assert.deepEqual(saved.relationReview.map(r=>r.mode),['none','none','none']);
+  assert.deepEqual(saved.suggestedRelations,ai.suggestedRelations);
+  assert.deepEqual(adoptedLinks(relationsFor(saved)),[]);
+  assert.deepEqual(adoptedLinks(relationsFor({...ai,reviewed:true})),['alpha','beta','gamma']);
+  assert.deepEqual(adoptedLinks(relationsFor({...ai,provider:'檔案匯入'})),['alpha','beta','gamma']);
+});
+
+test('owner selects link-only or body with reason; rejected recommendations never form links', async () => {
+  const {relationsFor, withRelationBody} = await import('../assets/js/data/relationship-review.js');
+  const ai = {title:'AI 草稿',content:'本體',type:'問題卡',provider:'ChatGPT',authorUid:'ai',createdAt:10,revision:1,status:'pending',
+    suggestedLinks:['alpha','beta','gamma'],suggestedRelations:[{id:'alpha',reason:'互補'},{id:'beta',reason:'源於 [[fake]] 的比較'}]};
+  const relations = relationsFor(ai);
+  relations[0].mode='link'; relations[1].mode='body'; relations[1].title='乙卡';
+  const saved = editDraft({...ai,relationReview:relations},ai,user);
+  assert.deepEqual(saved.suggestedLinks,['alpha','beta']);
+  assert.equal(saved.content,'本體'); // no mutation on save/stage
+  assert.deepEqual(relationsFor(saved).map(r=>r.mode),['link','body','none']);
+  const expected=withRelationBody(saved.content,saved.relationReview);
+  const formal=materialize(saved,'c',{id:'new',before:null});
+  assert.equal(formal.content,expected);
+  assert.match(formal.content,/## 關聯卡片\n\n- \[乙卡\]\(\.\/beta\.md\)：/);
+  assert.doesNotMatch(formal.content,/alpha|gamma/);
+  assert.deepEqual(extractInternalLinks(formal.rawContent),['alpha','beta']);
+  assert.equal(formal.content.match(/關聯卡片/g).length,1);
+  assert.equal(materialize(saved,'c',{id:'new',before:null}).content,formal.content);
+  const merged=materialize(saved,'c',{id:'beta',before:{id:'beta',title:'乙卡'},raw:'# 乙卡\n\n原文'});
+  assert.doesNotMatch(merged.content,/\.\/beta\.md/);
+  assert.deepEqual(extractInternalLinks(merged.rawContent),['alpha']);
+  assert.throws(()=>editDraft({...ai,relationReview:[{id:'beta',mode:'body'}]},ai,user),/需要理由/);
+  assert.throws(()=>editDraft({...ai,relationReview:[{id:'beta',mode:'automatic'}]},ai,user),/未知/);
+});

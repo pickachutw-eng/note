@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { extractInternalLinks, buildAliasIndex, normalizeLinkKey } from '../assets/js/core/card-index.js';
 import { card, field, list } from '../assets/js/exchange/schema.js';
 import { types, values } from '../assets/js/data/ai-inbox.js';
+import { normalizeProposals, reasonLimit, relationLimit } from '../assets/js/data/relationship-review.js';
 
 const id = z.string().trim().min(1).max(240);
 const key = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/);
@@ -24,7 +25,8 @@ const fields = {
   content: z.string().trim().min(1).max(40000),
   type: z.enum(types),
   domain: line(80).describe('Deprecated legacy metadata. Use suggestedGroups.').optional(),
-  suggestedLinks: names.optional(),
+  suggestedLinks: names.describe('Legacy list of exact official card IDs. Owner must review each proposal.').optional(),
+  suggestedRelations: z.array(z.strictObject({id: line(180).min(1), reason: line(reasonLimit).min(1)})).max(relationLimit).describe('Recommend each official card ID with a concrete reason explaining the intellectual relationship. Do not invent reasons or IDs.').optional(),
   suggestedGroups: names.optional(),
   model: line(100).optional(),
   conversationUrl: z
@@ -83,6 +85,8 @@ function candidate(id, r) {
     revision,
     reviewed: !!reviewed,
     suggestedLinks: values(r.suggestedLinks),
+    suggestedRelations: normalizeProposals(r.suggestedRelations),
+    relationReview: Object.values(r.relationReview || {}),
     suggestedGroups: values(r.suggestedGroups),
   };
 }
@@ -136,6 +140,17 @@ export function toolsFor({ store, uid, provider }) {
       if (paths.includes('')) throw Error('Invalid group path');
       input.suggestedGroups = [...new Set(paths)];
     }
+    // Keep old clients working. Reasoned proposals also advertise their IDs to
+    // legacy readers. Explicitly replacing the ID list drops stale reasons.
+    if (input.suggestedRelations !== undefined || input.suggestedLinks !== undefined) {
+      const baseLinks = input.suggestedLinks ?? values(previous?.suggestedLinks);
+      const proposals = normalizeProposals(input.suggestedRelations ?? previous?.suggestedRelations)
+        .filter(p => input.suggestedRelations !== undefined || baseLinks.includes(p.id));
+      const links = [...new Set([...baseLinks, ...proposals.map(p => p.id)])];
+      if (links.length > relationLimit) throw Error('Too many suggested relationships');
+      input.suggestedLinks = links;
+      input.suggestedRelations = proposals;
+    }
     const now = Date.now();
     const row = {
       ...previous,
@@ -147,6 +162,8 @@ export function toolsFor({ store, uid, provider }) {
       updatedAt: now,
       revision: (previous?.revision || 0) + 1,
     };
+    if (!row.suggestedRelations?.length && Array.isArray(row.suggestedRelations)) delete row.suggestedRelations;
+    if (!row.suggestedLinks?.length && Array.isArray(row.suggestedLinks)) delete row.suggestedLinks;
     await store.put(id, row, etag);
     return { id, revision: row.revision, status: row.status };
   }
@@ -202,7 +219,7 @@ export function toolsFor({ store, uid, provider }) {
       candidate(id, (await store.get(id)).data),
     ),
     create_candidate: action(
-      'Submit only when requested. Supply a unique UUID as id. Use Markdown without title, and official IDs in suggestedLinks. Never resubmit with a new id after a timeout.',
+      'Submit only when requested. Supply a unique UUID as id. Use Markdown without title. Prefer suggestedRelations (official ID + specific relationship rationale); suggestedLinks remains compatible. Never resubmit with a new id after a timeout.',
       { id: z.uuid(), ...fields },
       (args) => save(args, true),
       true,

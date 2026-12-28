@@ -82,8 +82,12 @@ async function test() {
       createdAt: 1,
       updatedAt: 1,
       suggestedLinks: ['1'],
+      suggestedRelations: [{id:'1',reason:'相關機制'}],
     };
     await a.ref(path).set(row);
+    await assertFails(a.ref(path).update({revision:2,relationReview:[{id:'1',mode:'link'}]}));
+    await assertFails(a.ref(path).update({revision:2,suggestedRelations:[{id:'1',reason:'x'.repeat(501)}]}));
+    await assertFails(a.ref(path).update({revision:2,suggestedRelations:[{id:'1',reason:'x',mode:'body'}]}));
     await a.ref(path).update({ revision: 2, content: 'draft' });
     assert.equal((await b.ref(path).once('value')).val().content, 'draft');
     await b.ref('cards').once('value');
@@ -100,7 +104,9 @@ async function test() {
     await assertFails(b.ref(path).update({ revision: 3, authorUid: 'b', provider: 'Gemini' }));
     await assertFails(a.ref(path).update({ revision: 3, extra: 1 }));
     await assertFails(a.ref(path).update({ revision: 3, importMeta: '{}' }));
-    await owner.ref(path).update({ reviewed: true });
+    await owner.ref(path).update({ reviewed: true, relationReview:[{id:'1',mode:'body',reason:'相關機制',title:'Hello'}] });
+    assert.equal((await b.ref(path+'/relationReview/0/mode').once('value')).val(),'body');
+    await assertFails(owner.ref(path).update({relationReview:[{id:'1',mode:'body'}]}));
     await owner.ref(path).update({ importMeta: '{"id":"original"}' });
     assert.equal((await b.ref(path + '/importMeta').once('value')).val(), '{"id":"original"}');
     await assertFails(b.ref(path).update({ importMeta: 'overwrite' }));

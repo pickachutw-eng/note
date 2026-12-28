@@ -5,6 +5,7 @@ import { field, list, sha256, markdown } from '../exchange/schema.js';
 import { replaceMeta, editableBody } from '../markdown-editor.js?v=1.3.7';
 import { cleanGroupPath } from '../graph/group-colors.js';
 import { normalizeTitle } from '../core/card-index.js';
+import { relationsFor, normalizeReview, adoptedLinks, withRelationBody } from './relationship-review.js';
 
 export const types = ['概念卡', '資料卡', '問題卡', '判斷卡'];
 export const values = (v) => Object.values(v || {}).filter((x) => typeof x === 'string' && x.trim());
@@ -53,7 +54,13 @@ export async function purgeSharedTrash(db, trashPath, id, expected) {
 
 export function editDraft(input, previous, user) {
   const { title, content, type, domain = '', model = '', conversationUrl = '' } = input;
-  const suggestedLinks = unique(values(input.suggestedLinks).map((v) => v.trim()));
+  const relations = input.relationReview !== undefined
+    ? normalizeReview(input.relationReview)
+    : normalizeReview(relationsFor({...previous, ...input}));
+  const suggestedLinks = adoptedLinks(relations);
+  // Avoid new metadata on legacy imports/manual drafts that only retain links.
+  const storeReview = !!previous?.relationReview || !!previous?.suggestedRelations ||
+    relations.some(r => r.mode !== 'link' || r.reason);
   const suggestedGroups = unique(values(input.suggestedGroups).map(cleanGroupPath));
   if (
     !bounded(title, 200) ||
@@ -88,6 +95,8 @@ export function editDraft(input, previous, user) {
   // RTDB removes empty arrays. Keep expected records identical across retries.
   delete row.suggestedLinks;
   delete row.suggestedGroups;
+  delete row.relationReview;
+  if (storeReview && relations.length) row.relationReview = relations;
   if (suggestedLinks.length) row.suggestedLinks = suggestedLinks;
   if (suggestedGroups.length) row.suggestedGroups = suggestedGroups;
   return row;
@@ -125,14 +134,17 @@ export function materialize(draft, candidateId, target) {
   const groups = values(draft.suggestedGroups);
   const source = importMeta(draft);
   const stamp = source?.createdAt || new Date(draft.createdAt).toISOString();
+  const relations = normalizeReview(relationsFor(draft));
+  const selected = adoptedLinks(relations);
+  const content = withRelationBody(draft.content, relations, id);
   let raw;
   if (before) {
-    raw = target.raw.trimEnd() + '\n\n## ' + draft.title + '\n\n' + draft.content;
+    raw = target.raw.trimEnd() + '\n\n## ' + draft.title + '\n\n' + content;
   } else if (source) {
-    raw = markdown({id, title: draft.title, body: draft.content, type: draft.type, raw: source.meta,
-      createdAt: stamp, groups, links: values(draft.suggestedLinks), positions: source.positions});
+    raw = markdown({id, title: draft.title, body: content, type: draft.type, raw: source.meta,
+      createdAt: stamp, groups, links: selected, positions: source.positions});
   } else {
-    raw = '# ' + draft.title + '\n\n' + draft.content;
+    raw = '# ' + draft.title + '\n\n' + content;
     for (const [k, v] of Object.entries({
       id,
       type: draft.type,
@@ -145,7 +157,7 @@ export function materialize(draft, candidateId, target) {
     ...(field(raw, 'groups') ? list(raw, 'groups') : values(before?.groups)),
     ...groups,
   ]);
-  const links = unique([...list(raw, 'noteLinks'), ...values(draft.suggestedLinks)]).filter((v) => v !== id);
+  const links = unique([...list(raw, 'noteLinks'), ...selected]).filter((v) => v !== id);
   const sources = unique([...(source && !before ? [] : list(raw, 'noteCandidates')), candidateId]);
   for (const [k, v] of Object.entries({ groups: combined, noteLinks: links, noteCandidates: sources }))
     raw = replaceMeta(raw, k, JSON.stringify(v));
