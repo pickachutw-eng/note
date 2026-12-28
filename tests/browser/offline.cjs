@@ -35,6 +35,7 @@ async function run() {
         url.hostname === 'localhost' &&
         (url.pathname === '/index.html' ||
           url.pathname === '/compiler.html' ||
+          url.pathname === '/library.html' ||
           url.pathname.startsWith('/compiler/') ||
           url.pathname.startsWith('/assets/'))
       )

@@ -41,7 +41,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'compiler.html?v=2.2.1';
+    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.3';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -117,15 +117,9 @@ export function bindInbox({
       ui.poolTitle.textContent = pools[pool];
       ui.new.hidden = pool !== 'candidate';
       ui.exportTrash.hidden = pool !== 'trash';
-      const local = !editor.active;
-      const localTab = doc.getElementById('localTab'), cloudTab = doc.getElementById('cloudTab');
-      const toggle = pool === 'import' || pool === 'trash';
-      localTab.hidden = cloudTab.hidden = !toggle;
-      localTab.textContent = pool === 'trash' ? '本機回收桶' : '本機整編';
-      cloudTab.textContent = pool === 'trash' ? '雲端回收桶' : '已匯入雲端';
-      localTab.setAttribute('aria-pressed', String(local));
-      cloudTab.setAttribute('aria-pressed', String(!local));
       doc.getElementById('importTab').hidden = doc.getElementById('folderTab').hidden = pool !== 'import';
+      const report = doc.getElementById('importReport');
+      report.hidden = pool !== 'import' || !report.querySelector('li');
       ui.batchToggle.hidden = pool === 'accepted';
     }
     function actionsFor(r) {
@@ -146,7 +140,6 @@ export function bindInbox({
       return true;
     }
     for (const tab of tabs) tab.onclick = () => {
-      if (!editor.active && tab.dataset.pool === pool) return;
       enter({pool:tab.dataset.pool});
     };
     const viewCard = (id) => {
@@ -468,7 +461,7 @@ export function bindInbox({
       updateTabs();
       if (!panel.open || !editor.active || !active()) return;
       refreshList();
-      if (!busy && !dirty && selected !== '')
+      if (!busy && !editor.busy && !dirty && selected !== '')
         show(selected && Object.hasOwn(views(), selected) ? selected : (list()[0]?.[0] ?? null));
     }
     function filter() {
@@ -482,7 +475,7 @@ export function bindInbox({
       rows = {}; trashRows = {};
       show(null);
       ui.new.disabled = true;
-      if (!active()) return tell('卡片庫需要 Firebase 卡片庫。未登入時可在匯入檔案頁離線預檢。');
+      if (!active()) return tell('卡片庫需要 Firebase 卡片庫，請重新登入並載入雲端卡片庫。');
       tell('讀取卡片中…');
       try {
         const db = getFirebaseDatabase();
@@ -508,28 +501,34 @@ export function bindInbox({
       doc.getElementById('relation-targets').replaceChildren(...state.nodes.map(n=>new Option(n.title,n.id)));
       refresh();
     }
-    function localNav(section) {
-      if (!['import','trash'].includes(section)) return false;
-      pool = desiredPool = section;
-      updateTabs();
-      return true;
-    }
-    function leave({section} = {}) {
-      if (editor.busy || frame.inert) return false;
-      if (editor.active && !discard()) return false;
+    function leave() {
+      if (editor.busy || frame.inert || !discard()) return false;
       ++request;
       dirty = false;
       batch.clear();
       batchMode = false;
       selected = current = null;
-      if (section) {
-        if (!['import','trash'].includes(section)) return false;
-        editor.leave(section);
-        localNav(section);
-      } else {
-        editor.flush?.();
-      }
       return true;
+    }
+    function canImport() {
+      if (pool !== 'import' || !panel.open || busy || editor.busy || frame.inert) return false;
+      if (!session.authController?.user?.uid) { tell('請先登入 Firebase。'); return false; }
+      if (dirty) { tell('請先儲存目前的卡片修改，再匯入檔案。'); return false; }
+      return true;
+    }
+    async function finishImport(message) {
+      try {
+        if (panel.open && pool === 'import' && active()) {
+          ui.query.value = ui.source.value = ui.kind.value = '';
+          batch.clear();
+          batchMode = false;
+          await readRows();
+          show(list()[0]?.[0] ?? null);
+        }
+      } catch (e) {
+        message += ' 雲端清單更新失敗，請重新整理。';
+      }
+      tell(message);
     }
     ui.refresh.onclick = refresh;
     ui.exportTrash.onclick = () => downloadRecoveryJSON(trashRows, 'card-trash');
@@ -742,7 +741,7 @@ export function bindInbox({
     }
     for (const action of ['save','stage','archive','accept','delete','restore','purge']) ui[action].onclick = () => submit(action);
     for (const [action,key] of Object.entries(batchActions)) ui[key].onclick = () => batchAction(action);
-    review = { enter, leave, localNav, get pool() { return pool; }, receive: update, preview, changed, unsaved: () => busy || dirty || editor.busy || editor.unsaved };
+    review = { enter, leave, canImport, finishImport, get pool() { return pool; }, receive: update, preview, changed, unsaved: () => busy || dirty || editor.busy || editor.unsaved };
     return review;
   };
   return function start() {

@@ -35,24 +35,25 @@ module.exports = async (page) => {
     name: 'local.md', mimeType: 'text/markdown',
     buffer: Buffer.from('# Local draft\n\nLocal content'),
   });
-  await studio.locator('#title').waitFor();
+  await studio.locator('footer').filter({hasText:'已匯入雲端 1 張'}).waitFor();
   assert.equal(await studio.locator('#cloudPools').isVisible(), true);
-  assert.equal(await studio.locator('#send').isDisabled(), true);
-  assert.equal(await page.evaluate(() => Object.keys(window.library.aiCandidates).length), 1);
-  await studio.locator('#body').fill('local work');
+  assert.equal(await studio.locator('#localTab,#cloudTab,#send,#save,#resume,#reset,#poolFilter').count(), 0);
+  assert.equal(await page.evaluate(() => Object.keys(window.library.aiCandidates).length), 2);
+  assert.equal(await page.evaluate(() => Object.keys(window.library.cards).length), 2);
+  await studio.locator('[data-id="list"] button').filter({hasText:'Local draft'}).click();
+  await item('body').fill('cloud work');
   await studio.locator('.group-add').click();
   await studio.locator('.group-search').fill('本地/測試');
   await studio.locator('.group-search').press('Enter');
-  await studio.locator('#localScope').filter({hasText:'已自動保存'}).waitFor();
-  await studio.locator('#cloudTab').click();
+  await item('save').click();
+  await studio.locator('footer').filter({hasText:'已儲存'}).waitFor();
   await pool('ai').click();
   await item('body').waitFor();
-  assert.notEqual(await item('body').inputValue(), 'local work');
+  assert.notEqual(await item('body').inputValue(), 'cloud work');
   await pool('import').click();
-  await studio.locator('#localTab').click();
-  assert.equal(await studio.locator('#body').inputValue(), 'local work');
+  await studio.locator('[data-id="list"] button').filter({hasText:'Local draft'}).click();
+  assert.equal(await item('body').inputValue(), 'cloud work');
   assert.equal(await studio.locator('.group-grip').textContent(),'本地 / 測試');
-  await studio.locator('#cloudTab').click();
   await pool('ai').click();
   await item('body').waitFor();
   assert.equal(await item('type').inputValue(), '判斷卡');
