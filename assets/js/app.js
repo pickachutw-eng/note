@@ -496,19 +496,47 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
   const dialog = document.createElement('dialog');
   dialog.className = 'recovery-dialog';
   dialog.style.cssText = 'width:min(680px,90vw);max-height:80vh;overflow:auto';
+  const header = document.createElement('header');
+  header.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px';
   const heading = document.createElement('h2'); heading.textContent = '群組管理';
-  const status = document.createElement('p'); status.setAttribute('role','status');
-  const tree = document.createElement('div');
-  const form = document.createElement('form');
-  const parent = document.createElement('select'); parent.setAttribute('aria-label','上層群組');
-  const name = document.createElement('input'); name.placeholder = '新群組名稱'; name.required = true;
-  const add = document.createElement('button'); add.textContent = '新增群組';
-  const close = document.createElement('button'); close.type = 'button'; close.textContent = '關閉';
-  close.onclick = () => dialog.close();
-  form.append(parent,name,add); dialog.append(heading,status,tree,form,close);
+  const close = document.createElement('button'); close.type='button'; close.className='icon-btn ghost'; close.textContent='✕'; close.setAttribute('aria-label','關閉群組管理');
+  close.onclick=()=>dialog.close(); header.append(heading,close);
+  const status=document.createElement('p'); status.setAttribute('role','status'); status.className='hint';
+  const tree=document.createElement('div');
+  const rootRow=document.createElement('div'); rootRow.style.cssText='display:flex;align-items:center;justify-content:space-between;padding:8px 0';
+  const rootLabel=document.createElement('strong'); rootLabel.textContent='全部群組';
+  let ready=false, busy=false;
+  function plus(path, host) {
+    const button=document.createElement('button'); button.type='button'; button.className='icon-btn ghost'; button.textContent='＋';
+    button.title=path?'新增子群組':'新增根群組'; button.setAttribute('aria-label',button.title+(path?'：'+path:''));
+    button.disabled=!ready||busy;
+    button.onclick=event=>{
+      event.preventDefault(); event.stopPropagation();
+      dialog.querySelector('.group-inline-add')?.remove();
+      const form=document.createElement('form'); form.className='group-inline-add'; form.style.cssText='display:flex;gap:8px;padding:8px 0 8px 20px';
+      const name=document.createElement('input'); name.placeholder='新群組名稱'; name.required=true; name.maxLength=180; name.style.flex='1'; name.setAttribute('aria-label','新群組名稱');
+      const save=document.createElement('button'); save.type='submit'; save.textContent='新增';
+      const cancel=document.createElement('button'); cancel.type='button'; cancel.textContent='取消'; cancel.onclick=()=>form.remove();
+      form.append(name,save,cancel); host.prepend(form); name.focus();
+      form.onsubmit=async e=>{
+        e.preventDefault(); if(busy)return;
+        const leaf=name.value.trim(), full=path?path+'/'+leaf:leaf;
+        if(!leaf||/[/／]/.test(leaf)||!newPath(leaf)||full.length>180){status.textContent='請輸入有效群組名稱（完整路徑最多 180 字）';return;}
+        if(known.has(full)){status.textContent='群組已存在';return;}
+        busy=true; save.disabled=true;
+        try{
+          await ref.transaction(current=>[...new Set([...Object.values(current||{}).filter(v=>typeof v==='string'),full])]);
+          await refresh(); status.textContent='已新增 '+full;
+        }catch(error){status.textContent='儲存失敗：'+error.message;}
+        finally{busy=false;save.disabled=false;dialog.querySelectorAll('button[data-group-add]').forEach(b=>b.disabled=!ready);}
+      };
+    };
+    button.dataset.groupAdd=''; return button;
+  }
+  rootRow.append(rootLabel); dialog.append(header,status,rootRow,tree);
   document.body.append(dialog); dialog.addEventListener('close',()=>dialog.remove(),{once:true}); dialog.showModal();
   const ref = getFirebaseDatabase().ref('groupDirectory');
-  let paths = [];
+  let paths = [], known = new Set();
   function draw() {
     const counts = new Map();
     for (const node of state.nodes) {
@@ -525,41 +553,31 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
       for(let i=1;i<=parts.length;i++) all.add(parts.slice(0,i).join('/'));
     }
     const sorted=[...all].sort((a,b)=>a.localeCompare(b,'zh-Hant'));
-    tree.replaceChildren(); parent.replaceChildren(new Option('根群組',''));
+    known=all;
+    const collapsed=new Set([...tree.querySelectorAll('details:not([open])')].map(d=>d.dataset.path));
+    tree.replaceChildren(); rootRow.replaceChildren(rootLabel,plus('',tree));
     const containers = new Map([['',tree]]);
     for(const path of sorted.sort((a,b)=>a.split('/').length-b.split('/').length)) {
       const p=path.split('/').slice(0,-1).join('/');
-      const details=document.createElement('details'); details.open=true;
+      const details=document.createElement('details'); details.dataset.path=path; details.open=!collapsed.has(path);
       const summary=document.createElement('summary');
       const dot=document.createElement('span'); dot.textContent='● '; dot.style.color=groupColor(path);
-      summary.append(dot,document.createTextNode(path.split('/').at(-1)+' · '+(counts.get(path)||0)+' 張'));
+      summary.style.cssText='padding:5px 0;cursor:pointer';
+      const row=document.createElement('span'); row.style.cssText='display:inline-flex;align-items:center;gap:8px;width:calc(100% - 24px)';
+      const label=document.createElement('span'); label.textContent=path.split('/').at(-1); label.style.flex='1';
+      const count=document.createElement('span'); count.className='hint'; count.textContent=(counts.get(path)||0)+' 張';
+      row.append(dot,label,count); summary.append(row);
       const children=document.createElement('div'); children.style.marginLeft='20px';
       details.append(summary,children); containers.get(p).append(details); containers.set(path,children);
-      parent.add(new Option(path,path));
+      const button=plus(path,children); button.addEventListener('click',()=>{details.open=true;}); row.append(button);
     }
   }
   async function refresh() {
     const snapshot=await ref.once('value');
     paths=Object.values(snapshot.val()||{}).map(cleanGroupPath).filter(Boolean);
     session.groupDirectory=paths; session.groupDirectoryReady=true; state.groupCatalog=null;
-    renderGraph(); refreshOpenEditors(); draw();
+    ready=true; renderGraph(); refreshOpenEditors(); draw();
   }
-  add.disabled=true;
-  try { await refresh(); add.disabled=false; status.textContent='顏色由系統自動配置。'; }
+  try { await refresh(); status.textContent='顏色由系統自動配置。'; }
   catch(error) { status.textContent='無法讀取群組目錄，請確認 Firebase 規則。'; draw(); }
-  form.onsubmit=async event=>{
-    event.preventDefault();
-    const leaf=name.value.trim();
-    if (!leaf || /[/／]/.test(leaf) || !newPath(leaf)) {status.textContent='請輸入單一有效群組名稱';return;}
-    const path=parent.value ? parent.value+'/'+leaf : leaf;
-    add.disabled=true;
-    try {
-      await ref.transaction(current=>{
-        const values=Object.values(current||{}).filter(v=>typeof v==='string');
-        return [...new Set([...values,path])];
-      });
-      await refresh(); name.value=''; status.textContent='已新增 '+path;
-    } catch(error) {status.textContent='儲存失敗：'+error.message;}
-    finally {add.disabled=false;}
-  };
 });
