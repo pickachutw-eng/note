@@ -415,3 +415,8 @@ body.embedded #cloudPools {flex-shrink:0}
 .relation-item .relation-reason[aria-invalid='true'] {border-color:#ffa991}
 [data-id='related'] {margin:8px 0; padding:8px; border:1px solid var(--edge); border-radius:8px; background:#0d1627}
 [data-id='related'] div {max-height:220px;overflow:auto;margin-top:6px;font-size:13px}
+
+/* Keep long import diagnostics readable without obscuring the review editor. */
+#importReport { padding: 6px 16px; background: #17243d; color: #ffa991; border-top: 1px solid var(--edge); font-size: 13px; }
+#importReport summary { cursor: pointer; }
+#importReport ul { max-height: 20vh; overflow: auto; overflow-wrap: anywhere; margin: 6px 0; padding-left: 20px; }
