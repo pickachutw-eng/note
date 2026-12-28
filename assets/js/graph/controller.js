@@ -91,17 +91,42 @@ export function createGraphController({
       const host = document.createElement('div');
       host.dataset.createGroup = '1';
       menu.append(host);
-      mountGroups(host, {
-        read: () => [],
-        catalog: () => state.groupCatalog || { paths: [] },
-        write: ([path]) => {
-          hideGraphContextMenu();
-          const selected = [...graphSelection].map(id => state.nodeMap.get(id)).filter(Boolean);
-          for (const n of selected)
-            updateDetailField(n.id, 'groups', [path, ...cardGroupPaths(n).filter(p => p !== path)]);
-        },
-      });
-      host.querySelector('.group-add').textContent = '建立／加入群組';
+      const button=document.createElement('button');
+      button.type='button';button.textContent='加入群組';
+      host.append(button);
+      button.onclick=()=>{
+        const selected=[...graphSelection].map(id=>state.nodeMap.get(id)).filter(Boolean);
+        hideGraphContextMenu();
+        if(!selected.length)return;
+        const dialog=document.createElement('dialog');
+        dialog.className='recovery-dialog graph-group-dialog';
+        dialog.style.cssText='box-sizing:border-box;width:min(420px,calc(100vw - 32px));max-height:80vh;overflow:auto';
+        const header=document.createElement('header');
+        header.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px';
+        const title=document.createElement('h2');title.textContent='加入群組';
+        const close=document.createElement('button');close.type='button';close.textContent='✕';close.setAttribute('aria-label','關閉');close.onclick=()=>dialog.close();
+        header.append(title,close);
+        const hint=document.createElement('p');hint.textContent='將群組加入 '+selected.length+' 張卡片';
+        const picker=document.createElement('div');
+        const footer=document.createElement('div');footer.style.cssText='display:flex;justify-content:flex-end;gap:8px;margin-top:16px';
+        const apply=document.createElement('button');apply.type='button';apply.textContent='確認加入';apply.disabled=true;
+        let paths=[];
+        footer.append(apply);dialog.append(header,hint,picker,footer);
+        document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+        mountGroups(picker,{
+          read:()=>paths,
+          catalog:()=>state.groupCatalog||{paths:[]},
+          write:next=>{paths=next;apply.disabled=!paths.length;}
+        });
+        apply.onclick=()=>{
+          if(session.recoveryBusy||!paths.length)return;
+          for(const n of selected)if(state.nodeMap.get(n.id)===n)
+            updateDetailField(n.id,'groups',[...paths,...cardGroupPaths(n).filter(p=>!paths.includes(p))]);
+          dialog.close();
+        };
+        dialog.showModal();
+        picker.querySelector('.group-add')?.click();
+      };
     }
     menu.classList.remove('hidden');
     menu.setAttribute('aria-hidden', 'false');
