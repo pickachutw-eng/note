@@ -8,10 +8,10 @@
   />
   <link rel="stylesheet" href="assets/css/group-picker.css" />
   <title>卡片庫</title>
-  <link rel="stylesheet" href="compiler/style.css?v=2.2.6" />
-  <link rel="stylesheet" href="assets/css/attachments.css?v=2.2.6" />
+  <link rel="stylesheet" href="compiler/style.css?v=2.2.7" />
+  <link rel="stylesheet" href="assets/css/attachments.css?v=2.2.7" />
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.2.6" />
+  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.2.7" />
   <header>
     <strong>卡片庫</strong>
     <div id="sources" hidden>
@@ -68,14 +68,23 @@
         <div data-id="groups"></div>
 
         <div id="tools">
-          <button id="mode" data-id="preview">預覽</button> <button data-id="map" data-cloud>關聯預覽</button>
+          <button id="mode" data-id="preview">原檔</button> <button data-id="map" data-cloud>關聯預覽</button>
+          <span data-id="richTools" class="rich-tools" hidden>
+            <button type="button" data-format="bold" title="粗體" aria-label="粗體"><b>B</b></button>
+            <button type="button" data-format="italic" title="斜體" aria-label="斜體"><i>I</i></button>
+            <button type="button" data-format="formatBlock" data-value="H2" title="標題 H2" aria-label="標題 H2">H2</button>
+            <button type="button" data-format="insertUnorderedList" title="項目清單" aria-label="項目清單">• 清單</button>
+          </span>
         </div>
         <div data-id="mapView" data-cloud hidden>
           <svg viewBox="0 0 620 270" role="img" aria-label="備選卡與大地圖的建議連線"></svg>
           <small>藍色為已採納連線，灰色虛線為尚未採納的建議。預覽不會移動正式卡。</small>
         </div>
-        <textarea id="body" data-id="body" aria-label="正文"></textarea>
-        <div id="preview" data-id="rendered" hidden></div>
+        <textarea id="body" data-id="body" aria-label="Markdown 原檔" spellcheck="false" hidden></textarea>
+        <div id="preview" data-id="rendered" hidden>
+          <div data-id="richBody" class="inbox-rich-body" role="textbox" aria-label="正文" aria-multiline="true" contenteditable="false" spellcheck="false"></div>
+          <div data-id="relationPreview" class="inbox-relation-preview" hidden></div>
+        </div>
         <div data-cloud>
           <div data-id="duplicates" class="issue"></div>
           <div data-id="controls">
@@ -105,6 +114,8 @@
         <div data-id="importInfo" hidden></div>
         <select data-id="type" aria-label="卡片類型"></select>
         <input data-id="model" maxlength="100" placeholder="來源模型" aria-label="來源模型" />
+        <label class="card-time-label" for="cardTime">卡片時間</label>
+        <input id="cardTime" data-id="cardTime" maxlength="80" placeholder="YYYY-MM-DD HH:mm" aria-label="卡片時間" spellcheck="false" />
         <h2 data-id="relationHeading">建議關聯</h2>
         <small data-id="relationSummary"></small>
         <details data-id="related" hidden>
@@ -122,5 +133,5 @@
   </main>
   <details id="importReport" hidden><summary></summary><ul></ul></details>
   <footer data-id="message" role="status">尚未載入資料</footer>
-  <script type="module" src="compiler/cloud.js?v=2.2.6"></script>
+  <script type="module" src="compiler/cloud.js?v=2.2.7"></script>
 </html>

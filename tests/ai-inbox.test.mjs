@@ -127,3 +127,29 @@ test('owner selects link-only or body with reason; rejected recommendations neve
   assert.throws(()=>editDraft({...ai,relationReview:[{id:'beta',mode:'body'}]},ai,user),/需要理由/);
   assert.throws(()=>editDraft({...ai,relationReview:[{id:'beta',mode:'automatic'}]},ai,user),/未知/);
 });
+
+test('owner can set card time for ordinary drafts; invalid dates are rejected and merge preserves target date', () => {
+  const edited = editDraft({...draft,cardTime:'2000-02-29T15:30:00+08:00'},draft,user);
+  assert.equal(edited.createdAt,Date.parse('2000-02-29T15:30:00+08:00'));
+  const saved=materialize(edited,'x',{id:'new',before:null});
+  assert.equal(saved.noteCreatedAt,'2000-02-29T07:30:00.000Z');
+  assert.match(saved.rawContent,/noteCreatedAt: 2000-02-29T07:30:00.000Z/);
+  assert.throws(()=>editDraft({...draft,cardTime:'2001-02-29'},draft,user),/卡片時間/);
+  assert.throws(()=>editDraft({...draft,cardTime:'not a date'},draft,user),/卡片時間/);
+  const merged=materialize(edited,'x',{id:'old',before:{id:'old',noteCreatedAt:'1980-01-01'},raw:'---\nnoteCreatedAt: 1980-01-01\n---\n# Old\n\nOriginal'});
+  assert.equal(merged.noteCreatedAt,'1980-01-01');
+});
+test('edited imported card time keeps source identity, original digest, positions and import timestamp', async () => {
+  const {candidateTime}=await import('../assets/js/data/ai-inbox.js');
+  const meta={id:'source-id',meta:'---\ncustom: preserved\n---\n',createdAt:'1999-12-31',positions:[],layout:null,digest:'a'.repeat(64)};
+  const prev={...draft,provider:'檔案匯入',importMeta:JSON.stringify(meta)};
+  const edited=editDraft({...prev,cardTime:'2004-02-29 18:00'},prev,user);
+  assert.equal(edited.createdAt,prev.createdAt);
+  assert.deepEqual(JSON.parse(edited.importMeta),{...meta,createdAt:'2004-02-29 18:00'});
+  assert.equal(candidateTime(edited),'2004-02-29 18:00');
+  const batch=editDraft(edited,edited,user);
+  assert.equal(batch.importMeta,edited.importMeta);
+  const saved=materialize(batch,'x',{id:'source-id',before:null});
+  assert.equal(saved.noteCreatedAt,'2004-02-29 18:00');
+  assert.match(saved.rawContent,/custom: preserved/);
+});
