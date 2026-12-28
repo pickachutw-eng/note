@@ -41,7 +41,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.5';
+    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.6';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -630,6 +630,8 @@ export function bindInbox({
       ui.preview.textContent = ui.body.hidden ? '編輯' : '預覽';
       if (ui.body.hidden) renderPreview();
     };
+    // The shared cloud editor owns this control, not the retired local compiler.
+    ui.preview.onclick = () => preview();
     const ready = () => panel.open && !busy && !frame.inert && active() &&
       !session.syncBusy && !session.syncSuspended && !session.recoveryBusy && !pendingCardSaves.size;
     function edit(input, previous, user) {

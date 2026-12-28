@@ -43,7 +43,7 @@ async function run() {
         if (url.pathname.includes(key)) return route.fulfill({ path: file });
       return route.fulfill({ status: 200, body: '', contentType: 'application/javascript' });
     });
-    await page.addInitScript(() => {
+    await page.addInitScript((fixtureGroups) => {
       if (location.pathname !== '/index.html') return;
       const records = {
         cards: {
@@ -57,6 +57,7 @@ async function run() {
         cards_trash: {},
         aiCandidates: {idea:{title:"知識與工具",content:"範例正文。", type:"判斷卡",provider:"Gemini",authorUid:"b",revision:1,status:"pending",createdAt:1234567890000,updatedAt:1234567890000,suggestedLinks:["alpha","beta"],suggestedRelations:[{id:"alpha",reason:"概念上的支持"},{id:"beta",reason:"提供另一種方法"}],suggestedGroups:["理論/技術哲學"]}},
         attachments: {},
+        groupDirectory: fixtureGroups,
       };
       window.writes = [];
       let nextKey = 0;
@@ -121,7 +122,7 @@ async function run() {
         }),
         database: () => ({ ref }),
       };
-    });
+    }, process.argv.includes('--ai') ? ['本地/測試','測試/備選'] : []);
     if (process.argv.includes('--groups')) {
       await require('./groups.cjs')(page);
       assert.deepEqual(errors, []);
