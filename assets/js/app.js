@@ -537,6 +537,86 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
   document.body.append(dialog); dialog.addEventListener('close',()=>dialog.remove(),{once:true}); dialog.showModal();
   const ref = getFirebaseDatabase().ref('groupDirectory');
   let paths = [], known = new Set();
+  let dragging='';
+  const parentOf=p=>p.split('/').slice(0,-1).join('/');
+  const under=(p,base)=>p===base||p.startsWith(base+'/');
+  function dropTarget(element,target,root=false) {
+    const clear=()=>{element.style.outline='';element.style.borderTop='';element.style.borderBottom='';};
+    const mode=e=>{if(root)return 'inside';const box=element.getBoundingClientRect(),y=(e.clientY-box.top)/box.height;return y<.25?'before':y>.75?'after':'inside';};
+    element.addEventListener('dragover',e=>{
+      if(!ready||busy||!dragging||under(target,dragging))return;
+      e.preventDefault();e.stopPropagation();clear();
+      const m=mode(e);if(m==='inside')element.style.outline='1px solid currentColor';else element.style[m==='before'?'borderTop':'borderBottom']='2px solid currentColor';
+      e.dataTransfer.dropEffect='move';
+    });
+    element.addEventListener('dragleave',clear);
+    element.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();clear();const source=dragging;dragging='';if(source)moveGroup(source,target,mode(e));});
+  }
+  dropTarget(rootRow,'',true);
+  async function moveGroup(source,target,mode) {
+    if(!ready||busy||!known.has(source)||under(target,source))return;
+    const parent=mode==='inside'?target:parentOf(target);
+    const destination=[parent,source.split('/').at(-1)].filter(Boolean).join('/');
+    const rename=p=>under(p,source)?destination+p.slice(source.length):p;
+    if(destination!==source&&([...known].some(p=>under(p,destination))||[...known].some(p=>under(p,source)&&rename(p).length>180))){status.textContent='目標群組已存在或路徑過長';return;}
+    if(mode==='inside'&&destination===source)return;
+    if(pendingCardSaves.size||session.syncBusy||session.recoveryBusy||session.syncSuspended||document.querySelector('.card-editor-window:focus-within')){status.textContent='請先完成卡片編輯與同步';return;}
+    busy=true;
+    try {
+      const db=getFirebaseDatabase();
+      const [directory,cards,candidates,trash]=await Promise.all([ref.once('value'),db.ref(FIREBASE_CARDS_PATH).once('value'),db.ref('aiCandidates').once('value'),db.ref(FIREBASE_CARDS_PATH+'_trash').once('value')]);
+      const existing=Object.values(directory.val()||{}).map(cleanGroupPath).filter(Boolean);
+      if(JSON.stringify(existing)!==JSON.stringify(paths))throw Error('群組目錄已變更，請重新開啟管理中心');
+      const all=new Set([...known,...existing]);
+      const list=v=>Array.isArray(v)?v:Object.values(v||{});
+      const mapped=values=>[...new Set(values.map(p=>rename(cleanGroupPath(p))).filter(Boolean))];
+      const updates={};
+      let affected=0;
+      function updateCard(card,key) {
+        if(!card||typeof card!=='object')return;
+        let groups=card.groups;
+        const raw=card.rawContent||card.markdown||card.md||'';
+        const stored=parseMetaValue(raw,'groups');
+        if(stored){try{groups=JSON.parse(stored);}catch{groups=[stored];}}
+        const old=typeof groups==='string'?[groups]:list(groups);
+        old.map(cleanGroupPath).filter(Boolean).forEach(p=>{const parts=p.split('/');for(let i=1;i<=parts.length;i++)all.add(parts.slice(0,i).join('/'));});
+        if(destination===source||!old.some(p=>under(cleanGroupPath(p),source)))return;
+        const next=mapped(old);
+        updates[key+'/groups']=next;
+        for(const field of ['rawContent','markdown','md'])if(typeof card[field]==='string'&&card[field])updates[key+'/'+field]=setMetaValue(card[field],'groups',JSON.stringify(next));
+        affected++;
+      }
+      for(const [key,card] of Object.entries(cards.val()||{}))updateCard(card,FIREBASE_CARDS_PATH+'/'+key);
+      for(const [key,card] of Object.entries(trash.val()||{})) {
+        if(card?.card)updateCard(card.card,FIREBASE_CARDS_PATH+'_trash/'+key+'/card');
+        else updateCard(card,FIREBASE_CARDS_PATH+'_trash/'+key);
+      }
+      for(const [key,row] of Object.entries(candidates.val()||{})){
+        const old=list(row.suggestedGroups);
+        if(destination!==source&&old.some(p=>under(cleanGroupPath(p),source))){
+          if(row.status==='promoting')throw Error('有卡片正在收錄，請稍後再試');
+          updates['aiCandidates/'+key+'/suggestedGroups']=mapped(old);
+          updates['aiCandidates/'+key+'/revision']=(row.revision||0)+1;
+          updates['aiCandidates/'+key+'/updatedAt']=Date.now();
+          affected++;
+        }
+      }
+      if(destination!==source&&[...all].some(p=>under(p,destination)))throw Error('雲端已有同名群組');
+      let ordered=[...new Set([...existing,...all])].map(rename);
+      ordered=[...new Set(ordered)];
+      ordered=ordered.filter(p=>p!==destination);
+      const at=ordered.indexOf(target);
+      ordered.splice(mode==='before'&&at>=0?at:mode==='after'&&at>=0?at+1:ordered.length,0,destination);
+      if(destination!==source&&!confirm('移動 '+source+' 至 '+destination+'？將更新 '+affected+' 筆卡片資料。請確認其他視窗沒有正在編輯。'))return;
+      if(pendingCardSaves.size)throw Error('有未完成的卡片儲存');
+      updates.groupDirectory=ordered;
+      // Atomic multi-location update; never overwrite whole card records.
+      await db.ref().update(updates);
+      await loadFirebaseCards({skipList:true});
+      await refresh();status.textContent='已更新群組階層';
+    }catch(error){status.textContent='移動失敗：'+error.message;}
+    finally{busy=false;dialog.querySelectorAll('button[data-group-add]').forEach(b=>b.disabled=!ready);}
+  }
   function draw() {
     const counts = new Map();
     for (const node of state.nodes) {
@@ -552,7 +632,7 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
       const parts=path.split('/');
       for(let i=1;i<=parts.length;i++) all.add(parts.slice(0,i).join('/'));
     }
-    const sorted=[...all].sort((a,b)=>a.localeCompare(b,'zh-Hant'));
+    const sorted=[...new Set([...paths,...[...all].sort((a,b)=>a.localeCompare(b,'zh-Hant'))])];
     known=all;
     const collapsed=new Set([...tree.querySelectorAll('details:not([open])')].map(d=>d.dataset.path));
     tree.replaceChildren(); rootRow.replaceChildren(rootLabel,plus('',tree));
@@ -565,6 +645,7 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
       summary.style.cssText='padding:5px 0;cursor:pointer';
       const row=document.createElement('span'); row.style.cssText='display:inline-flex;align-items:center;gap:8px;width:calc(100% - 24px)';
       const label=document.createElement('span'); label.textContent=path.split('/').at(-1); label.style.flex='1';
+      label.draggable=true; label.style.cursor='grab'; label.addEventListener('dragstart',e=>{if(!ready||busy){e.preventDefault();return;}dragging=path;e.dataTransfer.setData('text/plain',path);e.dataTransfer.effectAllowed='move';}); label.addEventListener('dragend',()=>{dragging='';}); dropTarget(summary,path);
       const count=document.createElement('span'); count.className='hint'; count.textContent=(counts.get(path)||0)+' 張';
       row.append(dot,label,count); summary.append(row);
       const children=document.createElement('div'); children.style.marginLeft='20px';
