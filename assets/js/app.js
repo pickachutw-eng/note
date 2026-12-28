@@ -557,8 +557,14 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
     if(!ready||busy||!known.has(source)||under(target,source))return;
     const parent=mode==='inside'?target:parentOf(target);
     const destination=[parent,source.split('/').at(-1)].filter(Boolean).join('/');
-    const rename=p=>under(p,source)?destination+p.slice(source.length):p;
-    if(destination!==source&&([...known].some(p=>under(p,destination))||[...known].some(p=>under(p,source)&&rename(p).length>180))){status.textContent='目標群組已存在或路徑過長';return;}
+    return changeGroup(source,destination,target,mode);
+  }
+  async function changeGroup(source,destination,target,mode) {
+    if(!ready||busy||!known.has(source))return;
+    const deleting=mode==='delete'||mode==='lift';
+    const rename=p=>!under(p,source)?p:mode==='delete'||p===source&&mode==='lift'?'':mode==='lift'?[parentOf(source),p.slice(source.length+1)].filter(Boolean).join('/'):destination+p.slice(source.length);
+    const changed=deleting||destination!==source;
+    if(!deleting&&destination!==source&&([...known].some(p=>under(p,destination))||[...known].some(p=>under(p,source)&&rename(p).length>180))){status.textContent='目標群組已存在或路徑過長';return;}
     if(mode==='inside'&&destination===source)return;
     if(pendingCardSaves.size||session.syncBusy||session.recoveryBusy||session.syncSuspended||document.querySelector('.card-editor-window:focus-within')){status.textContent='請先完成卡片編輯與同步';return;}
     busy=true;
@@ -580,9 +586,9 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
         if(stored){try{groups=JSON.parse(stored);}catch{groups=[stored];}}
         const old=typeof groups==='string'?[groups]:list(groups);
         old.map(cleanGroupPath).filter(Boolean).forEach(p=>{const parts=p.split('/');for(let i=1;i<=parts.length;i++)all.add(parts.slice(0,i).join('/'));});
-        if(destination===source||!old.some(p=>under(cleanGroupPath(p),source)))return;
+        if(!changed||!old.some(p=>under(cleanGroupPath(p),source)))return;
         const next=mapped(old);
-        updates[key+'/groups']=next;
+        updates[key+'/groups']=next.length?next:null;
         for(const field of ['rawContent','markdown','md'])if(typeof card[field]==='string'&&card[field])updates[key+'/'+field]=setMetaValue(card[field],'groups',JSON.stringify(next));
         affected++;
       }
@@ -593,21 +599,25 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
       }
       for(const [key,row] of Object.entries(candidates.val()||{})){
         const old=list(row.suggestedGroups);
-        if(destination!==source&&old.some(p=>under(cleanGroupPath(p),source))){
+        if(changed&&old.some(p=>under(cleanGroupPath(p),source))){
           if(row.status==='promoting')throw Error('有卡片正在收錄，請稍後再試');
-          updates['aiCandidates/'+key+'/suggestedGroups']=mapped(old);
+          const next=mapped(old);
+          updates['aiCandidates/'+key+'/suggestedGroups']=next.length?next:null;
           updates['aiCandidates/'+key+'/revision']=(row.revision||0)+1;
           updates['aiCandidates/'+key+'/updatedAt']=Date.now();
           affected++;
         }
       }
-      if(destination!==source&&[...all].some(p=>under(p,destination)))throw Error('雲端已有同名群組');
+      const unaffected=new Set([...all].filter(p=>!under(p,source)));
+      if(changed&&[...all].filter(p=>under(p,source)).some(p=>{const next=rename(p);return next&&(unaffected.has(next)||next.length>180);}))throw Error('目標已有同名群組或路徑過長');
       let ordered=[...new Set([...existing,...all])].map(rename);
-      ordered=[...new Set(ordered)];
+      ordered=[...new Set(ordered.filter(Boolean))];
+      if(!deleting&&mode!=='rename'){
       ordered=ordered.filter(p=>p!==destination);
       const at=ordered.indexOf(target);
       ordered.splice(mode==='before'&&at>=0?at:mode==='after'&&at>=0?at+1:ordered.length,0,destination);
-      if(destination!==source&&!confirm('移動 '+source+' 至 '+destination+'？將更新 '+affected+' 筆卡片資料。請確認其他視窗沒有正在編輯。'))return;
+      }
+      if(changed&&!confirm((deleting?'刪除 '+source+(mode==='lift'?'（保留並提升子群組）':'（含子群組）'):mode==='rename'?'重新命名 '+source+' 為 '+destination:'移動 '+source+' 至 '+destination)+'？將更新 '+affected+' 筆卡片資料，不會刪除卡片。請確認其他視窗沒有正在編輯。'))return;
       if(pendingCardSaves.size)throw Error('有未完成的卡片儲存');
       updates.groupDirectory=ordered;
       // Atomic multi-location update; never overwrite whole card records.
@@ -651,6 +661,17 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
       const children=document.createElement('div'); children.style.marginLeft='20px';
       details.append(summary,children); containers.get(p).append(details); containers.set(path,children);
       const button=plus(path,children); button.addEventListener('click',()=>{details.open=true;}); row.append(button);
+      const menu=document.createElement('button');menu.type='button';menu.className='icon-btn ghost';menu.textContent='⋯';menu.title='群組操作';menu.setAttribute('aria-label','群組操作：'+path);menu.disabled=!ready;
+      menu.onclick=e=>{
+        e.preventDefault();e.stopPropagation();if(!ready||busy)return;
+        dialog.querySelector('.group-actions')?.remove();
+        const actions=document.createElement('div');actions.className='group-actions';actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;padding:6px 20px';
+        const action=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>{actions.remove();fn();};actions.append(b);};
+        action('重新命名',()=>{const input=prompt('新群組名稱',path.split('/').at(-1));if(input===null)return;const leaf=input.trim();if(!leaf||/[/／]/.test(leaf)||!newPath(leaf)){status.textContent='群組名稱無效';return;}const dest=[parentOf(path),leaf].filter(Boolean).join('/');if(dest!==path)changeGroup(path,dest,path,'rename');});
+        if([...known].some(p=>p.startsWith(path+'/')))action('刪除並提升子群組',()=>changeGroup(path,'',path,'lift'));
+        action('刪除群組'+([...known].some(p=>p.startsWith(path+'/'))?'及子群組':''),()=>changeGroup(path,'',path,'delete'));
+        action('取消',()=>{});details.open=true;children.prepend(actions);
+      };row.append(menu);
     }
   }
   async function refresh() {
