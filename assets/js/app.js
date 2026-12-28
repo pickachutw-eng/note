@@ -1,3 +1,4 @@
+import { cleanGroupPath, newPath, groupColor } from './graph/group-colors.js';
 import { bindInbox } from './ui/ai-inbox.js';
 import { bindExchange } from './exchange/controller.js';
 import { createAttachments } from './data/attachments.js';
@@ -486,3 +487,79 @@ restoreDetailWidth();
 updateCenterChip();
 updateModeChip();
 initIntegratedAuth();
+
+
+document.getElementById('openGroupCenterBtn').addEventListener('click', async () => {
+  if (!session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey) {
+    alert('請先載入 Firebase 卡片庫'); return;
+  }
+  const dialog = document.createElement('dialog');
+  dialog.className = 'recovery-dialog';
+  dialog.style.cssText = 'width:min(680px,90vw);max-height:80vh;overflow:auto';
+  const heading = document.createElement('h2'); heading.textContent = '群組管理';
+  const status = document.createElement('p'); status.setAttribute('role','status');
+  const tree = document.createElement('div');
+  const form = document.createElement('form');
+  const parent = document.createElement('select'); parent.setAttribute('aria-label','上層群組');
+  const name = document.createElement('input'); name.placeholder = '新群組名稱'; name.required = true;
+  const add = document.createElement('button'); add.textContent = '新增群組';
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = '關閉';
+  close.onclick = () => dialog.close();
+  form.append(parent,name,add); dialog.append(heading,status,tree,form,close);
+  document.body.append(dialog); dialog.addEventListener('close',()=>dialog.remove(),{once:true}); dialog.showModal();
+  const ref = getFirebaseDatabase().ref('groupDirectory');
+  let paths = [];
+  function draw() {
+    const counts = new Map();
+    for (const node of state.nodes) {
+      const memberships = new Set();
+      for (const path of cardGroupPaths(node)) {
+        const parts = path.split('/');
+        for(let i=1;i<=parts.length;i++) memberships.add(parts.slice(0,i).join('/'));
+      }
+      for(const path of memberships) counts.set(path,(counts.get(path)||0)+1);
+    }
+    const all = new Set([...paths,...counts.keys()]);
+    for(const path of [...all]) {
+      const parts=path.split('/');
+      for(let i=1;i<=parts.length;i++) all.add(parts.slice(0,i).join('/'));
+    }
+    const sorted=[...all].sort((a,b)=>a.localeCompare(b,'zh-Hant'));
+    tree.replaceChildren(); parent.replaceChildren(new Option('根群組',''));
+    const containers = new Map([['',tree]]);
+    for(const path of sorted.sort((a,b)=>a.split('/').length-b.split('/').length)) {
+      const p=path.split('/').slice(0,-1).join('/');
+      const details=document.createElement('details'); details.open=true;
+      const summary=document.createElement('summary');
+      const dot=document.createElement('span'); dot.textContent='● '; dot.style.color=groupColor(path);
+      summary.append(dot,document.createTextNode(path.split('/').at(-1)+' · '+(counts.get(path)||0)+' 張'));
+      const children=document.createElement('div'); children.style.marginLeft='20px';
+      details.append(summary,children); containers.get(p).append(details); containers.set(path,children);
+      parent.add(new Option(path,path));
+    }
+  }
+  async function refresh() {
+    const snapshot=await ref.once('value');
+    paths=Object.values(snapshot.val()||{}).map(cleanGroupPath).filter(Boolean);
+    session.groupDirectory=paths; session.groupDirectoryReady=true; state.groupCatalog=null;
+    renderGraph(); refreshOpenEditors(); draw();
+  }
+  add.disabled=true;
+  try { await refresh(); add.disabled=false; status.textContent='顏色由系統自動配置。'; }
+  catch(error) { status.textContent='無法讀取群組目錄，請確認 Firebase 規則。'; draw(); }
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const leaf=name.value.trim();
+    if (!leaf || /[/／]/.test(leaf) || !newPath(leaf)) {status.textContent='請輸入單一有效群組名稱';return;}
+    const path=parent.value ? parent.value+'/'+leaf : leaf;
+    add.disabled=true;
+    try {
+      await ref.transaction(current=>{
+        const values=Object.values(current||{}).filter(v=>typeof v==='string');
+        return [...new Set([...values,path])];
+      });
+      await refresh(); name.value=''; status.textContent='已新增 '+path;
+    } catch(error) {status.textContent='儲存失敗：'+error.message;}
+    finally {add.disabled=false;}
+  };
+});
