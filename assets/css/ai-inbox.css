@@ -398,3 +398,21 @@ body.embedded #cloudPools {flex-shrink:0}
 .inbox-rich-body .internal-card-link:hover, [data-id="related"] .internal-card-link:hover {text-decoration:underline;}
 .inbox-rich-body .internal-card-link[data-relation="derivation"], [data-id="related"] .internal-card-link[data-relation="derivation"] {color:#7fa9d8;text-decoration:underline;text-underline-offset:3px;}
 [data-id="related"] .related-body {white-space:normal; overflow-wrap:anywhere;}
+
+#mobileLibraryBack{display:none}
+@media(max-width:600px){
+ body.embedded #cloudPools{display:flex;overflow-x:auto;gap:8px}
+ #cloudPools .pool-group{display:flex;flex-shrink:0}
+ #cloudPools button,button{min-height:44px}
+ input,select,textarea,.inbox-rich-body{font-size:16px}
+ .reviewing main{display:block}
+ .reviewing:not(.mobile-library-edit) main>article,.reviewing:not(.mobile-library-edit) main>aside:last-child{display:none}
+ .reviewing.mobile-library-edit main>aside:first-child{display:none}
+ .reviewing.mobile-library-edit #mobileLibraryBack{display:block;margin-bottom:12px}
+ [data-id='list']{max-height:none;overflow:visible}
+ article{padding:12px;min-height:0}
+ #preview table{display:block;max-width:100%;overflow-x:auto}
+ [data-id='controls']{position:static;box-shadow:none}
+ .candidate-batch-row input{width:24px;height:24px}
+ .card-mention-popover,.relation-context-menu{max-height:40dvh}
+}

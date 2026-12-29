@@ -6,10 +6,8 @@ import {
   validView,
   viewTransform,
   validPosition,
-  mergeWorkspace,
-  sharedWorkspace,
   createMetadataSync,
-} from '../workspace-sync.js?v=2.0.1';
+} from '../workspace-sync.js?v=2.0.3';
 import { els } from '../dom.js';
 import { hasPosition } from '../graph/graph-model.js';
 export function createMetadataController({
@@ -66,10 +64,7 @@ export function createMetadataController({
     const view = currentGraphView();
     if (!view) return;
     putJSON(localViewKey(), view);
-    if (canSync()) {
-      session.metadataSync.stage('view', 'shared', view);
-      session.metadataSync.commitStages();
-    }
+
   }
   function applyGraphView(view) {
     if (!validView(view)) return false;
@@ -95,14 +90,12 @@ export function createMetadataController({
       state.svg.interrupt().call(state.zoom.transform, d3.zoomIdentity);
   }
   function updateSyncStatus(s = session.metadataSync?.status()) {
-    const status = document.getElementById('cloudSyncStatus'),
-      toggle = document.getElementById('enableCloudSyncBtn');
+    const status = document.getElementById('cloudSyncStatus');
     if (!status || !s) return;
-    toggle.textContent = s.enabled ? '停用雲端同步' : '啟用雲端同步';
     const msg = !s.enabled
-      ? '未啟用；使用本機記憶。'
+      ? '等待雲端連線。'
       : s.conflict
-        ? '同步衝突：已保留本機待同步資料，請備份後下載雲端。'
+        ? '同步衝突：已保留本機待同步資料，可備份後重新同步。'
         : s.running
           ? '同步寫入中…'
           : s.error
@@ -120,9 +113,7 @@ export function createMetadataController({
       session.layoutStorageKey === session.firebaseLayoutKey &&
       !session.syncBusy &&
       !session.syncSuspended;
-    toggle.disabled = !ready || s.running;
-    document.getElementById('pullCloudSyncBtn').disabled = !ready || !s.enabled || s.running;
-    document.getElementById('flushCloudSyncBtn').disabled = !ready || !s.enabled || s.running;
+    const retry=document.getElementById('retryCloudSyncBtn');if(retry)retry.disabled=!ready||s.running;
   }
   function backupLocalMetadata() {
     const backup = {
@@ -147,16 +138,7 @@ export function createMetadataController({
       }
       saveLayout(state.nodes);
       applyFiltersAndRender();
-      if (data.workspace?.shared) {
-        const local = {
-          ...getWorkspaceController().workspace,
-          windows: getWorkspaceController().windowManager.snapshot(),
-        };
-        restoreWorkspace(
-          mergeWorkspace(local, data.workspace.shared, (id) => typeof id === 'string' && state.nodeMap.has(id)),
-        );
-      }
-      if (data.view?.shared) applyGraphView(data.view.shared);
+
     } finally {
       session.syncApplying = previous;
     }
@@ -164,16 +146,6 @@ export function createMetadataController({
   function seedCloudMetadata() {
     for (const n of state.nodes)
       if (hasPosition(n)) session.metadataSync.stage('positions', String(n.firebaseKey), [n.x, n.y]);
-    const view = currentGraphView();
-    if (view) session.metadataSync.stage('view', 'shared', view);
-    session.metadataSync.stage(
-      'workspace',
-      'shared',
-      sharedWorkspace({
-        ...getWorkspaceController().workspace,
-        windows: getWorkspaceController().windowManager.snapshot(),
-      }),
-    );
     session.metadataSync.commitStages();
   }
   async function runSyncAction(action) {
@@ -212,14 +184,14 @@ export function createMetadataController({
     await runSyncAction(async () => {
       const pulled = await session.metadataSync.pull();
       if (pulled.exists) {
-        if (!confirm('已找到雲端配置。將使用雲端座標、視角與工作區，並先備份本機配置。是否啟用？'))
+        if (!confirm('已找到雲端配置。將使用雲端座標（視角與工作區保留於本機），並先備份本機配置。是否啟用？'))
           return;
         backupLocalMetadata();
         applyCloudMetadata(pulled.data);
         session.metadataSync.setEnabled(true);
         session.metadataSync.schedule();
       } else {
-        if (!confirm('雲端尚無配置。是否使用目前的本機座標、視角與工作區建立同步資料？')) return;
+        if (!confirm('雲端尚無配置。是否使用目前的本機座標（視角與工作區保留於本機）建立同步資料？')) return;
         backupLocalMetadata();
         session.metadataSync.setEnabled(true);
         seedCloudMetadata();
@@ -233,7 +205,7 @@ export function createMetadataController({
         !confirm(
           s.count
             ? '將備份本機配置及待同步資料後，以雲端版本取代本機配置。確定繼續？'
-            : '下載雲端配置並套用至目前工作區？',
+            : '下載並套用雲端卡片座標？',
         )
       )
         return;
@@ -257,13 +229,32 @@ export function createMetadataController({
   function initMetadataSync() {
     session.metadataSync = createMetadataSync({
       storage: localStorage,
+      positionsOnly: true,
+      autoEnable: true,
       key: session.syncStorageKey,
       getRef: () => getFirebaseDatabase().ref(syncPath),
       onStatus: updateSyncStatus,
     });
-    document.getElementById('enableCloudSyncBtn').addEventListener('click', toggleMetadataSync);
-    document.getElementById('pullCloudSyncBtn').addEventListener('click', pullMetadata);
-    document.getElementById('flushCloudSyncBtn').addEventListener('click', flushMetadata);
+    let refreshing=false;
+    async function refreshPositions(){
+      if(refreshing||!canSync()||session.syncBusy||session.recoveryBusy||pendingCardSaves.size)return;
+      const s=session.metadataSync.status();
+      if(s.running||s.conflict)return;
+      refreshing=true;
+      try{
+        if(s.ready&&s.count){await session.metadataSync.flush();return;}
+        const p=await session.metadataSync.pull();
+        if(canSync())applyCloudMetadata(p.data);
+        session.metadataSync.schedule();
+      }catch(e){console.warn('座標自動同步等待重試',e);}
+      finally{refreshing=false;}
+    }
+    document.getElementById('retryCloudSyncBtn').addEventListener('click',()=>{
+      if(session.metadataSync.status().conflict)pullMetadata();else refreshPositions();
+    });
+    // Periodic reconciliation also works after reconnect without a permanent Firebase listener.
+    setInterval(()=>{if(document.visibilityState==='visible')refreshPositions();},10000);
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshPositions();});
     document.getElementById('exportSyncBackupBtn').addEventListener('click', () => {
       try {
         const backup = getJSON(session.syncStorageKey + ':backup', null);
@@ -282,7 +273,7 @@ export function createMetadataController({
       }
     });
     window.addEventListener('online', () => {
-      if (canSync() && session.metadataSync.status().ready) session.metadataSync.schedule();
+      refreshPositions();
     });
     updateSyncStatus();
   }

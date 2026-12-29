@@ -2,7 +2,8 @@
 export function createWindowManager({layer,mountEditor,titleFor,onChange,onActivate}){
   const windows=new Map();let z=50;
   const notify=()=>onChange?.();
-  const rect=w=>({left:parseFloat(w.el.style.left)||0,top:parseFloat(w.el.style.top)||0,width:w.el.hidden?parseFloat(w.el.style.width):w.el.offsetWidth,height:w.el.hidden?parseFloat(w.el.style.height):w.el.offsetHeight});
+  const mobile=()=>window.matchMedia('(max-width: 600px)').matches;
+  const rect=w=>({left:parseFloat(w.el.style.left)||0,top:parseFloat(w.el.style.top)||0,width:(mobile()||w.el.hidden)?parseFloat(w.el.style.width):w.el.offsetWidth,height:(mobile()||w.el.hidden)?parseFloat(w.el.style.height):w.el.offsetHeight});
   function place(w,r){
     const W=Math.max(1,layer.clientWidth),H=Math.max(1,layer.clientHeight);
     const width=Math.min(W,Math.max(Math.min(280,W),Number(r.width)||500)),height=Math.min(H,Math.max(Math.min(220,H),Number(r.height)||560));
@@ -15,14 +16,15 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     for(const x of windows.values())x.el.classList.toggle('active',x===w);
     onActivate?.(id);notify();
   }
+  function nextActive(){if(mobile()){const next=[...windows.values()].filter(x=>!x.el.hidden).sort((a,b)=>Number(b.el.style.zIndex)-Number(a.el.style.zIndex))[0];if(next)activate(next.id);}}
   function close(id){
     const w=windows.get(id);if(!w)return;
-    w.dispose?.();w.observer?.disconnect();w.el.remove();windows.delete(id);notify();
+    w.dispose?.();w.observer?.disconnect();w.el.remove();windows.delete(id);nextActive();notify();
   }
   function minimize(id){
     const w=windows.get(id);if(!w||w.el.hidden)return;
     if(w.el.contains(document.activeElement))document.activeElement.blur();
-    w.el.hidden=true;w.el.classList.remove('active');notify();
+    w.el.hidden=true;w.el.classList.remove('active');nextActive();notify();
   }
   function toggle(id){
     const w=windows.get(id);if(!w)return;
@@ -43,7 +45,7 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     el.addEventListener('pointerdown',()=>{if(!el.classList.contains('active'))activate(id);},true);
     el.addEventListener('focusin',()=>{if(!el.classList.contains('active'))activate(id);});
     header.addEventListener('pointerdown',e=>{
-      if(e.button!==0||e.target.closest('button,input,textarea,select,[contenteditable]'))return;
+      if(window.matchMedia('(max-width: 600px)').matches||e.button!==0||e.target.closest('button,input,textarea,select,[contenteditable]'))return;
       e.preventDefault();header.setPointerCapture(e.pointerId);
       const start=rect(w),x=e.clientX,y=e.clientY;
       const move=ev=>place(w,{...start,left:start.left+ev.clientX-x,top:start.top+ev.clientY-y});
@@ -67,7 +69,7 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
         header.insertBefore(w.fallbackLabel,minimizeButton);
       }
     }catch(error){close(id);throw error;}
-    if(typeof ResizeObserver==='function'){w.observer=new ResizeObserver(()=>{if(!el.hidden)notify();});w.observer.observe(el);}
+    if(typeof ResizeObserver==='function'){w.observer=new ResizeObserver(()=>{if(!el.hidden&&!window.matchMedia('(max-width: 600px)').matches)notify();});w.observer.observe(el);}
     activate(id);if(saved?.minimized)minimize(id);return w;
   }
   function refreshTitle(id){const w=windows.get(id);if(w){const title=titleFor(id);if(w.fallbackLabel)w.fallbackLabel.textContent=title;w.el.setAttribute('aria-label',title);}}
@@ -77,7 +79,7 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     const cols=Math.ceil(Math.sqrt(list.length)),rows=Math.ceil(list.length/cols),width=layer.clientWidth/cols,height=layer.clientHeight/rows;
     list.forEach((w,i)=>{w.el.hidden=false;place(w,{left:i%cols*width,top:Math.floor(i/cols)*height,width,height});});notify();
   }
-  function clampAll(){for(const w of windows.values()){if(!w.el.hidden)place(w,rect(w));}}
+  function clampAll(){if(window.matchMedia('(max-width: 600px)').matches)return;for(const w of windows.values()){if(!w.el.hidden)place(w,rect(w));}}
   function snapshot(){return [...windows.values()].sort((a,b)=>(Number(a.el.style.zIndex)||0)-(Number(b.el.style.zIndex)||0)).map(w=>({id:w.id,...rect(w),minimized:w.el.hidden}));}
   return {windows,open,activate,close,closeAll,minimize,toggle,tile,clampAll,snapshot,refreshTitle};
 }

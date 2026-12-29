@@ -33,11 +33,12 @@ export function renderWorkspaceView({workspaceBar,workspaceMenu,workspace,state,
   }
   const dock=document.getElementById('cardWindowDock');if(!dock)return;dock.replaceChildren();
   const list=[...(windowManager?.windows.values()||[])];
-  if(list.length>1)dock.append(workspaceButton('平鋪',()=>windowManager.tile()));
+  const mobile=window.matchMedia('(max-width: 600px)').matches;
+  if(!mobile&&list.length>1)dock.append(workspaceButton('平鋪',()=>windowManager.tile()));
   for(const w of list){
     const n=state.nodeMap.get(w.id);if(!n)continue;
-    const item=workspaceButton(n.title,()=>windowManager.toggle(w.id),(w.el.hidden?'展開：':'收合：')+n.title);
+    const item=workspaceButton(n.title,()=>mobile?windowManager.activate(w.id):windowManager.toggle(w.id),(w.el.hidden?'展開：':'收合：')+n.title);
     item.className='card-window-dock-item'+(w.el.hidden?' is-minimized':' is-visible');
-    item.setAttribute('aria-pressed',String(!w.el.hidden));dock.append(item);
+    item.setAttribute('aria-pressed',String(mobile?w.el.classList.contains('active'):!w.el.hidden));dock.append(item);
   }
 }

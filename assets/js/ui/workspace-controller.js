@@ -16,10 +16,7 @@ function persistWorkspace(){
   if(restoringWorkspace)return;
   if(windowManager)workspace.windows=windowManager.snapshot();
   try{localStorage.setItem(workspaceKey(),JSON.stringify(workspace));}catch(_){}
-  if(canSync()){
-    // Persist the shared state immediately in the local outbox; network writes are debounced.
-    getMetadataSync().stage('workspace','shared',sharedWorkspace(workspace));getMetadataSync().commitStages();
-  }
+
 }
 function restoreWorkspace(override=null){
   const empty={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};

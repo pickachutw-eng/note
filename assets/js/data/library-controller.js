@@ -212,6 +212,9 @@ export function createLibraryController({
         try {
           const pulled = await session.metadataSync.pull();
           applyCloudMetadata(pulled.data);
+          // Cloud coordinates win; seed only cards without a valid cloud position.
+          for(const n of state.nodes){const p=pulled.data.positions?.[n.firebaseKey];if(!(Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))&&Number.isFinite(n.x)&&Number.isFinite(n.y)&&n.firebaseKey)session.metadataSync.stage('positions',String(n.firebaseKey),[n.x,n.y]);}
+          session.metadataSync.commitStages();
         } catch (error) {
           console.warn('雲端工作區讀取失敗，使用本機資料', error);
         }

@@ -35,7 +35,8 @@ export function bindInbox({
   const panel = document.getElementById('aiReview');
   const frame = document.getElementById('studioFrame');
   const waiting = (r) => ['pending', 'promoting'].includes(r.status);
-  let review, desiredPool = 'ai';
+  let review, desiredPool = 'ai', quickNew = false;
+  document.getElementById('mobileNew')?.addEventListener('click',()=>{quickNew=true;button.openPool('candidate');});
   let candidateGroups = [];
   frame.groupCatalog = () => {
     const catalog = state.groupCatalog || {paths:[]};
@@ -53,7 +54,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.4.0-relations3';
+    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.4.0-mobile2';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -147,6 +148,7 @@ export function bindInbox({
     }
     function switchPool(next) {
       if (!Object.hasOwn(pools, next) || !discard()) return false;
+      doc.body.classList.remove('mobile-library-edit');
       pool = desiredPool = next;
       batch.clear(); batchMode = false;
       selected = current = null; dirty = false;
@@ -292,7 +294,7 @@ export function bindInbox({
         );
         item.append(info);
         item.onclick = () => {
-          if (discard()) show(id);
+          if (discard()) {show(id);doc.body.classList.add('mobile-library-edit');}
         };
         if (batchActive() && actionsFor(r).length) {
           const row = doc.createElement('div');
@@ -506,7 +508,7 @@ export function bindInbox({
       } catch (e) {
         if (ticket === request) error(e);
       } finally {
-        if (ticket === request) ui.new.disabled = false;
+        if (ticket === request) {ui.new.disabled = false;if(quickNew&&pool==='candidate'&&active()&&panel.open){quickNew=false;ui.new.click();}}
       }
     }
     function enter({ afterImport = false, pool: next = desiredPool } = {}) {
@@ -518,6 +520,7 @@ export function bindInbox({
       refresh();
     }
     function leave() {
+      quickNew=false;
       if (editor.busy || frame.inert || !discard()) return false;
       ++request;
       bodyLinks.close();
@@ -547,13 +550,14 @@ export function bindInbox({
       }
       tell(message);
     }
-    ui.refresh.onclick = refresh;
+    doc.getElementById('mobileLibraryBack')?.addEventListener('click',()=>{if(discard()){show(null);doc.body.classList.remove('mobile-library-edit');}});
     ui.exportTrash.onclick = () => downloadRecoveryJSON(trashRows, 'card-trash');
     ui.exportItem.onclick = () => current?.record && downloadRecoveryJSON(current.record, 'card-trash-item');
     ui.new.onclick = () => {
       if (pool === 'candidate' && discard()) {
         show('');
-        ui.richBody.focus();
+        doc.body.classList.add('mobile-library-edit');
+        ui.title.focus();
       }
     };
     ui.query.oninput = filter;
