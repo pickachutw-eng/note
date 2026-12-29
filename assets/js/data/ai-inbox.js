@@ -119,6 +119,13 @@ export function editDraft(input, previous, user) {
   if (storeReview && relations.length) row.relationReview = relations;
   if (suggestedLinks.length) row.suggestedLinks = suggestedLinks;
   if (suggestedGroups.length) row.suggestedGroups = suggestedGroups;
+  if (input.incomingLinks !== undefined) {
+    const incoming = unique(values(input.incomingLinks));
+    if (incoming.length > 32 || incoming.some(v=>!bounded(v,180))) throw Error('被引用最多 32 筆。');
+    delete row.incomingLinks;
+    if (incoming.length) row.incomingLinks = incoming;
+  }
+  if (input.organizationConfirmed) row.organizationConfirmed = true;
   return row;
 }
 
@@ -194,13 +201,48 @@ export function materialize(draft, candidateId, target) {
 
 // No read or transaction at the database root. Reserve one revision, CAS one
 // official card and keep its receipt in Markdown, so interrupted commits resume.
-export async function promote({ db, path, candidateId, expected, draft, target }) {
+export function incomingTargets(draft, nodes, targetId) {
+  return values(draft.incomingLinks).filter(id=>id!==targetId).map(id=>{
+    const node = nodes.get(id);
+    if (!node?.firebaseKey) throw Error('找不到被引用來源：' + id);
+    return {id,key:assertKey(node.firebaseKey)};
+  });
+}
+
+// A reverse reference belongs to the existing source card's noteLinks. When
+// reverse references are selected, commit them together with the new/merged
+// card in one cards-subtree CAS. No other card's title or body is changed.
+export function withIncoming(snapshot, locked, candidateId, target, nodes = new Map()) {
+  const root = snapshot || {};
+  const current = root[target.key] || null;
+  if (!sameRecord(current,target.before)) throw Error('正式卡片有變動，請重新讀取。');
+  const result = {...root, [target.key]:materialize(locked,candidateId,target)};
+  for (const {id,key} of Object.values(locked.promotion.incoming || {})) {
+    if (key === target.key) continue;
+    const row = root[key];
+    const source = nodes.get(id);
+    // Use the existing reader's canonical document for legacy rows only when
+    // that exact Firebase record is still current. No guessed reconstruction.
+    const raw = typeof row?.rawContent === 'string' && field(row.rawContent,'id') && /^#[ \t]+/m.test(row.rawContent)
+      ? row.rawContent : source && sameRecord(row,source.firebaseOriginal) ? source.rawContent : null;
+    if (typeof raw !== 'string' || (field(raw,'id') || row.id || key) !== id)
+      throw Error('被引用來源已移除或變更 ID：' + id);
+    const links = list(raw,'noteLinks');
+    if (!links.includes(target.id))
+      result[key] = {...row,rawContent:replaceMeta(raw,'noteLinks',JSON.stringify([...links,target.id])),
+        updatedAt:new Date().toISOString()};
+  }
+  return result;
+}
+export async function promote({ db, path, candidateId, expected, draft, target, nodes = new Map() }) {
   const ref = db.ref('aiCandidates/' + assertKey(candidateId));
   let locked = expected;
   if (expected.status === 'pending') {
     if (candidatePool(expected) !== 'candidate') throw Error('請先將卡片移入備選區，再正式收錄。');
     if (candidatePool(draft) !== 'candidate') throw Error('備選狀態已變更。');
+    const incoming = incomingTargets(draft,nodes,target.id);
     const promotion = {
+      ...(incoming.length ? {incoming} : {}),
       key: target.key,
       id: target.id,
       merge: !!target.before,
@@ -223,7 +265,18 @@ export async function promote({ db, path, candidateId, expected, draft, target }
       await compareWrite(ref, locked, { ...pending, status: 'pending', pool: 'candidate' });
       throw Error('正式卡片有變動，已保留備選內容。請重載卡片庫再試。');
     }
-    await compareWrite(official, current, materialize(locked, candidateId, target));
+    if (Object.values(locked.promotion.incoming || {}).length) {
+      const allRef = db.ref(path);
+      const all = (await allRef.once('value')).val();
+      let next;
+      try { next = withIncoming(all,locked,candidateId,target,nodes); }
+      catch(e) {
+        const {promotion,...pending} = locked;
+        await compareWrite(ref,locked,{...pending,status:'pending',pool:'candidate'});
+        throw e;
+      }
+      await compareWrite(allRef,all,next);
+    } else await compareWrite(official, current, materialize(locked, candidateId, target));
   }
   await compareWrite(ref, locked, { ...locked, status: 'accepted', updatedAt: Date.now() });
   return id;

@@ -71,6 +71,26 @@ async function test() {
       a.ref('aiCandidates/' + id).update({ revision: 4, status: 'pending', content: 'overwrite' }),
     );
     await owner.ref('cards/1').set({ title: 'Hello' });
+    const orgId='owner-organization';
+    const orgRow={title:'未收錄',content:'原文',type:'資料卡',authorUid:'owner',provider:'手動貼入',status:'pending',pool:'candidate',revision:1,createdAt:1,updatedAt:1};
+    await owner.ref('aiCandidates/'+orgId).set(orgRow);
+    const proposal={id:orgId,baseRevision:1,type:'判斷卡',outgoing:[{id:'1',reason:'原有資料'}],incoming:[{id:'1',reason:'反向'}]};
+    await tools.submit_organization.execute(proposal);
+    const reviewPath='aiReviews/'+orgId+'/a';
+    const review=(await owner.ref(reviewPath).once('value')).val();
+    assert.equal(review.type,'判斷卡');
+    assert.deepEqual((await owner.ref('aiCandidates/'+orgId).once('value')).val(),orgRow);
+    await assertFails(b.ref(reviewPath).set(review));
+    await assertFails(a.ref(reviewPath).update({title:'不可改'}));
+    await assertFails(a.ref(reviewPath).update({baseRevision:2}));
+    await assertFails(a.ref(reviewPath).update({baseCreatedAt:4}));
+    await assertFails(a.ref('aiCandidates/'+orgId).update({incomingLinks:['1']}));
+    await assertFails(db('other').ref('aiReviews').once('value'));
+    await assertFails(db(null).ref('aiReviews').once('value'));
+    await owner.ref('aiCandidates/'+orgId).update({revision:2,organizationConfirmed:true});
+    await assertFails(a.ref(reviewPath).update({baseRevision:2}));
+    await assert.rejects(tools.submit_organization.execute({...proposal,baseRevision:2}));
+
     const row = {
       title: 'test',
       type: '概念卡',

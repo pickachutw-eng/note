@@ -17,7 +17,7 @@ const clients = ['ChatGPT', 'Gemini', 'Muse'].map((provider, i) => ({
 const config = { clients, ownerUid: 'owner', databaseURL: 'https://demo.firebaseio.com', apiKey: 'mock' };
 test('REST and stateless MCP use the same authenticated, bounded actions', async (t) => {
   const events = [],
-    drafts = new Map();
+    drafts = new Map(), reviews = new Map();
   const store = {
     read: async (name) =>
       name === 'cards'
@@ -25,9 +25,11 @@ test('REST and stateless MCP use the same authenticated, bounded actions', async
             a: { rawContent: '---\nid: a\ntype: 概念卡\ngroups: ["理論"]\n---\n# Alpha\n\n[[Beta]]' },
             b: { id: 'b', title: 'Beta', content: '內文' },
           }
-        : name === 'groupDirectory' ? {0:'理論/空群組',2:'空根群組'} : Object.fromEntries(drafts),
+        : name === 'groupDirectory' ? {0:'理論/空群組',2:'空根群組'} : name === 'aiReviews' ? Object.fromEntries([...reviews].map(([id,r])=>[id,{a:r}])) : name.startsWith('aiReviews/') ? (reviews.has(name.split('/')[1])?{a:reviews.get(name.split('/')[1])}:null) : Object.fromEntries(drafts),
     get: async (id) => ({ data: drafts.get(id), etag: 'mock' }),
     put: async (id, row) => drafts.set(id, row),
+    getReview: async id=>({data:reviews.get(id),etag:'mock'}),
+    putReview: async (id,row)=>reviews.set(id,row),
   };
   const server = createApp(
     config,
@@ -63,7 +65,7 @@ test('REST and stateless MCP use the same authenticated, bounded actions', async
     }),
   );
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 8);
+  assert.equal(tools.length, 9);
   assert.ok(!tools.some(t => t.name === 'get_domains'));
   assert.ok(tools.find(t=>t.name==='create_candidate').inputSchema.properties.suggestedRelations);
   assert.ok(tools.find(t=>t.name==='update_candidate').inputSchema.properties.suggestedRelations);
@@ -88,6 +90,24 @@ test('REST and stateless MCP use the same authenticated, bounded actions', async
   delete drafts.get(id).pool;
   drafts.get(id).reviewed = true;
   assert.equal((await call('update_candidate', { ...update, revision: 2 })).status, 409);
+  const imported='import-test';
+  drafts.set(imported,{title:'Owner card',content:'unchanged',type:'概念卡',authorUid:'owner',provider:'檔案匯入',status:'pending',pool:'candidate',revision:4,createdAt:1,updatedAt:1});
+  const before=structuredClone(drafts.get(imported));
+  const proposal={id:imported,baseRevision:4,type:'判斷卡',groups:['理論/空群組'],outgoing:[{id:'a',reason:'reference'}],incoming:[{id:'b',reason:'backlink'}]};
+  assert.equal((await call('submit_organization',proposal,'Muse')).status,404);
+  assert.equal((await call('submit_organization',{...proposal,content:'tamper'})).status,409);
+  assert.equal((await call('submit_organization',{...proposal,baseRevision:3})).status,409);
+  assert.equal((await call('submit_organization',{...proposal,groups:['unknown']})).status,409);
+  assert.equal((await call('submit_organization',{...proposal,incoming:[{id:'missing',reason:'reference'}]})).status,409);
+  assert.equal((await call('submit_organization',proposal)).status,200);
+  assert.equal(reviews.get(imported).baseRevision,4);
+  assert.deepEqual(reviews.get(imported).incoming,proposal.incoming);
+  assert.deepEqual(drafts.get(imported),before);
+  assert.equal((await call('get_candidate',{id:imported}).then(r=>r.json())).organizationState,'proposed');
+  assert.equal((await call('search_candidates',{organizationState:'proposed'}).then(r=>r.json())).items[0].id,imported);
+  assert.equal((await call('update_candidate',{...draft,id:imported,revision:4})).status,409);
+  drafts.get(imported).organizationConfirmed=true;
+  assert.equal((await call('submit_organization',proposal)).status,409);
   assert.ok(!JSON.stringify(events).includes('第二稿'));
   await client.close();
 });

@@ -41,6 +41,13 @@ export function firebaseStore(config, client, request = fetch) {
   }
   return {
     read: async (name) => (await call(name)).data,
+    getReview: (id) => call('aiReviews/' + id + '/' + client.uid, { headers: { 'X-Firebase-ETag': 'true' } }),
+    putReview: async (id, row, etag) => {
+      if (!etag) throw Error('Missing ETag');
+      await call('aiReviews/' + id + '/' + client.uid, {
+        method: 'PUT', headers: { 'If-Match': etag, 'Content-Type': 'application/json' }, body: JSON.stringify(row),
+      });
+    },
     get: (id) => call('aiCandidates/' + id, { headers: { 'X-Firebase-ETag': 'true' } }),
     put: async (id, row, etag) => {
       if (!etag) throw Error('Missing ETag');

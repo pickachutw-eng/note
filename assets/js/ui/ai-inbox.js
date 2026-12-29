@@ -9,6 +9,7 @@ import { editableBody, editorToMarkdown } from '../markdown-editor.js?v=1.3.7';
 import { snapshot } from './attachments.js';
 import { normalizeLinkKey } from '../core/card-index.js';
 import { field as metaField, list as metaList } from '../exchange/schema.js';
+import { organizationFields, latestOrganization } from '../data/organization-review.js';
 import { relationsFor, relationLimit, reasonLimit, adoptedLinks, withRelationBody } from '../data/relationship-review.js';
 
 export function bindInbox({
@@ -50,7 +51,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.3.0';
+    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.4.0';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -69,12 +70,12 @@ export function bindInbox({
   });
   frame.connectInbox = (editor) => {
     const doc = frame.contentDocument;
-    let draftGroups = [], draftRelations = [], relationReadonly = false, alreadyMaterialized = false;
+    let draftGroups = [], draftRelations = [], draftIncoming = [], org = null, relationReadonly = false, alreadyMaterialized = false;
     let sourceMode = false, composing = false, lastRich = '', loadedCardTime = '';
     const ui = Object.fromEntries([...doc.querySelectorAll('[data-id]')].map((x) => [x.dataset.id, x]));
     ui.editor = doc.getElementById('editor');
     const tabs = [...doc.querySelectorAll('#cloudPools [data-pool]')];
-    let pool = desiredPool, trashRows = {};
+    let pool = desiredPool, trashRows = {}, reviews = {}, reviewEnabled = false;
     ui.kind.add(new Option('全部類型', ''));
     for (const name of types) {
       ui.kind.add(new Option(name, name));
@@ -116,7 +117,8 @@ export function bindInbox({
         return [id, { ...r, title: n.title, content: editableBody(n.rawContent, n.title),
           cardTime: metaField(n.rawContent || '', 'noteCreatedAt') || metaField(n.rawContent || '', 'createdAt') || n.firebaseOriginal?.noteCreatedAt || n.firebaseOriginal?.createdAt || '',
           type: state.typeConfig[n.type]?.label || n.type || r.type,
-          suggestedGroups: cardGroupPaths(n), suggestedLinks: n.links, suggestedRelations: undefined, relationReview: undefined }];
+          suggestedGroups: cardGroupPaths(n), suggestedLinks: n.links, suggestedRelations: undefined, relationReview: undefined,
+          incomingLinks: n.incoming || [] }];
       }));
     }
     function updateTabs() {
@@ -166,8 +168,56 @@ export function bindInbox({
       });
       return {node, pending:pending?.[1]};
     }
+    function fieldsFor(id,row) {
+      return organizationFields(row,reviews[id],{
+        groupExists:path=>frame.groupCatalog().paths.flatMap(ancestors).includes(path),
+        outgoingExists:id=>!!(resolveRelation(id).node || resolveRelation(id).pending),
+        incomingExists:id=>!!state.nodeMap.get(id)?.firebaseKey,
+      });
+    }
+    const compactRelations = () => !!org?.review || !!current?.organizationConfirmed;
+    function aiStatus() {
+      ui.aiType.hidden = !org?.aiType || ui.type.value !== org.type;
+      ui.aiGroups.hidden = !org?.aiGroups.some(p=>draftGroups.includes(p));
+      ui.aiNotice.hidden = !org?.review;
+      ui.aiNotice.textContent = org?.review ? 'AI · ' + org.review.provider + '（欄位可直接修改）' + (org.skipped ? ' · ' + org.skipped + ' 項已失效或超過上限' : '') : '';
+    }
+    function renderIncoming() {
+      ui.incoming.replaceChildren();
+      for (const id of draftIncoming) {
+        const node = state.nodeMap.get(id);
+        const item = doc.createElement('div'); item.className='relation-top relation-compact'; item.dataset.incomingId=id;
+        const chip=doc.createElement('button'); chip.className='relation-card'; chip.textContent=node?.title || id;
+        chip.disabled=!node; chip.onclick=()=>openRelated(id); chip.title=id;
+        item.append(chip);
+        if (org?.aiIncoming.includes(id)) { const badge=doc.createElement('small'); badge.className='ai-field'; badge.textContent='AI'; item.append(badge); }
+        if (!relationReadonly) {
+          const remove=doc.createElement('button'); remove.className='relation-remove'; remove.textContent='×';
+          remove.setAttribute('aria-label','移除被引用 '+chip.textContent);
+          remove.onclick=()=>{draftIncoming=draftIncoming.filter(x=>x!==id);renderIncoming();changed();};
+          item.append(remove);
+        }
+        ui.incoming.append(item);
+      }
+      ui.incomingAdd.hidden=relationReadonly || !reviewEnabled;
+      ui.incomingSection.hidden=(relationReadonly || !reviewEnabled) && !draftIncoming.length;
+    }
+    function addIncoming() {
+      if (relationReadonly) return;
+      const key=ui.incomingLink.value.trim();
+      const matches=state.nodes.filter(n=>normalizeLinkKey(n.title)===normalizeLinkKey(key));
+      const node=state.nodeMap.get(key) || (matches.length===1?matches[0]:null);
+      if (!node?.firebaseKey) return tell('被引用請選擇已收錄的正式卡片。');
+      if (!draftIncoming.includes(node.id)) {
+        if (draftIncoming.length>=relationLimit) return tell('被引用最多 32 筆。');
+        draftIncoming.push(node.id);
+      }
+      ui.incomingLink.value=''; renderIncoming(); changed();
+    }
     function currentRelations() {
-      return draftRelations.map(r => {
+      const removed = Object.values(current?.suggestedRelations || {}).filter(p=>!draftRelations.some(r=>r.id===p.id))
+        .map(p=>({...p,mode:'none'}));
+      return [...draftRelations,...removed].map(r => {
         const {node,pending} = resolveRelation(r.id);
         return {...r, title:String(node?.title || pending?.title || r.title || r.id).replace(/[\r\n]+/g,' ').slice(0,200)};
       });
@@ -185,9 +235,12 @@ export function bindInbox({
       ui.relations.replaceChildren();
       ui.related.hidden = true;
       ui.relationAdd.hidden = relationReadonly;
-      ui.relationHeading.textContent = alreadyMaterialized ? '卡片連結' : '建議關聯';
+      ui.relationHeading.textContent = compactRelations() || alreadyMaterialized || pool !== 'ai' ? '引用' : '建議關聯';
+      ui.relationSummary.hidden = compactRelations();
+      renderIncoming();
       relationSummary();
       for (const r of draftRelations) {
+        if (compactRelations() && r.mode === 'none') continue;
         const {node,pending} = resolveRelation(r.id);
         const title = node?.title || pending?.title || r.title || r.id;
         const item = doc.createElement('section');
@@ -207,6 +260,20 @@ export function bindInbox({
         chip.disabled = !node && !pending;
         chip.title = r.id;
         chip.onclick = () => openRelated(r.id);
+        if (compactRelations() && r.mode === 'link') {
+          item.classList.add('relation-compact');
+          top.append(chip);
+          if (org?.aiOutgoing.includes(r.id)) {
+            const badge=doc.createElement('small'); badge.className='ai-field'; badge.textContent='AI'; badge.title=r.reason || ''; top.append(badge);
+          }
+          if (!relationReadonly) {
+            const remove=doc.createElement('button'); remove.className='relation-remove'; remove.textContent='×';
+            remove.setAttribute('aria-label','移除引用 '+title);
+            remove.onclick=()=>{draftRelations=draftRelations.filter(x=>x.id!==r.id);relations();changed();};
+            top.append(remove);
+          }
+          item.append(top); ui.relations.append(item); continue;
+        }
         if (!alreadyMaterialized) top.append(check);
         top.append(chip);
         const original = values(current?.suggestedLinks).includes(r.id) ||
@@ -319,7 +386,8 @@ export function bindInbox({
         item.textContent = r.title;
         item.setAttribute('aria-pressed', String(id === selected));
         const info = doc.createElement('small');
-        info.textContent = [r.provider, r.type, new Date(r.updatedAt).toLocaleDateString('zh-TW')].join(
+        const suggestion = latestOrganization(r,reviews[id]);
+        info.textContent = [suggestion ? 'AI 建議' : '', r.provider, r.type, new Date(r.updatedAt).toLocaleDateString('zh-TW')].filter(Boolean).join(
           ' · ',
         );
         item.append(info);
@@ -411,6 +479,7 @@ export function bindInbox({
             .filter(Boolean)
             .join(' · ')
         : '新增手動備選';
+      org = null;
       let source;
       try { source = importMeta(r); } catch { tell('匯入屬性異常，請勿收錄。'); }
       ui.importInfo.hidden = !source;
@@ -422,7 +491,7 @@ export function bindInbox({
         model: r.model,
         type: r.type || types[0],
         cardTime: loadedCardTime,
-        links: '',
+        links: '', incomingLink: '',
 
         merge: '',
       })) {
@@ -434,12 +503,15 @@ export function bindInbox({
       alreadyMaterialized = done || (deleted && r.record?.kind !== 'candidate');
       // The accepted pool reads the live official card, not a second generated copy.
       try {
-        draftRelations = relationsFor(alreadyMaterialized
+        org = readonly ? null : fieldsFor(id,r);
+        draftRelations = org ? org.relations : relationsFor(alreadyMaterialized
           ? {...r, provider:'正式卡片', suggestedRelations:undefined, relationReview:undefined}
           : r);
+        draftIncoming = org ? org.incoming : values(r.incomingLinks);
+        if (org?.review) { ui.type.value=org.type || r.type || types[0]; draftGroups=org.groups; }
       } catch (e) {
         // Never silently discard malformed review metadata on save.
-        draftRelations = [];
+        draftRelations = []; draftIncoming = [];
         relationReadonly = true;
         tell('關聯資料無法解析，請重新整理或修復後再儲存：' + e.message);
       }
@@ -447,6 +519,7 @@ export function bindInbox({
         catalog: frame.groupCatalog, readonly,
         read: () => draftGroups,
         write: paths => { draftGroups = paths; changed(); },
+        aiPaths: org?.aiGroups || [],
       });
       sourceMode = false;
       composing = false;
@@ -474,7 +547,7 @@ export function bindInbox({
       ui.merge.hidden = locked || readonly || !current || pool !== 'candidate';
       ui.accept.hidden = !actions.includes('accept') || pool !== 'candidate';
       ui.accept.textContent = locked ? '繼續收錄' : '收錄至大地圖';
-      relations();
+      relations(); aiStatus();
       if (readonly) ui.duplicates.textContent = ''; else duplicates();
     }
     function refreshList() {
@@ -495,6 +568,14 @@ export function bindInbox({
       if (!busy && !editor.busy && !dirty && selected !== '')
         show(selected && Object.hasOwn(views(), selected) ? selected : (list()[0]?.[0] ?? null));
     }
+    function updateReviews(next) {
+      reviews = next || {}; reviewEnabled=true;
+      if (!panel.open || !active()) return;
+      refreshList();
+      // Live proposals may arrive while the owner is typing. Never reset a
+      // dirty editor; the next explicit reload/open gets the new revision.
+      if (!busy && !editor.busy && !dirty && selected && Object.hasOwn(views(),selected)) show(selected);
+    }
     function filter() {
       if (!dirty && !busy) show(list()[0]?.[0] ?? null);
       else list();
@@ -503,7 +584,7 @@ export function bindInbox({
     async function refresh() {
       if (!discard()) return;
       const ticket = ++request;
-      rows = {}; trashRows = {};
+      rows = {}; trashRows = {}; reviews = {}; reviewEnabled=false;
       show(null);
       ui.new.disabled = true;
       if (!active()) return tell('卡片庫需要 Firebase 卡片庫，請重新登入並載入雲端卡片庫。');
@@ -511,9 +592,10 @@ export function bindInbox({
       try {
         const db = getFirebaseDatabase();
         const snap = await db.ref('aiCandidates').once('value');
+        const proposals = await readReviews(db);
         const trash = pool === 'trash' ? (await db.ref(trashPath).once('value')).val() || {} : {};
         if (ticket === request) {
-          trashRows = trash;
+          trashRows = trash; reviews=proposals.rows; reviewEnabled=proposals.enabled;
           receive(snap);
         }
       } catch (e) {
@@ -573,7 +655,7 @@ export function bindInbox({
     ui.kind.onchange = ui.source.onchange = filter;
     const changed = () => {
       if (ui.body.disabled) return;
-      dirty = true;
+      dirty = true; aiStatus();
       tell('尚未儲存備選修改');
       if (!ui.mapView.hidden) drawMap();
       else if (!ui.rendered.hidden) renderRelationPreview();
@@ -588,6 +670,9 @@ export function bindInbox({
     ui.links.addEventListener('input',event=>event.stopPropagation());
     ui.links.onkeydown = event=>{ if(event.key === 'Enter') {event.preventDefault();addRelation();} };
     ui.addLink.onclick = addRelation;
+    ui.incomingLink.addEventListener('input',event=>event.stopPropagation());
+    ui.incomingLink.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();addIncoming();}};
+    ui.addIncoming.onclick=addIncoming;
     ui.title.addEventListener('input', () => {
       duplicates();
     });
@@ -626,6 +711,7 @@ export function bindInbox({
           id: selected,
           title: ui.title.value,
           links: adoptedLinks(draftRelations),
+          incoming: draftIncoming,
           proposals: draftRelations.map(r=>r.id),
           groups: draftGroups,
           content: ui.body.value,
@@ -722,8 +808,14 @@ export function bindInbox({
         ...(ui.cardTime.value !== loadedCardTime ? {cardTime:ui.cardTime.value} : {}),
         title: ui.title.value.trim(), content: ui.body.value, type: ui.type.value,
         model: ui.model.value, conversationUrl: current?.conversationUrl,
-        suggestedGroups: draftGroups, relationReview: currentRelations(),
+        suggestedGroups: draftGroups, relationReview: currentRelations(), incomingLinks: draftIncoming,
+        organizationConfirmed: !!org?.review,
       }, current, user);
+    }
+    function batchDraft(id,expected,user) {
+      const f=fieldsFor(id,expected);
+      return edit({...expected,type:f.type,suggestedGroups:f.groups,relationReview:f.relations,incomingLinks:f.incoming,
+        organizationConfirmed:!!f.review},expected,user);
     }
     async function changeRow(db, id, expected, action, user, draft) {
       if (session.authController?.user?.uid !== user.uid) throw Error('帳戶已變更');
@@ -739,7 +831,7 @@ export function bindInbox({
       }
       if (action === 'delete') return trashCandidate(db, trashPath, id, expected);
       if (action === 'restore') action = 'unarchive';
-      const next = transitionCandidate(expected, draft || (action === 'unarchive' ? expected : edit(expected, expected, user)), action);
+      const next = transitionCandidate(expected, draft || (action === 'unarchive' ? expected : batchDraft(id,expected,user)), action);
       return compareWrite(db.ref('aiCandidates/' + id), expected, next);
     }
     async function submit(action) {
@@ -762,15 +854,16 @@ export function bindInbox({
             targetFor(state.nodeMap, locked ? p.id : ui.merge.value.trim(), new Date(), draft);
           if (!locked) {
             const missing = values(draft.suggestedLinks).filter(id => !state.nodeMap.has(id));
-            if (missing.length && !importMeta(draft)) throw Error('請修正不存在的連結 ' + missing.join('、'));
+            if (missing.some(id=>!resolveRelation(id).pending) && !importMeta(draft)) throw Error('請修正不存在的連結 ' + missing.join('、'));
             const prompt = target.before ?
               '將正文附加到「' + state.nodeMap.get(target.id).title + '」，保留原卡標題與類型？' :
               '將「' + draft.title + '」收錄為正式卡片？';
             if (!confirm((ui.duplicates.textContent && !target.before ? '已有同名卡片。' : '') + prompt +
-              (missing.length ? ' 尚未收錄的來源連結會保留原始 ID。' : ''))) { tell(''); return; }
+              (missing.length ? ' 尚未收錄的來源連結會保留原始 ID。' : '') +
+              (values(draft.incomingLinks).length ? ' 將同時在 '+values(draft.incomingLinks).length+' 張正式卡片建立反向引用（不改正文）。' : ''))) { tell(''); return; }
           }
           if ((await db.ref(path + '/cards').once('value')).val() != null) throw Error('舊版巢狀卡片庫不支援直接收錄。');
-          const id = await promote({db,path,candidateId:selected,expected:current,draft,target});
+          const id = await promote({db,path,candidateId:selected,expected:current,draft,target,nodes:state.nodeMap});
           dirty = false;
           await loadFirebaseCards({skipList:true}); await readRows();
           if (session.firebaseLibraryLoaded && state.nodeMap.has(id)) viewCard(id);
@@ -798,8 +891,8 @@ export function bindInbox({
       const view = views();
       const chosen = [...batch].map(id => [id, view[id]]).filter(([,r]) => r);
       if (!chosen.length || chosen.some(([,r]) => !actionsFor(r).includes(action))) return tell('所選分區不支援該操作。');
-      const prompt = action === 'accept' ? '確定收錄？同 ID 衝突及未解析的 AI 連結將略過，不會自動合併。' :
-        action === 'purge' ? '永久刪除後無法復原，共用圖片不會刪除。確定？' : '確定進行批次操作？';
+      const prompt = action === 'accept' ? '確定收錄？有效 AI 建議會依預填欄位一併收錄，包括被引用；同 ID 衝突及未解析連結的卡片將保留備選。' :
+        action === 'purge' ? '永久刪除後無法復原，共用圖片不會刪除。確定？' : '確定進行批次操作？移入備選或封存會儲存有效 AI 預填欄位。';
       const displayed = new Set(filteredItems(view).map(([id]) => id));
       const hiddenCount = chosen.filter(([id]) => !displayed.has(id)).length;
       if (!confirm((action === 'accept' ? '批次放入地圖' : batchLabels[action]) + ' ' + chosen.length + ' 張。' +
@@ -816,12 +909,12 @@ export function bindInbox({
           try {
             if (action === 'accept') {
               if (pool !== 'candidate' || candidatePool(expected) !== 'candidate') throw Error('請先移入備選區。');
-              const locked = expected.status === 'promoting', draft = locked ? expected : edit(expected,expected,user);
+              const locked = expected.status === 'promoting', draft = locked ? expected : batchDraft(id,expected,user);
               const p = expected.promotion;
               if (locked && p.merge) throw Error('合併中的卡片請單張繼續');
               const target = locked ? {key:p.key,id:p.id,before:null} : targetFor(nodes,'',new Date(),draft);
-              if (!importMeta(draft) && values(draft.suggestedLinks).some(k => !nodes.has(k))) throw Error('包含未解析連結');
-              const official = await promote({db,path,candidateId:id,expected,draft,target});
+              if (!importMeta(draft) && values(draft.suggestedLinks).some(k => !nodes.has(k) && !resolveRelation(k).pending)) throw Error('包含未解析連結');
+              const official = await promote({db,path,candidateId:id,expected,draft,target,nodes});
               nodes.set(official,{id:official,firebaseKey:target.key});
             } else {
               const result = await changeRow(db,id,expected,action,user);
@@ -835,20 +928,29 @@ export function bindInbox({
         tell('已' + batchLabels[action] + ' ' + done + ' 張，未完成 ' + failed.length + ' 張。' + failed.slice(0,3).join('；') + (unmarked ? ' 有 ' + unmarked + ' 份備份標記更新失敗，仍保留。' : ''));
       } catch(e) { error(e); } finally {busy=false; frame.inert=false; batchControls();}
     }
+    async function readReviews(db) {
+      // Old Firebase deployments still support ordinary card use.
+      try { return {rows:(await db.ref('aiReviews').once('value')).val() || {},enabled:true}; }
+      catch { return {rows:{},enabled:false}; }
+    }
     async function readRows() {
       const db = getFirebaseDatabase();
       if (pool === 'trash') trashRows = (await db.ref(trashPath).once('value')).val() || {};
+      const proposal=await readReviews(db); reviews=proposal.rows; reviewEnabled=proposal.enabled;
       receive(await db.ref('aiCandidates').once('value'));
     }
     for (const action of ['save','stage','archive','accept','delete','restore','purge']) ui[action].onclick = () => submit(action);
     for (const [action,key] of Object.entries(batchActions)) ui[key].onclick = () => batchAction(action);
-    review = { enter, leave, canImport, finishImport, get pool() { return pool; }, receive: update, historyChanged, changed, unsaved: () => busy || dirty || editor.busy };
+    review = { enter, leave, canImport, finishImport, get pool() { return pool; }, receive: update, receiveReviews:updateReviews, historyChanged, changed, unsaved: () => busy || dirty || editor.busy };
     return review;
   };
   return function start() {
     try {
       const ref = getFirebaseDatabase().ref('aiCandidates');
       ref.on?.('value', receive, () => (button.querySelector('span').textContent = '—'));
+      try {
+        getFirebaseDatabase().ref('aiReviews').on?.('value',snap=>review?.receiveReviews(snap.val()),()=>{});
+      } catch { /* Existing deployments may not include organization rules yet. */ }
     } catch {
       button.querySelector('span').textContent = '—';
     }

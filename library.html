@@ -8,10 +8,10 @@
   />
   <link rel="stylesheet" href="assets/css/group-picker.css" />
   <title>卡片庫</title>
-  <link rel="stylesheet" href="compiler/style.css?v=2.3.0" />
-  <link rel="stylesheet" href="assets/css/attachments.css?v=2.3.0" />
+  <link rel="stylesheet" href="compiler/style.css?v=2.4.0" />
+  <link rel="stylesheet" href="assets/css/attachments.css?v=2.4.0" />
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.3.0" />
+  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.4.0" />
   <header>
     <strong>卡片庫</strong>
     <div id="sources" hidden>
@@ -65,7 +65,7 @@
       <section id="editor" hidden>
         <div data-id="byline" data-cloud></div>
         <input id="title" data-id="title" aria-label="卡片標題" placeholder="卡片標題" />
-        <div data-id="groups"></div>
+        <div data-id="groups"></div><small data-id="aiGroups" class="ai-field" hidden>AI 群組建議已帶入</small>
 
         <div id="tools">
           <button id="mode" data-id="preview">原檔</button> <button data-id="map" data-cloud>關聯預覽</button>
@@ -112,6 +112,8 @@
       <div data-id="properties" hidden>
         <h2>卡片屬性</h2>
         <div data-id="importInfo" hidden></div>
+        <small data-id="aiNotice" class="ai-field" hidden></small>
+        <label class="card-time-label">卡片類型 <span data-id="aiType" class="ai-field" hidden>AI</span></label>
         <select data-id="type" aria-label="卡片類型"></select>
         <input data-id="model" maxlength="100" placeholder="來源模型" aria-label="來源模型" />
         <label class="card-time-label" for="cardTime">卡片時間</label>
@@ -128,10 +130,18 @@
           <datalist id="relation-targets"></datalist>
           <button data-id="addLink" aria-label="新增關聯">＋</button>
         </div>
+        <section data-id="incomingSection" hidden>
+          <h2>被引用</h2>
+          <div data-id="incoming" class="relation-list"></div>
+          <div data-id="incomingAdd" class="relation-add">
+            <input data-id="incomingLink" list="relation-targets" placeholder="選擇正式卡片" aria-label="新增被引用" />
+            <button data-id="addIncoming" aria-label="新增被引用卡片">＋</button>
+          </div>
+        </section>
       </div>
     </aside>
   </main>
   <details id="importReport" hidden><summary></summary><ul></ul></details>
   <footer data-id="message" role="status">尚未載入資料</footer>
-  <script type="module" src="compiler/cloud.js?v=2.3.0"></script>
+  <script type="module" src="compiler/cloud.js?v=2.4.0"></script>
 </html>

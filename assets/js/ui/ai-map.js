@@ -11,13 +11,15 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths }) 
       .map((k) => aliases.get(normalizeLinkKey(k)))
       .filter(Boolean),
   );
+  const incoming = new Set((draft.incoming || []).map(k=>aliases.get(normalizeLinkKey(k))).filter(Boolean));
+  const adopted = new Set([...ids,...incoming]);
   const proposed = new Set((draft.proposals || [])
     .map(k=>aliases.get(normalizeLinkKey(k))).filter(Boolean));
   const placed = state.nodes
     .filter((n) => Number.isFinite(n.x) && Number.isFinite(n.y))
     .map((n) => ({ ...n }));
   const target = placed.find((n) => n.id === draft.merge);
-  const center = target || { id: 'candidate:' + draft.id, neighbors: ids, type: draft.type };
+  const center = target || { id: 'candidate:' + draft.id, neighbors: adopted, type: draft.type };
   if (!target)
     assignMissingPositions({
       nodes: [...placed, center],
@@ -25,7 +27,7 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths }) 
       linkDistance: state.force.linkDistance,
       groupPaths: (n) => (n === center ? draft.groups : cardGroupPaths(n)),
     });
-  const links = placed.filter((n) => (ids.has(n.id) || proposed.has(n.id)) && n !== target);
+  const links = placed.filter((n) => (adopted.has(n.id) || proposed.has(n.id)) && n !== target);
   const zoom = Math.min(
     1,
     ...links.map((n) => Math.min(215 / Math.abs(n.x - center.x), 95 / Math.abs(n.y - center.y))),
@@ -34,6 +36,10 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths }) 
     y = (n) => 135 + (n.y - center.y) * zoom;
   const canvas = d3.select(svg);
   canvas.selectAll('*').remove();
+  const markerId='preview-arrow';
+  canvas.append('defs').append('marker').attr('id',markerId).attr('viewBox','0 0 10 10')
+    .attr('refX',10).attr('refY',5).attr('markerWidth',5).attr('markerHeight',5).attr('orient','auto-start-reverse')
+    .append('path').attr('d','M0 0L10 5L0 10Z').attr('fill','#80abe2');
   canvas
     .selectAll('.point')
     .data(placed.filter((n) => x(n) >= 0 && x(n) <= 620 && y(n) >= 0 && y(n) <= 270))
@@ -43,16 +49,20 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths }) 
     .attr('r', 2.5)
     .attr('fill', '#536787');
   for (const node of links) {
+    const dx=x(node)-310,dy=y(node)-135,len=Math.hypot(dx,dy)||1;
     canvas
       .append('line')
-      .attr('x1', 310)
-      .attr('y1', 135)
-      .attr('x2', x(node))
-      .attr('y2', y(node))
-      .attr('stroke', ids.has(node.id) ? '#80abe2' : '#748096')
-      .attr('stroke-width', ids.has(node.id) ? 1.8 : 1)
-      .attr('stroke-dasharray', ids.has(node.id) ? null : '4 4')
-      .attr('data-adopted', String(ids.has(node.id)));
+      .attr('x1', 310+dx/len*9)
+      .attr('y1', 135+dy/len*9)
+      .attr('x2', x(node)-dx/len*7)
+      .attr('y2', y(node)-dy/len*7)
+      .attr('marker-start',incoming.has(node.id)?'url(#'+markerId+')':null)
+      .attr('marker-end',ids.has(node.id)?'url(#'+markerId+')':null)
+      .attr('data-direction',incoming.has(node.id)?(ids.has(node.id)?'both':'incoming'):'outgoing')
+      .attr('stroke', adopted.has(node.id) ? '#80abe2' : '#748096')
+      .attr('stroke-width', adopted.has(node.id) ? 1.8 : 1)
+      .attr('stroke-dasharray', adopted.has(node.id) ? null : '4 4')
+      .attr('data-adopted', String(adopted.has(node.id)));
   }
   for (const node of [...links, center]) {
     const label = node === center && !target ? draft.title || '備選卡' : node.title;

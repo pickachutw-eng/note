@@ -4,7 +4,7 @@ import { ancestors } from '../graph/group-affinity.js';
 const label = (path) => path.replaceAll('/', ' / ');
 const parent = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 
-export function mountGroups(host, { read, write, catalog, readonly = false }) {
+export function mountGroups(host, { read, write, catalog, readonly = false, aiPaths = [] }) {
   if (!host) return;
   const doc = host.ownerDocument,
     win = doc.defaultView;
@@ -69,6 +69,7 @@ export function mountGroups(host, { read, write, catalog, readonly = false }) {
       );
       grip.disabled = readonly;
       tag.append(grip);
+      if (aiPaths.includes(path)) tag.append(element('small','ai-field','AI'));
       if (!readonly) {
         grip.onkeydown = (e) => {
           if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
