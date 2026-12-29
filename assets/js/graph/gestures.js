@@ -47,6 +47,21 @@ export function setupGraphContextMenuNativeListenersModule({state,d3,graphSelect
         window.addEventListener('pointercancel',finish,true);
         window.addEventListener('blur',cancel);
       },true);
+      let touchHold=null;
+      const clearTouch=()=>{if(touchHold)clearTimeout(touchHold.timer);touchHold=null;};
+      svg.addEventListener('pointerdown',event=>{
+        if(event.pointerType!=='touch')return;
+        if(!event.isPrimary){clearTouch();return;}
+        const x=event.clientX,y=event.clientY,point=getGraphPointFromClient(event);
+        const target=event.target.closest('g.node');const node=target?d3.select(target).datum():null;
+        touchHold={x,y,id:event.pointerId,timer:setTimeout(()=>{
+          touchHold=null;suppressClick=true;
+          if(node?.id){graphSelection.clear();graphSelection.add(node.id);refreshGraphSelection();}
+          showGraphContextMenu({clientX:x,clientY:y},point);
+        },550)};
+      },true);
+      window.addEventListener('pointermove',e=>{if(touchHold&&e.pointerId===touchHold.id&&Math.hypot(e.clientX-touchHold.x,e.clientY-touchHold.y)>8)clearTouch();},true);
+      for(const type of ['pointerup','pointercancel','blur'])window.addEventListener(type,clearTouch,true);
       let rightStart=null;
       svg.addEventListener('pointerdown',event=>{if(event.button===2&&!event.target.closest('g.spatial-group'))rightStart={id:event.pointerId,x:event.clientX,y:event.clientY,point:getGraphPointFromClient(event),moved:false};},true);
       window.addEventListener('pointermove',event=>{if(rightStart&&event.pointerId===rightStart.id&&Math.hypot(event.clientX-rightStart.x,event.clientY-rightStart.y)>6)rightStart.moved=true;},true);
