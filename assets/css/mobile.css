@@ -40,7 +40,7 @@
  .topbar-actions{gap:4px;justify-content:space-between}
  .topbar-actions>button,.topbar-search>button{min-height:44px;min-width:40px;padding:4px 8px;font-size:13px}
  #aiInbox{padding-inline:8px}
- #openSettingsBtn{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:8px;z-index:17}
+ #openSettingsBtn{position:static;order:-1;min-width:44px;min-height:44px;flex-shrink:0}
  .card-window-dock{display:flex;overflow-x:auto;flex-wrap:nowrap}
  .card-window-dock-item{flex-shrink:0}
  .card-window-dock-item[aria-pressed=true]{outline:1px solid var(--accent,#9fcaff)}
