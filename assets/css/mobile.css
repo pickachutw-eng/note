@@ -1,0 +1,33 @@
+/* Mobile UX: keep desktop layout and stored window geometry unchanged. */
+@media (max-width: 600px) {
+  :root { --dock-height: calc(100px + env(safe-area-inset-bottom, 0px)); }
+  .app { height: calc(100dvh - var(--dock-height)); padding: 4px; grid-template-rows: minmax(0,1fr) auto; }
+  .app.workspace-collapsed { grid-template-rows: minmax(0,1fr); }
+  .panel.detail { max-height: 36dvh; border-radius: 14px 14px 0 0; }
+  .panel.detail #detailPanel { padding: 10px 12px; overscroll-behavior: contain; }
+  .workspace-bar button, .workspace-menu button { min-height: 40px; }
+  .topbar { display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: 42px 48px; gap: 2px; padding: 4px 8px env(safe-area-inset-bottom, 0px); }
+  .topbar-title { display: none; }
+  .card-window-dock { width: 100%; min-height: 40px; }
+  .card-window-dock button { height: 40px; max-width: 180px; }
+  .topbar-actions { --action-size: 44px; justify-content: space-around; width: 100%; }
+  .topbar-actions .icon-btn { border-radius: 12px; }
+  #aiInbox { font-size: 14px; padding-inline: 18px; }
+  #mapSearchForm:not([hidden]) { left: 8px; right: 8px; width: auto; max-width: none; }
+  #mapSearchForm input, .card-window-body input, .card-window-body textarea, .card-window-body select, .card-window-body [contenteditable=true], .detail-h1-input { font-size: 16px; }
+  .card-window-layer { inset: env(safe-area-inset-top, 0px) 0 var(--dock-height); }
+  .card-editor-window { inset: 0 !important; width: 100% !important; height: 100% !important; resize: none; border-radius: 0; background: #141b2d; }
+  .card-window-header { cursor: default; touch-action: auto; padding: 4px 8px; }
+  .card-window-grip { display: none; }
+  .card-window-header button { flex-basis: 44px; width: 44px; height: 44px; }
+  .card-window-body { padding: 10px 12px; overflow-wrap: anywhere; }
+  .card-window-body table, .map-preview-body table { display: block; max-width: 100%; overflow-x: auto; }
+  .sidebar.drawer { width: calc(100vw - 12px); height: calc(100dvh - 12px); right: auto; }
+  .settings-nav button, .setting-row button { min-height: 44px; }
+  .setting-row { flex-wrap: wrap; }
+  .modal-card { max-height: 90dvh; padding: 12px; }
+  #aiReview { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
+  #graphSvg { touch-action: none; }
+  .minimap { display: none; }
+  .workspace-toggle { top: 8px; right: 8px; min-height: 44px; }
+}
