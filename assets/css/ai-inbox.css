@@ -394,3 +394,10 @@ body.embedded #cloudPools {flex-shrink:0}
 .inbox-relation-preview { border-top: 1px solid var(--edge); margin-top: 16px; padding-top: 8px; }
 .rich-tools { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 .card-time-label { display: block; padding: 0; background: transparent; border: 0; font-size: 12px; margin-top: 8px; cursor: default; }
+
+/* Organization proposals are prefilled in existing fields, not a second review panel. */
+.ai-field { color: #a1caff; font-size: 11px; font-weight: 600; }
+.relation-compact {padding: 4px 5px; gap: 3px;}
+[data-id='incoming'] .relation-card { flex:1; min-width:0; padding:3px 5px; border-color:transparent; background:transparent; text-align:left; overflow-wrap:anywhere; white-space:normal; margin:0; }
+[data-id='incoming'] .relation-remove {flex:none;margin:0;padding:0 5px;font-size:18px;color:var(--muted);}
+[data-id='incomingSection'] h2 { margin-top: 14px; }

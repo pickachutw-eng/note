@@ -17,7 +17,7 @@
       "updatedAt"
     ],
     "$id": {
-      ".write": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString() && newData.exists() && newData.child('authorUid').val() == auth.uid && newData.child('provider').val() == root.child('aiClients').child(auth.uid).val() && newData.child('status').val() == 'pending' && !newData.hasChild('promotion') && !newData.hasChild('reviewed') && !newData.hasChild('pool') && !newData.hasChild('relationReview') && ((!data.exists() && newData.child('revision').val() == 1) || (data.child('authorUid').val() == auth.uid && data.child('status').val() == 'pending' && !data.hasChild('reviewed') && !data.hasChild('pool') && data.child('createdAt').val() == newData.child('createdAt').val() && newData.child('revision').val() == data.child('revision').val() + 1)))",
+      ".write": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString() && newData.exists() && newData.child('authorUid').val() == auth.uid && newData.child('provider').val() == root.child('aiClients').child(auth.uid).val() && newData.child('status').val() == 'pending' && !newData.hasChild('promotion') && !newData.hasChild('reviewed') && !newData.hasChild('pool') && !newData.hasChild('relationReview') && !newData.hasChild('incomingLinks') && !newData.hasChild('organizationConfirmed') && ((!data.exists() && newData.child('revision').val() == 1) || (data.child('authorUid').val() == auth.uid && data.child('status').val() == 'pending' && !data.hasChild('reviewed') && !data.hasChild('pool') && data.child('createdAt').val() == newData.child('createdAt').val() && newData.child('revision').val() == data.child('revision').val() + 1)))",
       ".validate": "newData.hasChildren(['title','content','type','authorUid','provider','status','createdAt','updatedAt','revision'])",
       "title": {
         ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 200"
@@ -117,6 +117,15 @@
       },
       "$other": {
         ".validate": false
+      },
+      "organizationConfirmed": {
+        ".validate": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true && newData.val() == true"
+      },
+      "incomingLinks": {
+        ".validate": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true && newData.hasChildren()",
+        "$i": {
+          ".validate": "$i.matches(/^(0|[1-9]|[12][0-9]|3[01])$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 180"
+        }
       }
     }
   },
@@ -129,6 +138,69 @@
     ".write": "auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true",
     "$i": {
       ".validate": "$i.matches(/^(0|[1-9][0-9]*)$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 180"
+    }
+  },
+  "aiReviews": {
+    ".read": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true) || (auth != null && root.child('aiClients').child(auth.uid).isString())",
+    "$id": {
+      "$uid": {
+        ".write": "(auth != null && auth.uid == 'REPLACE_WITH_OWNER_UID' && auth.token.email_verified == true && !newData.exists()) || (auth != null && root.child('aiClients').child(auth.uid).isString() && auth.uid == $uid && newData.exists() && root.child('aiCandidates').child($id).child('status').val() == 'pending' && !root.child('aiCandidates').child($id).hasChild('organizationConfirmed') && newData.child('baseRevision').val() == root.child('aiCandidates').child($id).child('revision').val() && newData.child('baseCreatedAt').val() == root.child('aiCandidates').child($id).child('createdAt').val() && newData.child('provider').val() == root.child('aiClients').child(auth.uid).val())",
+        ".validate": "newData.hasChildren(['baseRevision','baseCreatedAt','provider','updatedAt']) && (newData.hasChild('type') || newData.hasChild('groups') || newData.hasChild('outgoing') || newData.hasChild('incoming'))",
+        "baseRevision": {
+          ".validate": "newData.isNumber() && newData.val() > 0"
+        },
+        "provider": {
+          ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,40}$/)"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 60000"
+        },
+        "type": {
+          ".validate": "newData.isString() && newData.val().matches(/^(概念卡|問題卡|資料卡|判斷卡)$/)"
+        },
+        "groups": {
+          ".validate": "newData.hasChildren()",
+          "$i": {
+            ".validate": "$i.matches(/^(0|[1-9]|[12][0-9]|3[01])$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 180"
+          }
+        },
+        "outgoing": {
+          ".validate": "newData.hasChildren()",
+          "$i": {
+            ".validate": "$i.matches(/^(0|[1-9]|[12][0-9]|3[01])$/) && newData.hasChildren(['id','reason'])",
+            "id": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 180"
+            },
+            "reason": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "incoming": {
+          ".validate": "newData.hasChildren()",
+          "$i": {
+            ".validate": "$i.matches(/^(0|[1-9]|[12][0-9]|3[01])$/) && newData.hasChildren(['id','reason'])",
+            "id": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 180"
+            },
+            "reason": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        },
+        "baseCreatedAt": {
+          ".validate": "newData.isNumber()"
+        }
+      }
     }
   }
 }
