@@ -1,6 +1,7 @@
+import { renderDerivationRelations } from './derivation-relations.js';
 import { mountGroups } from './group-picker.js';
 import {editImages,bindImages as bindPreviewImages,snapshot,attachmentHTML} from './attachments.js';
-import { cardReference } from '../core/card-index.js';
+import { cardReference, referenceKind, setReferenceKind } from '../core/card-index.js';
 import {bindEditorWebLinks} from './web-links.js';
 import {renderEditorMarkup} from './editor-markup.js';
 import {bindCardTimeInput,bindEditorTitle,rankMentionCards} from './editor-events.js';
@@ -82,6 +83,57 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
     updateDetailField(currentNodeId,'content',markdown);
     
   };
+  // The context menu belongs to the rendered body link, not a separate edge.
+  let relationMenu = null;
+  const closeRelationMenu = () => { relationMenu?.remove(); relationMenu = null; };
+  if (!node.localPreview) {
+    contentPreview.addEventListener('contextmenu', event => {
+      const link = event.target.closest?.('.internal-card-link');
+      if (!link || !contentPreview.contains(link) || sourceMode || composing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeRelationMenu();
+      hideTooltip();
+      hideFloatingToolbar();
+      const source = link.dataset.mdSource || '[['+link.dataset.target+']]';
+      const currentKind = referenceKind(source);
+      const menu = document.createElement('div');
+      menu.className = 'graph-context-menu relation-context-menu';
+      menu.setAttribute('role','menu');
+      menu.setAttribute('aria-label','卡片連結類型');
+      for (const [kind,label] of [['reference','參照'],['derivation','推導']]) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.textContent = label;
+        item.dataset.relationChoice = kind;
+        item.setAttribute('role','menuitemradio');
+        item.setAttribute('aria-checked',String(kind === currentKind));
+        item.addEventListener('mousedown', event => event.preventDefault());
+        item.addEventListener('click', () => {
+          closeRelationMenu();
+          if (!contentPreview.contains(link) || kind === currentKind) return;
+          const next = setReferenceKind(source,kind);
+          if (next === source) return;
+          link.dataset.mdSource = next;
+          link.dataset.relation = kind;
+          syncWysiwygToMarkdown('relation');
+        });
+        menu.append(item);
+      }
+      relationMenu = menu;
+      document.body.append(menu);
+      menu.style.left = Math.max(4,Math.min(event.clientX,innerWidth-menu.offsetWidth-4))+'px';
+      menu.style.top = Math.max(4,Math.min(event.clientY,innerHeight-menu.offsetHeight-4))+'px';
+      menu.querySelector('[aria-checked="true"]')?.focus({preventScroll:true});
+    }, {signal});
+    document.addEventListener('pointerdown', event => {
+      if (relationMenu && !relationMenu.contains(event.target)) closeRelationMenu();
+    }, {signal,capture:true});
+    document.addEventListener('keydown', event => {
+      if (relationMenu && event.key === 'Escape') { event.preventDefault(); closeRelationMenu(); }
+    }, {signal});
+    signal.addEventListener('abort',closeRelationMenu,{once:true});
+  }
   let savedWysiwygRange = null;
   const ensureFloatingToolbarLayer = () => {
     if (!contentEditorPanel) return;
@@ -389,6 +441,7 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
     link.setAttribute('tabindex', '0');
     link.setAttribute('data-target', card.id);
     link.dataset.mdSource = cardReference(card.id, title);
+    link.dataset.relation = 'reference';
     link.setAttribute('contenteditable', 'false');
     link.textContent = `[${title}]`;
     link.dataset.renderedText = link.textContent;
@@ -500,6 +553,10 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
       if(input.tagName==='SELECT'&&![...input.options].some(o=>o.value===value))input.add(new Option(value,value));
       input.value=value;
     }
+    const derivations = root.querySelector('[data-editor-id="derivationsCard"]');
+    if (derivations) renderDerivationRelations(derivations,current,state,{
+      selectNode,showTooltip,hideTooltip,
+    });
     const box=root.querySelector('[data-editor-id="incomingLinksCard"] .detail-content');
     const refs=(current.incoming||[]).map(id=>state.nodeMap.get(id)).filter(Boolean);
     const contexts=refs.map(ref=>{

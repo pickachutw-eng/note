@@ -18,7 +18,7 @@ import { state } from './state.js';
 import { els } from './dom.js';
 import { createRenderCache, editableBody, editorToMarkdown, safeDecode } from './markdown-editor.js?v=1.3.7';
 import { sharedWorkspace } from './workspace-sync.js?v=2.0.1';
-import { createWindowManager } from './window-manager.js?v=1.4.4.1';
+import { createWindowManager } from './window-manager.js?v=2.4.0-relations5';
 import { renderPreviewView, renderWorkspaceView, workspaceButton } from './ui/workspace-view.js';
 import { bindRenderedCardLinks as bindCardLinks } from './ui/card-links.js';
 import {

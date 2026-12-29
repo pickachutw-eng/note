@@ -127,6 +127,12 @@ async function run() {
         database: () => ({ ref }),
       };
     }, process.argv.includes('--ai') ? ['本地/測試','測試/備選'] : process.argv.includes('--organization') ? ['研究/方法'] : []);
+    if (process.argv.includes('--derivations')) {
+      await require('./derivations.cjs')(page);
+      assert.deepEqual(errors,[]);
+      console.log('Derivation integration passed');
+      return;
+    }
     if (process.argv.includes('--organization')) {
       await require('./organization.cjs')(page);
       assert.deepEqual(errors,[]);

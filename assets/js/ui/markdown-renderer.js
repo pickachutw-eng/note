@@ -1,4 +1,4 @@
-import { markdownTarget } from '../core/card-index.js';
+import { markdownTarget, referenceKind } from '../core/card-index.js';
 import {images} from '../exchange/schema.js';
 import {attachmentHTML} from './attachments.js';
 import {linkWebText} from './web-links.js';
@@ -98,6 +98,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
       span.className = 'internal-card-link';
       span.dataset.target = target;
       if(source)span.dataset.mdSource=source;
+      span.dataset.relation = referenceKind(source);
       span.textContent = `[${String(label || target).trim()}]`;
       span.dataset.renderedText = span.textContent;
       return span;
@@ -105,7 +106,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
 
     function replaceWikiLinksInTextNode(textNode) {
       const text = textNode.nodeValue || '';
-      const wikiLinkPattern = /\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g;
+      const wikiLinkPattern = /\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]|\[([^\[\]\n]+?\.md)\](?!\()/gi;
       if (!wikiLinkPattern.test(text)) return;
       wikiLinkPattern.lastIndex = 0;
 
@@ -114,8 +115,9 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
       let match;
       while ((match = wikiLinkPattern.exec(text))) {
         if (match.index > lastIndex) fragment.append(document.createTextNode(text.slice(lastIndex, match.index)));
-        const target = normalizeTitle(String(match[1] || '').trim());
+        const target = match[3] ? markdownTarget(match[3]) : normalizeTitle(String(match[1] || '').trim());
         if (target) fragment.append(buildInternalCardLinkElement(target, match[2] || target, match[0]));
+        else fragment.append(document.createTextNode(match[0]));
         lastIndex = match.index + match[0].length;
       }
       if (lastIndex < text.length) fragment.append(document.createTextNode(text.slice(lastIndex)));
@@ -137,7 +139,9 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
         const target = getMarkdownCardTargetFromHref(anchor.getAttribute('href') || '');
         if (target) {
           const href=anchor.getAttribute('href')||'',label=anchor.textContent||target;
-          const source='['+label.replace(/[\\\[\]*_`~]/g,'\\$&')+'](<'+href.replace(/>/g,'%3E')+'>)';
+          const tooltip=anchor.getAttribute('title')||'';
+          const suffix=tooltip?' "'+tooltip.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/\n/g,' ')+'"':'';
+          const source='['+label.replace(/[\\\[\]*_`~]/g,'\\$&')+'](<'+href.replace(/>/g,'%3E')+'>'+suffix+')';
           anchor.replaceWith(buildInternalCardLinkElement(target,label,source));
           return;
         }
@@ -149,7 +153,7 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
       const linkedTextNodes = [];
       const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT, {
         acceptNode(node) {
-          if (!/\[\[[^\]]+\]\]/.test(node.nodeValue || '')) return NodeFilter.FILTER_REJECT;
+          if (!/\[\[[^\]]+\]\]|\[[^\[\]\n]+?\.md\]/i.test(node.nodeValue || '')) return NodeFilter.FILTER_REJECT;
           const parent = node.parentElement;
           if (parent?.closest('a, code, pre, .internal-card-link')) return NodeFilter.FILTER_REJECT;
           return NodeFilter.FILTER_ACCEPT;
@@ -313,24 +317,15 @@ export function createMarkdownRenderer({normalizeTitle,safeDecode,escapeHtml,esc
       out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
       out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
       out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-      out = out.replace(/\[([^\[\]\n]+)\]\((.+?\.md(?:#.+?)?)\)/gi, (_, label, href) => {
-        if (/^https?:\/\//i.test(href)) return `<a href="${href.replace(/"/g, '&quot;')}">${label}</a>`;
-        const cleanHref = String(href || '').replace(/\\([()])/g, '$1').split('#')[0].trim();
-        const fileName = cleanHref.split('/').pop() || '';
-        const target = normalizeTitle(safeDecode(fileName));
-        const cleanLabel = normalizeTitle(String(label || target));
-        return `<span role="button" tabindex="0" class="internal-card-link" data-target="${escapeHtml(target)}">[${escapeHtml(cleanLabel)}]</span>`;
+      out = out.replace(/\[([^\[\]\n]+)\]\(((?:&lt;)?[^\s()]+?\.md(?:#[^\s()]*?)?(?:&gt;)?)(?:[ \t]+&quot;(.*?)&quot;)?\)/gi, (_, label, href, tooltip) => {
+        const path = href.replace(/^&lt;|&gt;$/g, '');
+        if (!markdownTarget(path) && !/^https?:\/\//i.test(path)) return _;
+        return `<a href="${path}"${tooltip ? ' title="'+tooltip+'"' : ''}>${label}</a>`;
       });
-      out = out.replace(/\[([^\[\]\n]+?\.md)\](?!\()/gi, (_, fileLabel) => {
-        const fileName = String(fileLabel || '').split('/').pop() || '';
-        const target = normalizeTitle(safeDecode(fileName));
-        const cleanLabel = normalizeTitle(fileName);
-        return `<span role="button" tabindex="0" class="internal-card-link" data-target="${escapeHtml(target)}">[${escapeHtml(cleanLabel)}]</span>`;
-      });
-      out = out.replace(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g, (_, target, alias) => {
+      out = out.replace(/\[\[([^\]|#]+)(#[^\]|]+)?(?:\|([^\]]+))?\]\]/g, (source, target, anchor, alias) => {
         const label = alias || target;
         const cleanLabel = normalizeTitle(String(label || target));
-        return `<span role="button" tabindex="0" class="internal-card-link" data-target="${escapeHtml(target)}">[${escapeHtml(cleanLabel)}]</span>`;
+        return `<span role="button" tabindex="0" class="internal-card-link" data-target="${escapeHtml(target)}" data-md-source="${source.replace(/"/g, '&quot;')}" data-relation="reference" data-rendered-text="[${escapeHtml(cleanLabel)}]">[${escapeHtml(cleanLabel)}]</span>`;
       });
       return out;
     }

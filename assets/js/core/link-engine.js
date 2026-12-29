@@ -1,98 +1,93 @@
 import { normalizeLinkKey, dedupeLinks, sourceId, targetId, buildAliasIndex } from './card-index.js';
+import { derivationIds } from './derivations.js';
 
-// A card may use both a legacy title and an ID for the same destination.
-function destinations(card, nodes, aliases) {
+// A card may use both a legacy title and an ID for the same reference.
+function destinations(card, nodes, aliases, values = card.links || []) {
   const result = new Set();
-  for (const value of card.links || []) {
+  for (const value of values) {
     const id = nodes.has(value) ? value : aliases.get(normalizeLinkKey(value));
     if (id && id !== card.id && nodes.has(id)) result.add(id);
   }
   return [...result];
 }
 
-export function rebuildLinkState(state, aliasToId) {
-      state.nodes.forEach(card => {
-        card.neighbors = new Set();
-        card.incoming = [];
-        card.outgoing = [];
-        card.citeCount = 0;
-      });
+function updateNeighbors(card) {
+  card.neighbors = new Set([
+    ...(card.incoming || []), ...(card.outgoing || []), ...(card.derivationIncoming || []), ...(card.derivationOutgoing || []),
+  ]);
+}
 
-      const links = [];
-      state.nodes.forEach(card => {
-        destinations(card, state.nodeMap, aliasToId).forEach(targetId => {
-          links.push({ source: card.id, target: targetId, kind: 'internal' });
-          card.neighbors.add(targetId);
-          card.outgoing.push(targetId);
-          const target = state.nodeMap.get(targetId);
-          if (target) {
-            if (!(target.neighbors instanceof Set)) target.neighbors = new Set(target.neighbors || []);
-            target.neighbors.add(card.id);
-            target.incoming = Array.isArray(target.incoming) ? target.incoming : [];
-            target.incoming.push(card.id);
-            target.citeCount = (target.citeCount || 0) + 1;
-          }
-        });
-      });
-      state.links = dedupeLinks(links);
+export function rebuildLinkState(state, aliasToId) {
+  state.nodes.forEach(card => {
+    card.incoming = [];
+    card.outgoing = [];
+    card.derivationIncoming = [];
+    card.derivationOutgoing = [];
+    card.citeCount = 0;
+  });
+  const links = [];
+  for (const card of state.nodes) {
+    for (const targetId of destinations(card, state.nodeMap, aliasToId)) {
+      const target = state.nodeMap.get(targetId);
+      links.push({ source: card.id, target: targetId, kind: 'internal' });
+      card.outgoing.push(targetId);
+      target.incoming.push(card.id);
+      target.citeCount++;
     }
+    for (const targetId of destinations(card, state.nodeMap, aliasToId, derivationIds(card.rawContent))) {
+      const target = state.nodeMap.get(targetId);
+      if (!target || targetId === card.id) continue;
+      links.push({ source: card.id, target: targetId, kind: 'derivation' });
+      card.derivationOutgoing.push(targetId);
+      target.derivationIncoming.push(card.id);
+    }
+  }
+  state.nodes.forEach(updateNeighbors);
+  state.links = dedupeLinks(links);
+}
 
 export function updateOutgoingLinks(state, aliasToId, card) {
-      const old = new Set(card.outgoing || []);
-      const outgoing = destinations(card, state.nodeMap, aliasToId);
-      const affected = new Set([...old,...outgoing]);
-      card.outgoing = outgoing;
-      for (const id of affected) {
-        const target = state.nodeMap.get(id);
-        if (!target) continue;
-        target.incoming = (target.incoming || []).filter(source => source !== card.id);
-        for (const destination of outgoing) if (destination === id) target.incoming.push(card.id);
-        target.citeCount = target.incoming.length;
-        target.neighbors = new Set([...(target.incoming || []),...(target.outgoing || [])]);
-      }
-      card.neighbors = new Set([...(card.incoming || []),...outgoing]);
-      state.links = dedupeLinks([
-        ...state.links.filter(link => sourceId(link) !== card.id),
-        ...outgoing.map(id => ({source:card.id,target:id,kind:'internal'}))
-      ]);
-    }
+  const outgoing = destinations(card, state.nodeMap, aliasToId);
+  const derived = destinations(card, state.nodeMap, aliasToId, derivationIds(card.rawContent));
+  const affected = new Set([...(card.outgoing || []), ...(card.derivationOutgoing || []), ...outgoing, ...derived]);
+  card.outgoing = outgoing;
+  card.derivationOutgoing = derived;
+  for (const id of affected) {
+    const target = state.nodeMap.get(id);
+    if (!target) continue;
+    target.incoming = (target.incoming || []).filter(source => source !== card.id);
+    target.derivationIncoming = (target.derivationIncoming || []).filter(source => source !== card.id);
+    if (outgoing.includes(id)) target.incoming.push(card.id);
+    if (derived.includes(id)) target.derivationIncoming.push(card.id);
+    target.citeCount = target.incoming.length;
+    updateNeighbors(target);
+  }
+  updateNeighbors(card);
+  state.links = dedupeLinks([
+    ...state.links.filter(link => sourceId(link) !== card.id),
+    ...outgoing.map(id => ({source:card.id,target:id,kind:'internal'})),
+    ...derived.map(id => ({source:card.id,target:id,kind:'derivation'}))
+  ]);
+}
 
 export function buildInitialLinks(rawCards) {
-  const aliasToId = buildAliasIndex(rawCards);
-
-  const nodeMap = new Map(rawCards.map(c => [c.id, c]));
-  const links = [];
-
-  rawCards.forEach(card => {
-    destinations(card, nodeMap, aliasToId).forEach(targetId => {
-      links.push({ source: card.id, target: targetId, kind: 'internal' });
-      nodeMap.get(card.id).neighbors.add(targetId);
-      nodeMap.get(card.id).outgoing.add(targetId);
-      nodeMap.get(targetId).neighbors.add(card.id);
-      nodeMap.get(targetId).incoming.add(card.id);
-      nodeMap.get(targetId).citeCount += 1;
-    });
-  });
-
-  rawCards.forEach(card => {
-    card.incoming = Array.from(card.incoming || []);
-    card.outgoing = Array.from(card.outgoing || []);
-  });
-
-  return { nodeMap, links: dedupeLinks(links) };
+  const nodeMap = new Map(rawCards.map(card => [card.id, card]));
+  const state = { nodes: rawCards, nodeMap };
+  rebuildLinkState(state, buildAliasIndex(rawCards));
+  return { nodeMap, links: state.links };
 }
 
 export function renameLinkEndpoints(state, oldId, cleanId) {
-      state.links.forEach(link => {
-        if (sourceId(link) === oldId) link.source = cleanId;
-        if (targetId(link) === oldId) link.target = cleanId;
-      });
-      state.nodes.forEach(card => {
-        card.incoming = (card.incoming || []).map(id => id === oldId ? cleanId : id);
-        card.outgoing = (card.outgoing || []).map(id => id === oldId ? cleanId : id);
-        if (card.neighbors instanceof Set && card.neighbors.has(oldId)) {
-          card.neighbors.delete(oldId);
-          card.neighbors.add(cleanId);
-        }
-      });
+  state.links.forEach(link => {
+    if (sourceId(link) === oldId) link.source = cleanId;
+    if (targetId(link) === oldId) link.target = cleanId;
+  });
+  state.nodes.forEach(card => {
+    for (const field of ['incoming','outgoing','derivationIncoming','derivationOutgoing'])
+      card[field] = (card[field] || []).map(id => id === oldId ? cleanId : id);
+    if (card.neighbors instanceof Set && card.neighbors.has(oldId)) {
+      card.neighbors.delete(oldId);
+      card.neighbors.add(cleanId);
+    }
+  });
 }

@@ -33,27 +33,44 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     if(windows.has(id)){activate(id);return windows.get(id);}
     const el=document.createElement('section');el.className='card-editor-window';el.setAttribute('role','region');el.setAttribute('aria-label',titleFor(id));
     const header=document.createElement('header');header.className='card-window-header';
-    const label=document.createElement('strong');label.className='card-window-title';label.textContent=titleFor(id);
-    header.append(label,button('−','最小化',()=>minimize(id)),button('×','關閉卡片',()=>close(id)));
+    const grip=document.createElement('span');grip.className='card-window-grip';grip.title='拖曳移動視窗';grip.setAttribute('aria-hidden','true');grip.textContent='⠿';
+    const minimizeButton=button('−','最小化',()=>minimize(id));
+    header.append(grip,minimizeButton,button('×','關閉卡片',()=>close(id)));
     const body=document.createElement('div');body.className='panel-body card-window-body';el.append(header,body);layer.append(el);
-    const w={id,el,label,body,dispose:null,observer:null};windows.set(id,w);
+    const w={id,el,body,fallbackLabel:null,dispose:null,observer:null};windows.set(id,w);
     const d=(windows.size-1)%7*28;
     place(w,{left:24+d,top:20+d,width:Math.min(520,layer.clientWidth*.7),height:Math.min(620,layer.clientHeight*.88),...(saved||{})});
     el.addEventListener('pointerdown',()=>{if(!el.classList.contains('active'))activate(id);},true);
     el.addEventListener('focusin',()=>{if(!el.classList.contains('active'))activate(id);});
     header.addEventListener('pointerdown',e=>{
-      if(e.button!==0||e.target.closest('button'))return;
+      if(e.button!==0||e.target.closest('button,input,textarea,select,[contenteditable]'))return;
       e.preventDefault();header.setPointerCapture(e.pointerId);
       const start=rect(w),x=e.clientX,y=e.clientY;
       const move=ev=>place(w,{...start,left:start.left+ev.clientX-x,top:start.top+ev.clientY-y});
       const stop=()=>{header.removeEventListener('pointermove',move);header.removeEventListener('pointerup',stop);header.removeEventListener('pointercancel',stop);notify();};
       header.addEventListener('pointermove',move);header.addEventListener('pointerup',stop);header.addEventListener('pointercancel',stop);
     });
-    try{w.dispose=mountEditor(id,body);}catch(error){close(id);throw error;}
+    try{
+      w.dispose=mountEditor(id,body);
+      // Move the already-bound editable name into the non-scrolling header.
+      // Its existing input listeners and refresh references remain intact.
+      const titleRow=body.querySelector('.detail-title.detail-controls');
+      const title=titleRow?.querySelector('.detail-h1-title');
+      if(title){
+        header.insertBefore(title,minimizeButton);
+        titleRow.remove();
+      } else {
+        // Missing-card fallback still has a usable header and close control.
+        w.fallbackLabel=document.createElement('strong');
+        w.fallbackLabel.className='card-window-fallback-title';
+        w.fallbackLabel.textContent=titleFor(id);
+        header.insertBefore(w.fallbackLabel,minimizeButton);
+      }
+    }catch(error){close(id);throw error;}
     if(typeof ResizeObserver==='function'){w.observer=new ResizeObserver(()=>{if(!el.hidden)notify();});w.observer.observe(el);}
     activate(id);if(saved?.minimized)minimize(id);return w;
   }
-  function refreshTitle(id){const w=windows.get(id);if(w){w.label.textContent=titleFor(id);w.el.setAttribute('aria-label',titleFor(id));}}
+  function refreshTitle(id){const w=windows.get(id);if(w){const title=titleFor(id);if(w.fallbackLabel)w.fallbackLabel.textContent=title;w.el.setAttribute('aria-label',title);}}
   function closeAll(){for(const id of [...windows.keys()])close(id);}
   function tile(){
     const list=[...windows.values()];if(!list.length)return;

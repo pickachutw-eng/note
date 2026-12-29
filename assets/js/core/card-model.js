@@ -1,7 +1,7 @@
 // Shared in-memory card shape; preserve import and recovery identity conventions.
 export function createCardModel(fields, {initialSets=false}={}) {
   return {citeCount:0,refCount:fields.links.length,neighbors:new Set(),
-    incoming:initialSets?new Set():[],outgoing:initialSets?new Set():[],...fields};
+    incoming:initialSets?new Set():[],outgoing:initialSets?new Set():[],derivationIncoming:[],derivationOutgoing:[],...fields};
 }
 export function cardFromFile(file, parsers, recovery=null) {
   const {extractTitle,extractCardId,extractTags,extractInternalLinks,getBodyAfterMeta,parseCardType,parseMetaValue}=parsers;

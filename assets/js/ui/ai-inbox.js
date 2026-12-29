@@ -10,7 +10,9 @@ import { snapshot } from './attachments.js';
 import { normalizeLinkKey } from '../core/card-index.js';
 import { field as metaField, list as metaList } from '../exchange/schema.js';
 import { organizationFields, latestOrganization } from '../data/organization-review.js';
-import { relationsFor, relationLimit, reasonLimit, adoptedLinks, withRelationBody } from '../data/relationship-review.js';
+import { relationsFor } from '../data/relationship-review.js';
+import { candidateBody, advisoryRelations, bodyTargets } from '../data/candidate-relations.js';
+import { mountBodyCardLinks } from './body-card-links.js';
 
 export function bindInbox({
   layoutRadius,
@@ -51,7 +53,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.4.0';
+    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.4.0-relations3';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();
@@ -173,192 +175,90 @@ export function bindInbox({
         groupExists:path=>frame.groupCatalog().paths.flatMap(ancestors).includes(path),
         outgoingExists:id=>!!(resolveRelation(id).node || resolveRelation(id).pending),
         incomingExists:id=>!!state.nodeMap.get(id)?.firebaseKey,
+        suggestionsOnly:true,
       });
     }
-    const compactRelations = () => !!org?.review || !!current?.organizationConfirmed;
+
     function aiStatus() {
       ui.aiType.hidden = !org?.aiType || ui.type.value !== org.type;
       ui.aiGroups.hidden = !org?.aiGroups.some(p=>draftGroups.includes(p));
       ui.aiNotice.hidden = !org?.review;
       ui.aiNotice.textContent = org?.review ? 'AI · ' + org.review.provider + '（欄位可直接修改）' + (org.skipped ? ' · ' + org.skipped + ' 項已失效或超過上限' : '') : '';
     }
+    function availableCards() {
+      const result = new Map(state.nodes.filter(n=>n.firebaseKey).map(n=>[n.id,n]));
+      for (const r of Object.values(rows)) {
+        if (!waiting(r)) continue;
+        try {
+          const id=importMeta(r)?.id;
+          if(id&&!result.has(id)) result.set(id,{id,title:r.title,content:r.content,type:r.type});
+        } catch {}
+      }
+      return result;
+    }
+    function suggestions() {
+      if (alreadyMaterialized || pool==='trash') return [];
+      // Keep prior AI suggestions visible for consultation after saving the
+      // draft, without using stale proposals to prefill or create relations.
+      const previous=Object.values(reviews[selected]||{}).filter(p=>p?.baseRevision<=current?.revision)
+        .sort((a,b)=>b.updatedAt-a.updatedAt)[0];
+      return [...new Set([
+        ...(!current?.provider || ["手動貼入","檔案匯入","正式卡片"].includes(current.provider) ? [] : draftRelations.map(r=>r.id)),
+        ...Object.values(current?.suggestedRelations||{}).map(p=>p?.id),
+        ...Object.values(org?.review?.outgoing||previous?.outgoing||{}).map(p=>p?.id),
+        ...Object.values(org?.review?.incoming||previous?.incoming||{}).map(p=>p?.id),
+      ].filter(Boolean))];
+    }
     function renderIncoming() {
       ui.incoming.replaceChildren();
+      // Preserve explicitly stored legacy reverse links; no new hidden
+      // reverse connections are created from the advisory sidebar.
       for (const id of draftIncoming) {
-        const node = state.nodeMap.get(id);
-        const item = doc.createElement('div'); item.className='relation-top relation-compact'; item.dataset.incomingId=id;
-        const chip=doc.createElement('button'); chip.className='relation-card'; chip.textContent=node?.title || id;
-        chip.disabled=!node; chip.onclick=()=>openRelated(id); chip.title=id;
-        item.append(chip);
-        if (org?.aiIncoming.includes(id)) { const badge=doc.createElement('small'); badge.className='ai-field'; badge.textContent='AI'; item.append(badge); }
-        if (!relationReadonly) {
-          const remove=doc.createElement('button'); remove.className='relation-remove'; remove.textContent='×';
-          remove.setAttribute('aria-label','移除被引用 '+chip.textContent);
+        const node=state.nodeMap.get(id);
+        const item=doc.createElement('div');item.className='relation-top relation-compact';item.dataset.incomingId=id;
+        const chip=doc.createElement('button');chip.className='relation-card';chip.textContent=node?.title||id;
+        chip.disabled=!node;chip.onclick=()=>openRelated(id);item.append(chip);
+        if(!relationReadonly){
+          const remove=doc.createElement('button');remove.className='relation-remove';remove.textContent='×';
+          remove.setAttribute('aria-label','移除既有被引用 '+chip.textContent);
           remove.onclick=()=>{draftIncoming=draftIncoming.filter(x=>x!==id);renderIncoming();changed();};
           item.append(remove);
         }
         ui.incoming.append(item);
       }
-      ui.incomingAdd.hidden=relationReadonly || !reviewEnabled;
-      ui.incomingSection.hidden=(relationReadonly || !reviewEnabled) && !draftIncoming.length;
-    }
-    function addIncoming() {
-      if (relationReadonly) return;
-      const key=ui.incomingLink.value.trim();
-      const matches=state.nodes.filter(n=>normalizeLinkKey(n.title)===normalizeLinkKey(key));
-      const node=state.nodeMap.get(key) || (matches.length===1?matches[0]:null);
-      if (!node?.firebaseKey) return tell('被引用請選擇已收錄的正式卡片。');
-      if (!draftIncoming.includes(node.id)) {
-        if (draftIncoming.length>=relationLimit) return tell('被引用最多 32 筆。');
-        draftIncoming.push(node.id);
-      }
-      ui.incomingLink.value=''; renderIncoming(); changed();
+      ui.incomingSection.hidden=!draftIncoming.length;
     }
     function currentRelations() {
-      const removed = Object.values(current?.suggestedRelations || {}).filter(p=>!draftRelations.some(r=>r.id===p.id))
-        .map(p=>({...p,mode:'none'}));
-      return [...draftRelations,...removed].map(r => {
-        const {node,pending} = resolveRelation(r.id);
-        return {...r, title:String(node?.title || pending?.title || r.title || r.id).replace(/[\r\n]+/g,' ').slice(0,200)};
-      });
-    }
-    function relationSummary() {
-      const selected = adoptedLinks(draftRelations).length;
-      const missingReasons = draftRelations.filter(r=>r.mode==='body' && !r.reason?.trim()).length;
-      ui.relationSummary.textContent = draftRelations.length
-        ? (alreadyMaterialized ? '正式卡片的關聯 ' + draftRelations.length + ' 筆' :
-          '已採納 ' + selected + ' / ' + draftRelations.length + (missingReasons ? ' · ' + missingReasons + ' 項待填理由' : ' · 納入正文會附上關聯理由'))
-        : '尚無建議關聯';
-      ui.relationSummary.classList.toggle('issue', !!missingReasons);
+      // Retain the old advisory metadata/reasons, never use it as a second
+      // writable source of outgoing edges once they have moved into the body.
+      return advisoryRelations(draftRelations);
     }
     function relations() {
-      ui.relations.replaceChildren();
-      ui.related.hidden = true;
-      ui.relationAdd.hidden = relationReadonly;
-      ui.relationHeading.textContent = compactRelations() || alreadyMaterialized || pool !== 'ai' ? '引用' : '建議關聯';
-      ui.relationSummary.hidden = compactRelations();
+      ui.relations.replaceChildren();ui.related.hidden=true;
       renderIncoming();
-      relationSummary();
-      for (const r of draftRelations) {
-        if (compactRelations() && r.mode === 'none') continue;
-        const {node,pending} = resolveRelation(r.id);
-        const title = node?.title || pending?.title || r.title || r.id;
-        const item = doc.createElement('section');
-        item.className = 'relation-item';
-        item.dataset.relationId = r.id;
-        const top = doc.createElement('div');
-        top.className = 'relation-top';
-        const check = doc.createElement('input');
-        check.type = 'checkbox';
-        check.className = 'relation-check';
-        check.checked = r.mode !== 'none';
-        check.disabled = relationReadonly;
-        check.setAttribute('aria-label', '採納關聯 ' + title);
-        const chip = doc.createElement('button');
-        chip.className = 'relation-card';
-        chip.textContent = title + (pending && !node ? '（備選）' : !node && !pending ? '（找不到）' : '');
-        chip.disabled = !node && !pending;
-        chip.title = r.id;
-        chip.onclick = () => openRelated(r.id);
-        if (compactRelations() && r.mode === 'link') {
-          item.classList.add('relation-compact');
-          top.append(chip);
-          if (org?.aiOutgoing.includes(r.id)) {
-            const badge=doc.createElement('small'); badge.className='ai-field'; badge.textContent='AI'; badge.title=r.reason || ''; top.append(badge);
-          }
-          if (!relationReadonly) {
-            const remove=doc.createElement('button'); remove.className='relation-remove'; remove.textContent='×';
-            remove.setAttribute('aria-label','移除引用 '+title);
-            remove.onclick=()=>{draftRelations=draftRelations.filter(x=>x.id!==r.id);relations();changed();};
-            top.append(remove);
-          }
-          item.append(top); ui.relations.append(item); continue;
-        }
-        if (!alreadyMaterialized) top.append(check);
-        top.append(chip);
-        const original = values(current?.suggestedLinks).includes(r.id) ||
-          Object.values(current?.suggestedRelations || {}).some(p => p?.id === r.id);
-        if (!relationReadonly && !original) {
-          const remove = doc.createElement('button');
-          remove.className = 'relation-remove';
-          remove.textContent = '×';
-          remove.setAttribute('aria-label', '移除關聯 ' + title);
-          remove.onclick = () => { draftRelations = draftRelations.filter(x=>x.id !== r.id); relations(); changed(); };
-          top.append(remove);
-        }
-        item.append(top);
-        let reason;
-        const reasonState = () => {
-          if (!reason || relationReadonly) return;
-          const required = r.mode === 'body';
-          reason.placeholder = required ? '請補充理由才能納入正文' : '未提供關聯理由，可補充';
-          reason.setAttribute('aria-invalid', String(required && !r.reason?.trim()));
-        };
-        if (!alreadyMaterialized) {
-          reason = doc.createElement(relationReadonly ? 'p' : 'textarea');
-          reason.className = 'relation-reason';
-          if (relationReadonly) reason.textContent = r.reason || '未提供關聯理由';
-          else {
-            reason.rows = 2; reason.maxLength = reasonLimit;
-            reason.value = r.reason || '';
-            reason.setAttribute('aria-label', '關聯理由 ' + title);
-            reason.oninput = () => {
-              r.reason = reason.value.replace(/[\r\n]+/g,' ');
-              if (reason.value !== r.reason) reason.value = r.reason;
-              reasonState(); relationSummary();
-            };
-            reasonState();
-          }
-          item.append(reason);
-        }
-        const mode = doc.createElement('select');
-        mode.className = 'relation-mode';
-        mode.setAttribute('aria-label','採納方式 ' + title);
-        mode.add(new Option('僅建立連線','link'));
-        mode.add(new Option('納入正文＋連線','body'));
-        mode.value = r.mode === 'body' ? 'body' : 'link';
-        mode.disabled = relationReadonly || !check.checked;
-        if (!alreadyMaterialized && !relationReadonly) item.append(mode);
-        check.onchange = () => {
-          r.mode = check.checked ? mode.value : 'none';
-          mode.disabled = !check.checked;
-          reasonState(); relationSummary(); changed();
-        };
-        mode.onchange = () => { if (check.checked) { r.mode = mode.value; reasonState(); relationSummary(); changed(); } };
-        if (relationReadonly && !alreadyMaterialized) {
-          const caption = doc.createElement('small');
-          caption.textContent = r.mode === 'none' ? '未採納' : r.mode === 'body' ? '已採納 · 納入正文' : '已採納 · 建立連線';
-          item.append(caption);
-        }
-        ui.relations.append(item);
+      const ids=suggestions();
+      ui.relationHeading.hidden=!ids.length;
+      for (const id of ids) {
+        const {node,pending}=resolveRelation(id);
+        const saved=draftRelations.find(r=>r.id===id);
+        const item=doc.createElement('div');item.className='relation-item relation-compact';item.dataset.relationId=id;
+        const chip=doc.createElement('button');chip.className='relation-card';
+        chip.textContent=node?.title||pending?.title||saved?.title||id;
+        chip.disabled=!node&&!pending;chip.onclick=()=>openRelated(id);
+        item.append(chip);ui.relations.append(item);
       }
     }
     function openRelated(key) {
-      const exact = state.nodeMap.get(key);
-      const same = state.nodes.filter(n=>normalizeLinkKey(n.title) === normalizeLinkKey(key));
-      const {node,pending} = resolveRelation(exact?.id || (same.length === 1 ? same[0].id : key));
-      if (!node && !pending) return;
-      ui.related.hidden = false;
-      ui.related.open = true;
-      ui.related.querySelector('summary').textContent = node?.title || pending?.title;
-      ui.related.querySelector('div').textContent = node?.content ?? pending?.content ?? '';
+      const cards=availableCards(), exact=cards.get(key);
+      const same=[...cards.values()].filter(n=>normalizeLinkKey(n.title)===normalizeLinkKey(key));
+      const {node,pending}=resolveRelation(exact?.id||(same.length===1?same[0].id:key));
+      if(!node&&!pending)return;
+      ui.related.hidden=false;ui.related.open=true;
+      ui.related.querySelector('summary').textContent=node?.title||pending?.title;
+      const body=ui.related.querySelector('div');body.className='related-body';
+      body.innerHTML=renderMarkdown(node?(node.rawContent?editableBody(node.rawContent,node.title):node.content||''):pending?.content||'');
+      bindPreviewLinks(body);
       ui.related.scrollIntoView({block:'nearest'});
-    }
-    function addRelation() {
-      if (relationReadonly) return;
-      const key = ui.links.value.trim();
-      if (!key) return;
-      const sameTitle = state.nodes.filter(n => normalizeLinkKey(n.title) === normalizeLinkKey(key));
-      const node = state.nodeMap.get(key) || (sameTitle.length === 1 ? sameTitle[0] : null);
-      if (!node) return tell('請選擇存在的正式卡片；同名卡請使用 ID。');
-      const existing = draftRelations.find(r=>r.id === node.id);
-      if (existing) existing.mode = existing.mode === 'body' ? 'body' : 'link';
-      else {
-        if (draftRelations.length >= relationLimit) return tell('建議關聯最多 32 筆。');
-        draftRelations.push({id:node.id,title:node.title,mode:'link'});
-      }
-      ui.links.value = '';
-      relations(); changed();
     }
     function duplicates() {
       const name = normalizeLinkKey(ui.title.value);
@@ -452,6 +352,7 @@ export function bindInbox({
       list();
     };
     function show(id) {
+      bodyLinks.close();
       selected = id;
       const shown = id && views()[id];
       current = pool === 'trash' ? shown || null : id && rows[id] || null;
@@ -491,7 +392,6 @@ export function bindInbox({
         model: r.model,
         type: r.type || types[0],
         cardTime: loadedCardTime,
-        links: '', incomingLink: '',
 
         merge: '',
       })) {
@@ -508,6 +408,11 @@ export function bindInbox({
           ? {...r, provider:'正式卡片', suggestedRelations:undefined, relationReview:undefined}
           : r);
         draftIncoming = org ? org.incoming : values(r.incomingLinks);
+        if(!alreadyMaterialized) {
+          ui.body.value=candidateBody(r,availableCards(),draftRelations);
+          editor.reset(ui.body.value);
+        }
+
         if (org?.review) { ui.type.value=org.type || r.type || types[0]; draftGroups=org.groups; }
       } catch (e) {
         // Never silently discard malformed review metadata on save.
@@ -610,12 +515,12 @@ export function bindInbox({
       if (!switchPool(next)) return;
       updateTabs();
       doc.getElementById('ai-targets').replaceChildren(...state.nodes.map((n) => new Option(n.title, n.id)));
-      doc.getElementById('relation-targets').replaceChildren(...state.nodes.map(n=>new Option(n.title,n.id)));
       refresh();
     }
     function leave() {
       if (editor.busy || frame.inert || !discard()) return false;
       ++request;
+      bodyLinks.close();
       dirty = false;
       batch.clear();
       batchMode = false;
@@ -658,7 +563,6 @@ export function bindInbox({
       dirty = true; aiStatus();
       tell('尚未儲存備選修改');
       if (!ui.mapView.hidden) drawMap();
-      else if (!ui.rendered.hidden) renderRelationPreview();
     };
     ui.editor.addEventListener('input', event => {
       if (event.target === ui.richBody || ui.richBody.contains(event.target)) {
@@ -667,12 +571,6 @@ export function bindInbox({
       changed();
     });
     ui.properties.addEventListener('input', changed);
-    ui.links.addEventListener('input',event=>event.stopPropagation());
-    ui.links.onkeydown = event=>{ if(event.key === 'Enter') {event.preventDefault();addRelation();} };
-    ui.addLink.onclick = addRelation;
-    ui.incomingLink.addEventListener('input',event=>event.stopPropagation());
-    ui.incomingLink.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();addIncoming();}};
-    ui.addIncoming.onclick=addIncoming;
     ui.title.addEventListener('input', () => {
       duplicates();
     });
@@ -710,9 +608,9 @@ export function bindInbox({
         {
           id: selected,
           title: ui.title.value,
-          links: adoptedLinks(draftRelations),
+          links: [],
           incoming: draftIncoming,
-          proposals: draftRelations.map(r=>r.id),
+          proposals: suggestions(),
           groups: draftGroups,
           content: ui.body.value,
           merge: ui.merge.value.trim(),
@@ -735,17 +633,11 @@ export function bindInbox({
         a.rel = 'noopener noreferrer';
       }
     }
-    function renderRelationPreview() {
-      const markdown = alreadyMaterialized ? '' : withRelationBody('', currentRelations(), ui.merge.value.trim());
-      ui.relationPreview.hidden = !markdown;
-      ui.relationPreview.innerHTML = markdown ? renderMarkdown(markdown) : '';
-      bindPreviewLinks(ui.relationPreview);
-    }
     function loadRich() {
+      bodyLinks.close();
       ui.richBody.innerHTML = renderMarkdown(ui.body.value) || '<p></p>';
       bindPreviewLinks(ui.richBody);
       lastRich = snapshot(ui.richBody);
-      renderRelationPreview();
     }
     function syncRich() {
       if (ui.body.disabled || sourceMode || composing || ui.rendered.hidden) return false;
@@ -758,7 +650,16 @@ export function bindInbox({
       editor.record(markdown);
       return true;
     }
+    const bodyLinks=mountBodyCardLinks(ui.richBody,{
+      cards:()=>[...availableCards().values()],
+      currentId:()=>{try{return importMeta(current)?.id;}catch{return null;}},
+      parseMetaValue:metaField,
+      canEdit:()=>panel.open&&!frame.inert&&!ui.body.disabled&&!relationReadonly&&!sourceMode&&!composing&&!ui.rendered.hidden,
+      onInserted:()=>bindPreviewLinks(ui.richBody),
+      onChange:()=>{if(syncRich())changed();},
+    });
     function showBodyMode() {
+      bodyLinks.close();
       const map = !ui.mapView.hidden;
       ui.body.hidden = map || !sourceMode;
       ui.rendered.hidden = map || sourceMode;
@@ -808,13 +709,13 @@ export function bindInbox({
         ...(ui.cardTime.value !== loadedCardTime ? {cardTime:ui.cardTime.value} : {}),
         title: ui.title.value.trim(), content: ui.body.value, type: ui.type.value,
         model: ui.model.value, conversationUrl: current?.conversationUrl,
-        suggestedGroups: draftGroups, relationReview: currentRelations(), incomingLinks: draftIncoming,
+        suggestedGroups: draftGroups, relationReview: currentRelations(), incomingLinks: draftIncoming, bodyRelations:true,
         organizationConfirmed: !!org?.review,
       }, current, user);
     }
     function batchDraft(id,expected,user) {
       const f=fieldsFor(id,expected);
-      return edit({...expected,type:f.type,suggestedGroups:f.groups,relationReview:f.relations,incomingLinks:f.incoming,
+      return edit({...expected,content:candidateBody(expected,availableCards(),f.relations),type:f.type,suggestedGroups:f.groups,relationReview:advisoryRelations(f.relations),incomingLinks:f.incoming,bodyRelations:true,
         organizationConfirmed:!!f.review},expected,user);
     }
     async function changeRow(db, id, expected, action, user, draft) {
@@ -853,13 +754,14 @@ export function bindInbox({
           const target = locked && (!p.merge || !state.nodeMap.has(p.id)) ? { key:p.key, id:p.id, before:null } :
             targetFor(state.nodeMap, locked ? p.id : ui.merge.value.trim(), new Date(), draft);
           if (!locked) {
-            const missing = values(draft.suggestedLinks).filter(id => !state.nodeMap.has(id));
-            if (missing.some(id=>!resolveRelation(id).pending) && !importMeta(draft)) throw Error('請修正不存在的連結 ' + missing.join('、'));
+            const missing = bodyTargets(draft.content,availableCards()).filter(id => !state.nodeMap.has(id));
+            const legacySelected = new Set(relationsFor(current).filter(r=>r.mode!=='none').map(r=>r.id));
+            if (missing.some(id=>legacySelected.has(id)&&!resolveRelation(id).pending) && !importMeta(draft)) throw Error('請修正不存在的舊連結 ' + missing.join('、'));
             const prompt = target.before ?
               '將正文附加到「' + state.nodeMap.get(target.id).title + '」，保留原卡標題與類型？' :
               '將「' + draft.title + '」收錄為正式卡片？';
             if (!confirm((ui.duplicates.textContent && !target.before ? '已有同名卡片。' : '') + prompt +
-              (missing.length ? ' 尚未收錄的來源連結會保留原始 ID。' : '') +
+              (missing.length ? ' 尚未解析的正文連結會保留原文，待目標存在時再建立連線。' : '') +
               (values(draft.incomingLinks).length ? ' 將同時在 '+values(draft.incomingLinks).length+' 張正式卡片建立反向引用（不改正文）。' : ''))) { tell(''); return; }
           }
           if ((await db.ref(path + '/cards').once('value')).val() != null) throw Error('舊版巢狀卡片庫不支援直接收錄。');
@@ -891,8 +793,8 @@ export function bindInbox({
       const view = views();
       const chosen = [...batch].map(id => [id, view[id]]).filter(([,r]) => r);
       if (!chosen.length || chosen.some(([,r]) => !actionsFor(r).includes(action))) return tell('所選分區不支援該操作。');
-      const prompt = action === 'accept' ? '確定收錄？有效 AI 建議會依預填欄位一併收錄，包括被引用；同 ID 衝突及未解析連結的卡片將保留備選。' :
-        action === 'purge' ? '永久刪除後無法復原，共用圖片不會刪除。確定？' : '確定進行批次操作？移入備選或封存會儲存有效 AI 預填欄位。';
+      const prompt = action === 'accept' ? '確定收錄？將收錄正文中的連結與已確認的欄位；AI 關聯建議不會自動建立連線。同 ID 衝突或未解析的既有採納關聯將保留備選；未解析的正文文字保持不變。' :
+        action === 'purge' ? '永久刪除後無法復原，共用圖片不會刪除。確定？' : '確定進行批次操作？移入備選或封存會儲存正文及有效 AI 類型、群組建議。';
       const displayed = new Set(filteredItems(view).map(([id]) => id));
       const hiddenCount = chosen.filter(([id]) => !displayed.has(id)).length;
       if (!confirm((action === 'accept' ? '批次放入地圖' : batchLabels[action]) + ' ' + chosen.length + ' 張。' +
@@ -913,7 +815,10 @@ export function bindInbox({
               const p = expected.promotion;
               if (locked && p.merge) throw Error('合併中的卡片請單張繼續');
               const target = locked ? {key:p.key,id:p.id,before:null} : targetFor(nodes,'',new Date(),draft);
-              if (!importMeta(draft) && values(draft.suggestedLinks).some(k => !nodes.has(k) && !resolveRelation(k).pending)) throw Error('包含未解析連結');
+              if (!locked && !importMeta(draft)) {
+                const legacySelected = new Set(relationsFor(expected).filter(r=>r.mode!=='none').map(r=>r.id));
+                if(bodyTargets(draft.content,availableCards()).some(k=>legacySelected.has(k)&&!nodes.has(k)&&!resolveRelation(k).pending)) throw Error('包含未解析的舊連結');
+              }
               const official = await promote({db,path,candidateId:id,expected,draft,target,nodes});
               nodes.set(official,{id:official,firebaseKey:target.key});
             } else {

@@ -112,6 +112,15 @@ export function editDraft(input, previous, user) {
       row.importMeta = JSON.stringify({...source, createdAt:time.value});
     } else row.createdAt = time.stamp;
   }
+  // The candidate editor has moved legacy outgoing relations into the body.
+  // Clear only their source metadata, otherwise a removed derivation could
+  // reappear when the import is materialized. Preserve original digest/layout.
+  if (input.bodyRelations && row.importMeta) {
+    const source = importMeta(row);
+    const meta = list(source.meta,'noteDerivations').length
+      ? replaceMeta(source.meta,'noteDerivations','[]') : source.meta;
+    if (meta !== source.meta) row.importMeta=JSON.stringify({...source,meta});
+  }
   // RTDB removes empty arrays. Keep expected records identical across retries.
   delete row.suggestedLinks;
   delete row.suggestedGroups;

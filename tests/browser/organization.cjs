@@ -20,14 +20,14 @@ module.exports = async page=>{
   assert.equal(await studio.locator('.group-tag[data-path="研究/方法"] .ai-field').textContent(),'AI');
   assert.equal(await item('body').inputValue(),'人工正文');
   assert.equal(await item('title').inputValue(),'待整編');
-  assert.equal(await studio.locator('[data-relation-id="beta"] .ai-field').textContent(),'AI');
-  assert.equal(await studio.locator('[data-incoming-id="alpha"] .ai-field').textContent(),'AI');
+  assert.equal(await studio.locator('[data-relation-id="beta"] .relation-card').count(),1);
+  assert.equal(await studio.locator('[data-relation-id="alpha"] .relation-card').count(),1);
+  assert.equal(await studio.locator('[data-incoming-id="alpha"]').count(),0);
   await item('map').click();
-  assert.equal(await item('mapView').locator('line[data-direction="incoming"]').count(),1);
-  assert.equal(await item('mapView').locator('line[data-direction="outgoing"]').count(),1);
+  assert.equal(await item('mapView').locator('line[data-kind="suggestion"]').count(),2);
+  assert.equal(await item('mapView').locator('line[data-adopted="true"]').count(),0);
   await item('map').click();
   await item('type').selectOption('問題卡');
-  await studio.locator('[data-relation-id="beta"] .relation-remove').click();
   assert.equal(await page.evaluate(()=>window.library.aiCandidates.organize.type),'概念卡');
   await item('accept').click();
   await page.waitForFunction(()=>window.library.aiCandidates.organize.status==='accepted');
@@ -37,6 +37,6 @@ module.exports = async page=>{
   assert.deepEqual(card.groups,['研究/方法']);
   assert.equal(card.content,'人工正文'); assert.equal(card.type,'問題卡');
   assert.match(card.rawContent,/noteLinks: \[\]/);
-  assert.match(l.cards.alpha.rawContent,new RegExp('noteLinks: \\["'+card.id+'"\\]'));
+  assert.match(l.cards.alpha.rawContent,/noteLinks: \[\]/);
   assert.equal(l.cards.alpha.content,'[[Beta]]');
 };

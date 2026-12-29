@@ -4,6 +4,7 @@ import { readLocalDrafts, assertKey, compareWrite } from '../card-recovery.js?v=
 import { removeMatchingDraft } from './draft-store.js';
 import { workspaceButton } from '../ui/workspace-view.js';
 import { els } from '../dom.js';
+import { exposeLegacyReferences } from '../core/legacy-references.js';
 import { cardFromFile } from '../core/card-model.js';
 import { state } from '../state.js';
 import { addCard } from '../core/card-store.js';
@@ -106,6 +107,7 @@ export function createRecoveryController({
     else {
       addCard(state, node);
     }
+    exposeLegacyReferences(node, state.nodeMap);
     node.group = computeGroup(node);
     state.groupCatalog = null;
     rebuildLinkState();

@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="compiler/style.css?v=2.4.0" />
   <link rel="stylesheet" href="assets/css/attachments.css?v=2.4.0" />
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.4.0" />
+  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.4.0-relations3" />
   <header>
     <strong>卡片庫</strong>
     <div id="sources" hidden>
@@ -78,12 +78,11 @@
         </div>
         <div data-id="mapView" data-cloud hidden>
           <svg viewBox="0 0 620 270" role="img" aria-label="備選卡與大地圖的建議連線"></svg>
-          <small>藍色為已採納連線，灰色虛線為尚未採納的建議。預覽不會移動正式卡。</small>
+          <small>藍色實線為推導、藍色虛線為參照；灰色虛線為 AI 建議。預覽不會移動正式卡。</small>
         </div>
         <textarea id="body" data-id="body" aria-label="Markdown 原檔" spellcheck="false" hidden></textarea>
         <div id="preview" data-id="rendered" hidden>
           <div data-id="richBody" class="inbox-rich-body" role="textbox" aria-label="正文" aria-multiline="true" contenteditable="false" spellcheck="false"></div>
-          <div data-id="relationPreview" class="inbox-relation-preview" hidden></div>
         </div>
         <div data-cloud>
           <div data-id="duplicates" class="issue"></div>
@@ -118,25 +117,15 @@
         <input data-id="model" maxlength="100" placeholder="來源模型" aria-label="來源模型" />
         <label class="card-time-label" for="cardTime">卡片時間</label>
         <input id="cardTime" data-id="cardTime" maxlength="80" placeholder="YYYY-MM-DD 或 112.1.20" title="可使用 . / - 分隔；三碼年份為民國，儲存時自動轉換" aria-label="卡片時間" spellcheck="false" />
-        <h2 data-id="relationHeading">建議關聯</h2>
-        <small data-id="relationSummary"></small>
+        <h2 data-id="relationHeading">AI 關聯建議</h2>
         <details data-id="related" hidden>
           <summary></summary>
           <div></div>
         </details>
         <div data-id="relations" class="relation-list"></div>
-        <div data-id="relationAdd" class="relation-add">
-          <input data-id="links" list="relation-targets" placeholder="卡片 ID 或完整標題" aria-label="新增關聯卡片" />
-          <datalist id="relation-targets"></datalist>
-          <button data-id="addLink" aria-label="新增關聯">＋</button>
-        </div>
         <section data-id="incomingSection" hidden>
           <h2>被引用</h2>
           <div data-id="incoming" class="relation-list"></div>
-          <div data-id="incomingAdd" class="relation-add">
-            <input data-id="incomingLink" list="relation-targets" placeholder="選擇正式卡片" aria-label="新增被引用" />
-            <button data-id="addIncoming" aria-label="新增被引用卡片">＋</button>
-          </div>
         </section>
       </div>
     </aside>
