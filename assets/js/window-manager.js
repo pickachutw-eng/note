@@ -43,7 +43,7 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     el.addEventListener('pointerdown',()=>{if(!el.classList.contains('active'))activate(id);},true);
     el.addEventListener('focusin',()=>{if(!el.classList.contains('active'))activate(id);});
     header.addEventListener('pointerdown',e=>{
-      if(e.button!==0||e.target.closest('button,input,textarea,select,[contenteditable]'))return;
+      if(window.matchMedia('(max-width: 600px)').matches||e.button!==0||e.target.closest('button,input,textarea,select,[contenteditable]'))return;
       e.preventDefault();header.setPointerCapture(e.pointerId);
       const start=rect(w),x=e.clientX,y=e.clientY;
       const move=ev=>place(w,{...start,left:start.left+ev.clientX-x,top:start.top+ev.clientY-y});
@@ -67,7 +67,7 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
         header.insertBefore(w.fallbackLabel,minimizeButton);
       }
     }catch(error){close(id);throw error;}
-    if(typeof ResizeObserver==='function'){w.observer=new ResizeObserver(()=>{if(!el.hidden)notify();});w.observer.observe(el);}
+    if(typeof ResizeObserver==='function'){w.observer=new ResizeObserver(()=>{if(!el.hidden&&!window.matchMedia('(max-width: 600px)').matches)notify();});w.observer.observe(el);}
     activate(id);if(saved?.minimized)minimize(id);return w;
   }
   function refreshTitle(id){const w=windows.get(id);if(w){const title=titleFor(id);if(w.fallbackLabel)w.fallbackLabel.textContent=title;w.el.setAttribute('aria-label',title);}}
@@ -77,7 +77,7 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     const cols=Math.ceil(Math.sqrt(list.length)),rows=Math.ceil(list.length/cols),width=layer.clientWidth/cols,height=layer.clientHeight/rows;
     list.forEach((w,i)=>{w.el.hidden=false;place(w,{left:i%cols*width,top:Math.floor(i/cols)*height,width,height});});notify();
   }
-  function clampAll(){for(const w of windows.values()){if(!w.el.hidden)place(w,rect(w));}}
+  function clampAll(){if(window.matchMedia('(max-width: 600px)').matches)return;for(const w of windows.values()){if(!w.el.hidden)place(w,rect(w));}}
   function snapshot(){return [...windows.values()].sort((a,b)=>(Number(a.el.style.zIndex)||0)-(Number(b.el.style.zIndex)||0)).map(w=>({id:w.id,...rect(w),minimized:w.el.hidden}));}
   return {windows,open,activate,close,closeAll,minimize,toggle,tile,clampAll,snapshot,refreshTitle};
 }
