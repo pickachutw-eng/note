@@ -6,6 +6,8 @@ import { replaceCards } from '../core/card-store.js';
 import { els } from '../dom.js';
 import { createController as createMarkdownImport } from './markdown-import.js';
 import { createController as createFirebaseCodec } from './firebase-codec.js';
+import { exposeLegacyReferences } from '../core/legacy-references.js';
+import { buildAliasIndex } from '../core/card-index.js';
 import { normalizeTitle } from '../core/card-index.js';
 import { FIREBASE_CARDS_PATH } from '../config.js';
 import { createController as createZipExport } from './zip-export.js';
@@ -49,6 +51,9 @@ export function createLibraryController({
       return node;
     });
 
+    const byId = new Map(rawCards.map(card => [card.id, card]));
+    const aliases = buildAliasIndex(rawCards);
+    rawCards.forEach(card => exposeLegacyReferences(card, byId, aliases));
     const { nodeMap, links } = buildInitialLinks(rawCards);
     rawCards.forEach((card) => {
       card.group = computeGroup(card);

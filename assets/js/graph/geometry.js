@@ -8,13 +8,16 @@ export function getLinkEndpoints(d, getNodeRadius) {
       const dist = Math.hypot(dx, dy) || 1;
       const ux = dx / dist;
       const uy = dy / dist;
-      const sourcePad = getNodeRadius(d.source) + 2;
-      const targetPad = getNodeRadius(d.target) + (d.showArrow && !d.mutual ? 2 : 3);
+      const offset = d.parallelOffset || 0;
+      const px = -uy * offset, py = ux * offset;
+      const boundary = node => Math.sqrt(Math.max(0, getNodeRadius(node)**2 - offset**2));
+      const sourcePad = boundary(d.source) + 2;
+      const targetPad = boundary(d.target) + (d.showArrow && !d.mutual ? 2 : 3);
       return {
-        x1: sx + ux * sourcePad,
-        y1: sy + uy * sourcePad,
-        x2: tx - ux * targetPad,
-        y2: ty - uy * targetPad,
+        x1: sx + ux * sourcePad + px,
+        y1: sy + uy * sourcePad + py,
+        x2: tx - ux * targetPad + px,
+        y2: ty - uy * targetPad + py,
       };
     }
 
@@ -31,8 +34,10 @@ export function getArrowPoints(d, getNodeRadius) {
       const px = -uy;
       const py = ux;
       const r = getNodeRadius(d.target);
-      const tipX = tx - ux * r;
-      const tipY = ty - uy * r;
+      const offset = d.parallelOffset || 0;
+      const boundary = Math.sqrt(Math.max(0, r*r - offset*offset));
+      const tipX = tx - ux * boundary + px * offset;
+      const tipY = ty - uy * boundary + py * offset;
       const arrowLen = 9;
       const arrowWidth = 4.5;
       const baseX = tipX - ux * arrowLen;

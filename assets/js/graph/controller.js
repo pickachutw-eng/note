@@ -180,7 +180,7 @@ export function createGraphController({
     return links.filter((link) => {
       const s = nodeMap.get(sourceId(link));
       const t = nodeMap.get(targetId(link));
-      return s?.type !== 'question' && t?.type !== 'question';
+      return link.kind === 'derivation' || (s?.type !== 'question' && t?.type !== 'question');
     });
   }
 
@@ -436,7 +436,7 @@ export function createGraphController({
     // 保留原始 node 物件，讓全域圖計算出的 x/y 座標可被鄰近網路沿用。
     state.activeNodes = finalNodes;
     state.activeLinks = finalLinks;
-    state.activeVisibleLinkKeys = new Set(finalVisibleLinks.map((l) => `${sourceId(l)}=>${targetId(l)}`));
+    state.activeVisibleLinkKeys = new Set(finalVisibleLinks.map((l) => JSON.stringify([l.kind || "internal", sourceId(l), targetId(l)])));
 
     renderGraph();
     updateModeChip();

@@ -1,3 +1,4 @@
+import { editDerivation } from './derivations.js';
 import { parseCardTime } from './card-time.js';
 import { cleanGroupPath } from '../graph/group-colors.js';
 import { makeTimestampId, escapeFirebaseKey } from '../data/firebase.js';
@@ -166,6 +167,24 @@ export function createCardActions({
     if (session.recoveryBusy) return;
     let node = state.nodeMap.get(nodeId);
     if (!node || node.localPreview || !session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey) return;
+    if (field === 'derivation') {
+      const { sourceId, targetId, remove } = value || {};
+      const source = state.nodeMap.get(sourceId);
+      const target = state.nodeMap.get(targetId);
+      if (!source || source.localPreview || sourceId === targetId ||
+          (nodeId !== sourceId && nodeId !== targetId) ||
+          (!remove && (!target || target.localPreview))) return;
+      const next = editDerivation(source.rawContent || '', targetId, !!remove);
+      if (next === source.rawContent) return;
+      source.rawContent = next;
+      rebuildLinkState();
+      // Do not rearrange the map here: use the existing force model and positions.
+      applyFiltersAndRender();
+      updateStats();
+      scheduleFirebaseCardSave(source, 0);
+      refreshOpenEditors();
+      return;
+    }
     let rawValue = String(value ?? '').trim();
     if (field === 'noteCreatedAt' && rawValue) rawValue = parseCardTime(rawValue).value;
     if (field === 'title' && rawValue === node.title) return;

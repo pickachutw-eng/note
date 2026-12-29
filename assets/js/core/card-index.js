@@ -93,7 +93,7 @@ export function buildAliasIndex(nodes) {
 export function dedupeLinks(links) {
       const seen = new Set();
       return links.filter(link => {
-        const key = `${link.source}=>${link.target}`;
+        const key = JSON.stringify([link.kind || "internal", sourceId(link), targetId(link)]);
         if (seen.has(key)) return false;
         seen.add(key);
         return true;

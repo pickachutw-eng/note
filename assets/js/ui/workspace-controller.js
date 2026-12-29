@@ -1,10 +1,11 @@
+import { derivationSignature } from './derivation-relations.js';
 export function createWorkspaceController({state,els,createRenderCache,renderMarkdown,canSync,sharedWorkspace,extractFirstMarkdownH1,editableBody,getTypeLabelByKey,parseMetaValue,bindRenderedCardLinks,handleResize,createWindowManager,mountCardEditor,renderPreviewView,refreshPreviewGroup=()=>{},renderWorkspaceView,getLayoutStorageKey,getMetadataSync}) {
 let workspace={recent:[],edited:[],favorites:[],history:[],cursor:-1,active:null,windows:[]};
 let workspaceBar,workspaceMenu,workspaceToggle,windowManager;
 let previewId=null,previewTimer=null,previewFrame=null,restoringWorkspace=false;
 const previewCache=createRenderCache(renderMarkdown);
 let previewSignature=null;
-function getPreviewSignature(node){return JSON.stringify([node.rawContent,node.title,node.type,node.folder,(node.incoming||[]).map(id=>[id,state.nodeMap.get(id)?.title])]);}
+function getPreviewSignature(node){return JSON.stringify([node.rawContent,node.title,node.type,node.folder,derivationSignature(node,state),(node.incoming||[]).map(id=>[id,state.nodeMap.get(id)?.title])]);}
 const editorViews=new Map();let editorRefreshFrame=null;
 function refreshOpenEditors(){
   if(editorRefreshFrame!==null)return;

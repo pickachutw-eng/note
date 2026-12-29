@@ -1,0 +1,55 @@
+const assert = require('node:assert/strict');
+module.exports = async page=>{
+  await page.goto('http://localhost/index.html');
+  await page.locator('#cardListResults [data-card-id=alpha]').waitFor();
+  await page.evaluate(()=>{
+    window.library.cards.alpha = {id:'alpha',title:'Alpha',rawContent:'---\nid: alpha\nnoteLinks: ["beta"]\n---\n# Alpha\n\n原正文',content:'原正文'};
+    window.library.cards.beta = {id:'beta',title:'Beta',rawContent:'---\nid: beta\n---\n# Beta\n\n背景',content:'背景'};
+    document.getElementById('loadDemoBtn').click();
+  });
+  await page.locator('#cardListResults [data-card-id=alpha]').click();
+  const editor=page.locator('.card-editor-window').filter({has:page.locator('input.detail-h1-input[value="Alpha"]')});
+  const panel=editor.locator('[data-editor-id="derivationsCard"]');
+  await panel.waitFor();
+  assert.equal(await editor.locator('[data-editor-id="detailContentPreview"] .internal-card-link').count(),1);
+  assert.equal(await page.evaluate(()=>window.writes.length),0);
+  assert.equal(await page.locator('line.reference-line').count(),1);
+  assert.equal(await page.locator('line.reference-line').evaluate(el=>el.__data__.source.id),'beta');
+  const right=panel.locator('[data-derivation-direction="outgoing"]');
+  await right.getByRole('button',{name:'新增推導出'}).click();
+  await right.getByRole('textbox',{name:'搜尋推導出卡片'}).fill('Beta');
+  await right.locator('.derivation-choice').click();
+  await page.waitForFunction(()=>window.library.cards.alpha.rawContent.includes('noteDerivations: ["beta"]'));
+  assert.equal(await page.locator('line.reference-line').count(),1);
+  assert.equal(await page.locator('line.derivation-line').count(),1);
+  assert.equal(await page.locator('line.derivation-line').evaluate(el=>el.__data__.source.id),'alpha');
+  assert.equal(await page.locator('line.reference-line').getAttribute('stroke-dasharray'),'5 4');
+  assert.equal(await page.locator('line.derivation-line').getAttribute('stroke-dasharray'),null);
+  assert.match(await page.evaluate(()=>window.library.cards.alpha.rawContent),/noteLinks: \[\]/);
+  await right.locator('.derivation-card-link').click();
+  const beta=page.locator('.card-editor-window').filter({has:page.locator('input.detail-h1-input[value="Beta"]')});
+  const left=beta.locator('[data-derivation-direction="incoming"]');
+  await left.getByText('Alpha',{exact:true}).waitFor();
+  assert.equal(await beta.locator('[data-editor-id="incomingLinksCard"] .incoming-card-link').count(),1);
+  await page.evaluate(()=>document.getElementById('loadDemoBtn').click());
+  await left.getByText('Alpha',{exact:true}).waitFor();
+  await left.getByRole('button',{name:'移除推導自：Alpha'}).click();
+  await page.waitForFunction(()=>window.library.cards.alpha.rawContent.includes('noteDerivations: []'));
+  assert.equal(await page.locator('line.derivation-line').count(),0);
+  assert.equal(await page.locator('line.reference-line').count(),1);
+  // Add from the left: the source (Alpha), not the open target (Beta), is saved.
+  await left.getByRole('button',{name:'新增推導自'}).click();
+  await left.getByRole('textbox',{name:'搜尋推導自卡片'}).fill('Alpha');
+  await left.locator('.derivation-choice').click();
+  await page.waitForFunction(()=>window.library.cards.alpha.rawContent.includes('noteDerivations: ["beta"]'));
+  assert.doesNotMatch(await page.evaluate(()=>window.library.cards.beta.rawContent),/noteDerivations/);
+  await left.locator('.derivation-card-link').click();
+  await editor.locator('[data-editor-id="markdownMode"]').click();
+  const raw=editor.locator('[data-editor-id="detailContentInput"]');
+  await raw.fill('原正文');
+  await raw.blur();
+  await page.waitForFunction(()=>window.library.cards.alpha.content==='原正文');
+  assert.equal(await page.locator('line.reference-line').count(),0);
+  assert.equal(await page.locator('line.derivation-line').count(),1);
+
+};

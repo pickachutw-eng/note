@@ -1,3 +1,4 @@
+import { renderDerivationRelations } from './derivation-relations.js';
 import { mountGroups } from './group-picker.js';
 import {editImages,bindImages as bindPreviewImages,snapshot,attachmentHTML} from './attachments.js';
 import { cardReference } from '../core/card-index.js';
@@ -500,6 +501,11 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
       if(input.tagName==='SELECT'&&![...input.options].some(o=>o.value===value))input.add(new Option(value,value));
       input.value=value;
     }
+    const derivations = root.querySelector('[data-editor-id="derivationsCard"]');
+    if (derivations) renderDerivationRelations(derivations,current,state,{
+      selectNode,showTooltip,hideTooltip,
+      change:current.localPreview ? undefined : value => updateDetailField(currentNodeId,'derivation',value),
+    });
     const box=root.querySelector('[data-editor-id="incomingLinksCard"] .detail-content');
     const refs=(current.incoming||[]).map(id=>state.nodeMap.get(id)).filter(Boolean);
     const contexts=refs.map(ref=>{

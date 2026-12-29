@@ -14,7 +14,8 @@ export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,re
         .selectAll('line.link-line')
         .data(displayLinks, d => d.key || `${sourceId(d)}=>${targetId(d)}`)
         .join('line')
-        .attr('class', 'link-line')
+        .attr('class', d => 'link-line ' + (d.kind === 'derivation' ? 'derivation-line' : 'reference-line'))
+        .attr('stroke-dasharray', d=>d.kind === 'derivation' ? null : '5 4')
         .attr('stroke-width', d => d.mutual ? 3.4 : 1.8)
         .attr('marker-end', null);
 
@@ -22,7 +23,7 @@ export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,re
         .selectAll('polygon.arrowhead-shape')
         .data(displayLinks.filter(d => d.showArrow && !d.mutual), d => d.key || `${sourceId(d)}=>${targetId(d)}`)
         .join('polygon')
-        .attr('class', 'arrowhead-shape');
+        .attr('class', d => 'arrowhead-shape ' + (d.kind === 'derivation' ? 'derivation-arrow' : 'reference-arrow'));
 
       const nodeSel = state.gNodes
         .selectAll('g.node')

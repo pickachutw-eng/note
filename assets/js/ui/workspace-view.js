@@ -1,3 +1,4 @@
+import { renderDerivationRelations } from './derivation-relations.js';
 export function workspaceButton(label,action,title=label){
   const b=document.createElement('button');b.type='button';b.textContent=label;b.title=title;b.addEventListener('click',action);return b;
 }
@@ -10,7 +11,9 @@ export function renderPreviewView({els,state,node,id,raw,title,previewCache,edit
   const label=document.createElement('h4');label.textContent='被以下卡片引用';refs.append(label);
   for(const rid of node.incoming||[]){const related=state.nodeMap.get(rid);if(related)refs.append(workspaceButton(related.title,()=>selectNode(rid),'開啟卡片'));}
   if(refs.children.length===1){const e=document.createElement('div');e.className='empty';e.textContent='目前沒有其他卡片引用。';refs.append(e);}
-  els.detailPanel.append(heading,meta,body,refs);bindRenderedCardLinks(body);els.detailPanel.scrollTop=same?scroll:0;
+  const derivations=document.createElement('section');derivations.className='detail-card derivation-section';
+  renderDerivationRelations(derivations,node,state,{selectNode});
+  els.detailPanel.append(heading,meta,body,derivations,refs);bindRenderedCardLinks(body);els.detailPanel.scrollTop=same?scroll:0;
 
 }
 export function renderWorkspaceView({workspaceBar,workspaceMenu,workspace,state,windowManager,navigateWorkspace,setWorkspaceCollapsed,renderCardPreview}){

@@ -29,31 +29,47 @@ export function buildLocalGraph(state, rootId, depth = 1) {
       return { nodes, links };
     }
 
+// Reverse only the drawn reference arrows: a cited node supplies knowledge
+// to the citing node. The stored source/target and reverse index stay unchanged.
 export function buildDisplayLinks(visibleLinks, isLocalMode) {
-      const pairMap = new Map();
-      const display = [];
-
-      visibleLinks.forEach(link => {
-        const s = sourceId(link);
-        const t = targetId(link);
-        const key = `${s}=>${t}`;
-        const reverseKey = `${t}=>${s}`;
-
-        if (pairMap.has(reverseKey)) {
-          const prev = pairMap.get(reverseKey);
-          prev.mutual = true;
-          prev.showArrow = false;
-          pairMap.delete(reverseKey);
-          return;
-        }
-
-        const item = { ...link, mutual: false, showArrow: true, key };
-        pairMap.set(key, item);
-        display.push(item);
-      });
-
-      return display;
+  const display = [];
+  const byDirection = new Map();
+  const byPair = new Map();
+  for (const link of visibleLinks) {
+    const kind = link.kind === 'derivation' ? 'derivation' : 'internal';
+    const source = kind === 'derivation' ? link.source : link.target;
+    const target = kind === 'derivation' ? link.target : link.source;
+    const s = sourceId({source}), t = targetId({target});
+    const key = JSON.stringify([kind, s, t]);
+    const reverseKey = JSON.stringify([kind, t, s]);
+    if (byDirection.has(key)) continue;
+    // Preserve the existing unarrowed mutual-reference convention.
+    if (kind === 'internal' && byDirection.has(reverseKey)) {
+      const prev = byDirection.get(reverseKey);
+      prev.mutual = true;
+      prev.showArrow = false;
+      byDirection.set(key, prev);
+      continue;
     }
+    const item = {...link, source, target, kind, key, mutual:false, showArrow:true};
+    byDirection.set(key, item);
+    display.push(item);
+    const pair = JSON.stringify([s,t].sort());
+    if (!byPair.has(pair)) byPair.set(pair, []);
+    byPair.get(pair).push(item);
+  }
+  // Offset parallel relation kinds (and reciprocal derivations) so neither
+  // line obscures the other. Purely visual; force links remain untouched.
+  for (const items of byPair.values()) {
+    if (items.length < 2) continue;
+    items.sort((a,b) => a.key.localeCompare(b.key));
+    items.forEach((item, i) => {
+      const sign = sourceId(item) < targetId(item) ? 1 : -1;
+      item.parallelOffset = (i - (items.length - 1) / 2) * 8 * sign;
+    });
+  }
+  return display;
+}
 
 export function hasPosition(node) {
   return Number.isFinite(node.x) && Number.isFinite(node.y);
