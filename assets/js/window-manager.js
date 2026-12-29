@@ -2,7 +2,8 @@
 export function createWindowManager({layer,mountEditor,titleFor,onChange,onActivate}){
   const windows=new Map();let z=50;
   const notify=()=>onChange?.();
-  const rect=w=>({left:parseFloat(w.el.style.left)||0,top:parseFloat(w.el.style.top)||0,width:w.el.hidden?parseFloat(w.el.style.width):w.el.offsetWidth,height:w.el.hidden?parseFloat(w.el.style.height):w.el.offsetHeight});
+  const mobile=()=>window.matchMedia('(max-width: 600px)').matches;
+  const rect=w=>({left:parseFloat(w.el.style.left)||0,top:parseFloat(w.el.style.top)||0,width:(mobile()||w.el.hidden)?parseFloat(w.el.style.width):w.el.offsetWidth,height:(mobile()||w.el.hidden)?parseFloat(w.el.style.height):w.el.offsetHeight});
   function place(w,r){
     const W=Math.max(1,layer.clientWidth),H=Math.max(1,layer.clientHeight);
     const width=Math.min(W,Math.max(Math.min(280,W),Number(r.width)||500)),height=Math.min(H,Math.max(Math.min(220,H),Number(r.height)||560));
@@ -15,14 +16,15 @@ export function createWindowManager({layer,mountEditor,titleFor,onChange,onActiv
     for(const x of windows.values())x.el.classList.toggle('active',x===w);
     onActivate?.(id);notify();
   }
+  function nextActive(){if(mobile()){const next=[...windows.values()].filter(x=>!x.el.hidden).sort((a,b)=>Number(b.el.style.zIndex)-Number(a.el.style.zIndex))[0];if(next)activate(next.id);}}
   function close(id){
     const w=windows.get(id);if(!w)return;
-    w.dispose?.();w.observer?.disconnect();w.el.remove();windows.delete(id);notify();
+    w.dispose?.();w.observer?.disconnect();w.el.remove();windows.delete(id);nextActive();notify();
   }
   function minimize(id){
     const w=windows.get(id);if(!w||w.el.hidden)return;
     if(w.el.contains(document.activeElement))document.activeElement.blur();
-    w.el.hidden=true;w.el.classList.remove('active');notify();
+    w.el.hidden=true;w.el.classList.remove('active');nextActive();notify();
   }
   function toggle(id){
     const w=windows.get(id);if(!w)return;
