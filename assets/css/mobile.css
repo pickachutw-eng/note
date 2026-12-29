@@ -31,3 +31,22 @@
   .minimap { display: none; }
   #mapPreviewToggle { display: none !important; }
 }
+
+.mobile-only{display:none!important}
+@media(max-width:600px){
+ .mobile-only{display:inline-flex!important;align-items:center;justify-content:center}
+ .app{grid-template-columns:minmax(0,1fr);padding-top:env(safe-area-inset-top,0px)}
+ .column-resizer{display:none!important}
+ .topbar-actions{gap:4px;justify-content:space-between}
+ .topbar-actions>button,.topbar-search>button{min-height:44px;min-width:40px;padding:4px 8px;font-size:13px}
+ #aiInbox{padding-inline:8px}
+ #openSettingsBtn{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:8px;z-index:17}
+ .card-window-dock{display:flex;overflow-x:auto;flex-wrap:nowrap}
+ .card-window-dock-item{flex-shrink:0}
+ .card-window-dock-item[aria-pressed=true]{outline:1px solid var(--accent,#9fcaff)}
+ .card-editor-window:not(.active):not([hidden]){visibility:hidden;pointer-events:none}
+ .card-editor-window:not(.active):not([hidden]):last-child{visibility:visible;pointer-events:auto}
+ .card-mention-popover,.relation-context-menu{max-height:40dvh;max-width:calc(100vw - 8px)}
+ .card-mention-popover button,.relation-context-menu button,.search-result-item{min-height:44px}
+ .modal-card{width:calc(100vw - 16px);max-width:none}
+}
