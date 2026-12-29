@@ -14,3 +14,6 @@ jobs:
       - run: |
           find assets/js -name '*.js' -print0 | while IFS= read -r -d '' f; do node --input-type=module --check < "$f" || exit 1; done
           node --experimental-default-type=module --test tests/*.test.mjs
+          node --experimental-vm-modules tests/check-modules.mjs
+      - run: npm ci --prefix ai-service --ignore-scripts
+      - run: npm test --prefix ai-service

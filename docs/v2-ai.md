@@ -1,4 +1,4 @@
-# v2.2.7 卡片庫與 AI 串接
+# v2.3.0 卡片庫與 AI 串接
 
 ## 建議關聯審閱（v2.2.1）
 
@@ -10,7 +10,7 @@
 
 1. 備份已發布的 Realtime Database 規則。
 2. 逐項合併 [規則片段](../rules/ai.fragment.json) 的 `aiCandidates.$id.suggestedRelations`、`aiCandidates.$id.relationReview` 和新版 `aiCandidates.$id/.write`，確認 `REPLACE_WITH_OWNER_UID` 替換為真正的本人 UID；保留原有 pool、importMeta、status 等限制與其他路徑。不要整份覆蓋既有規則。AI 可以投稿關聯理由，只有本人能寫入審閱結果。
-3. 部署 v2.2.1 前端及新版 ai-service；重新整理 MCP 工具清單，使 create_candidate、update_candidate 顯示新欄位。舊 `suggestedLinks` 仍然可投稿 ID，未附理由時顯示為未提供；可自行填寫。
+3. 部署 v2.3.0 前端及新版 ai-service；重新整理 MCP 工具清單，使 create_candidate、update_candidate 顯示新欄位。舊 `suggestedLinks` 仍然可投稿 ID，未附理由時顯示為未提供；可自行填寫。
 4. 使用少量測試卡驗收：新增 AI 建議、勾選一筆為連線、一筆納入正文、留一筆未採納，儲存後移入備選並收錄，檢查圖譜與正文。
 
 投稿範例（請以實際卡片 ID 及具體理由替換）：
@@ -119,7 +119,7 @@ console.log(hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEnco
 | search_cards、search_candidates | query、type、offset 和 limit 均可省略。後者另有 status，預設 pending |
 | get_card、get_candidate | id |
 | get_related_cards | id，可加 offset 和 limit，分列出鏈和回鏈 |
-| get_groups | 空物件 |
+| get_groups | 空物件；正式卡群組與獨立目錄（含空群組） |
 | create_candidate | 如下例，僅 id、title、content、type 必填 |
 | update_candidate | 同上，另需最新 revision。省略的選填欄位保留 |
 

@@ -16,3 +16,14 @@ test('map attachment modules use the same version as the page', () => {
   for (const path of ['./assets/js/data/attachments.js', './assets/js/ui/attachments.js', './assets/js/exchange/controller.js'])
     assert.equal(imports[path], path + '?v=' + version);
 });
+test('AI service and card library identify the same release', () => {
+  const read = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
+  const version = read('VERSION').trim();
+  assert.equal(JSON.parse(read('ai-service/package.json')).version,version);
+  const lock = JSON.parse(read('ai-service/package-lock.json'));
+  assert.equal(lock.version,version);
+  assert.equal(lock.packages[''].version,version);
+  assert.ok(read('ai-service/server.mjs').includes("version: '"+version+"'"));
+  assert.ok(read('assets/js/ui/ai-inbox.js').includes('library.html?v='+version));
+  assert.ok(read('library.html').includes('cloud.js?v='+version));
+});

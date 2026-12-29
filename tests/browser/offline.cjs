@@ -24,9 +24,12 @@ async function run() {
         errors.push(dialog.message());
       await dialog.accept(dialog.type() === 'prompt' ? 'renamed.png' : undefined);
     });
+    const markdownDir = path.dirname(require.resolve('markdown-it'));
+    const markdownFile = [path.resolve(markdownDir, 'markdown-it.min.js'),path.resolve(markdownDir, 'browser/markdown-it.min.js')].find(p=>fs.existsSync(p));
+    assert.ok(markdownFile, 'Install a markdown-it build containing the browser bundle');
     const libraries = {
       'd3@': path.resolve(path.dirname(require.resolve('d3')), '../dist/d3.min.js'),
-      'markdown-it@': path.resolve(path.dirname(require.resolve('markdown-it')), 'markdown-it.min.js'),
+      'markdown-it@': markdownFile,
       'jszip@': path.resolve(path.dirname(require.resolve('jszip')), '../dist/jszip.min.js'),
     };
     await page.context().route('**/*', (route) => {
@@ -123,6 +126,12 @@ async function run() {
         database: () => ({ ref }),
       };
     }, process.argv.includes('--ai') ? ['本地/測試','測試/備選'] : []);
+    if (process.argv.includes('--group-center')) {
+      await require('./group-center.cjs')(page);
+      assert.deepEqual(errors, []);
+      console.log('Group center migration passed');
+      return;
+    }
     if (process.argv.includes('--groups')) {
       await require('./groups.cjs')(page);
       assert.deepEqual(errors, []);

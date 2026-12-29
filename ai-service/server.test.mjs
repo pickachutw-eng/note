@@ -25,7 +25,7 @@ test('REST and stateless MCP use the same authenticated, bounded actions', async
             a: { rawContent: '---\nid: a\ntype: 概念卡\ngroups: ["理論"]\n---\n# Alpha\n\n[[Beta]]' },
             b: { id: 'b', title: 'Beta', content: '內文' },
           }
-        : Object.fromEntries(drafts),
+        : name === 'groupDirectory' ? {0:'理論/空群組',2:'空根群組'} : Object.fromEntries(drafts),
     get: async (id) => ({ data: drafts.get(id), etag: 'mock' }),
     put: async (id, row) => drafts.set(id, row),
   };
@@ -50,7 +50,7 @@ test('REST and stateless MCP use the same authenticated, bounded actions', async
     (await call('get_related_cards', { id: 'b' }).then((r) => r.json())).incoming.items[0].id,
     'a',
   );
-  assert.deepEqual(await call('get_groups').then((r) => r.json()), ['理論']);
+  assert.deepEqual(await call('get_groups').then((r) => r.json()), ['理論','理論/空群組','空根群組'].sort());
   const id = randomUUID(),
     draft = { id, title: '測試', content: '草稿', type: '問題卡', domain:'舊', suggestedGroups:['研究／方法', '研究 / 方法'], suggestedRelations:[{id:'b',reason:'方法上的比較'}] };
   assert.equal((await call('create_candidate', draft, 'Muse')).status, 404);
@@ -65,6 +65,8 @@ test('REST and stateless MCP use the same authenticated, bounded actions', async
   const { tools } = await client.listTools();
   assert.equal(tools.length, 8);
   assert.ok(!tools.some(t => t.name === 'get_domains'));
+  assert.ok(tools.find(t=>t.name==='create_candidate').inputSchema.properties.suggestedRelations);
+  assert.ok(tools.find(t=>t.name==='update_candidate').inputSchema.properties.suggestedRelations);
   assert.equal(tools.filter((x) => x.annotations.readOnlyHint).length, 6);
   const result = await client.callTool({ name: 'create_candidate', arguments: draft });
   assert.equal(JSON.parse(result.content[0].text).id, id);
@@ -81,6 +83,9 @@ test('REST and stateless MCP use the same authenticated, bounded actions', async
   assert.equal((await call('update_candidate', update, 'Gemini')).status, 409);
   assert.equal((await call('update_candidate', update)).status, 200);
   assert.equal((await call('update_candidate', update)).status, 409);
+  drafts.get(id).pool = 'candidate';
+  assert.equal((await call('update_candidate', { ...update, revision: 2 })).status, 409);
+  delete drafts.get(id).pool;
   drafts.get(id).reviewed = true;
   assert.equal((await call('update_candidate', { ...update, revision: 2 })).status, 409);
   assert.ok(!JSON.stringify(events).includes('第二稿'));

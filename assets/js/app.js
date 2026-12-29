@@ -1,4 +1,5 @@
 import { cleanGroupPath, newPath, groupColor } from './graph/group-colors.js';
+import { collectGroupPaths, readGroupData, planGroupChange, commitGroupChange } from './data/group-directory.js';
 import { bindInbox } from './ui/ai-inbox.js';
 import { bindExchange } from './exchange/controller.js';
 import { createAttachments } from './data/attachments.js';
@@ -500,12 +501,13 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
   header.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px';
   const heading = document.createElement('h2'); heading.textContent = '群組管理';
   const close = document.createElement('button'); close.type='button'; close.className='icon-btn ghost'; close.textContent='✕'; close.setAttribute('aria-label','關閉群組管理');
-  close.onclick=()=>dialog.close(); header.append(heading,close);
+  close.onclick=()=>{if(!busy)dialog.close();}; header.append(heading,close);
   const status=document.createElement('p'); status.setAttribute('role','status'); status.className='hint';
   const tree=document.createElement('div');
   const rootRow=document.createElement('div'); rootRow.style.cssText='display:flex;align-items:center;justify-content:space-between;padding:8px 0';
   const rootLabel=document.createElement('strong'); rootLabel.textContent='全部群組';
   let ready=false, busy=false;
+  dialog.addEventListener('cancel', e=>{if(busy)e.preventDefault();});
   function plus(path, host) {
     const button=document.createElement('button'); button.type='button'; button.className='icon-btn ghost'; button.textContent='＋';
     button.title=path?'新增子群組':'新增根群組'; button.setAttribute('aria-label',button.title+(path?'：'+path:''));
@@ -536,7 +538,7 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
   rootRow.append(rootLabel); dialog.append(header,status,rootRow,tree);
   document.body.append(dialog); dialog.addEventListener('close',()=>dialog.remove(),{once:true}); dialog.showModal();
   const ref = getFirebaseDatabase().ref('groupDirectory');
-  let paths = [], known = new Set();
+  let paths = [], resolvedPaths = [], known = new Set();
   let dragging='';
   const parentOf=p=>p.split('/').slice(0,-1).join('/');
   const under=(p,base)=>p===base||p.startsWith(base+'/');
@@ -562,70 +564,41 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
   async function changeGroup(source,destination,target,mode) {
     if(!ready||busy||!known.has(source))return;
     const deleting=mode==='delete'||mode==='lift';
-    const rename=p=>!under(p,source)?p:mode==='delete'||p===source&&mode==='lift'?'':mode==='lift'?[parentOf(source),p.slice(source.length+1)].filter(Boolean).join('/'):destination+p.slice(source.length);
-    const changed=deleting||destination!==source;
-    if(!deleting&&destination!==source&&([...known].some(p=>under(p,destination))||[...known].some(p=>under(p,source)&&rename(p).length>180))){status.textContent='目標群組已存在或路徑過長';return;}
     if(mode==='inside'&&destination===source)return;
-    if(pendingCardSaves.size||session.syncBusy||session.recoveryBusy||session.syncSuspended||document.querySelector('.card-editor-window:focus-within')){status.textContent='請先完成卡片編輯與同步';return;}
-    busy=true;
+    if(pendingCardSaves.size||session.syncBusy||session.recoveryBusy||session.syncSuspended){status.textContent='請先完成卡片編輯與同步';return;}
+    busy=true; close.disabled=true; session.recoveryBusy=true;
+    const uid=session.authController?.user?.uid;
+    const guard=()=>{if(!uid||session.authController?.user?.uid!==uid||pendingCardSaves.size)throw Error('帳戶或待儲存卡片已變更');};
+    let written=false, cancelled=false;
     try {
       const db=getFirebaseDatabase();
-      const [directory,cards,candidates,trash]=await Promise.all([ref.once('value'),db.ref(FIREBASE_CARDS_PATH).once('value'),db.ref('aiCandidates').once('value'),db.ref(FIREBASE_CARDS_PATH+'_trash').once('value')]);
-      const existing=Object.values(directory.val()||{}).map(cleanGroupPath).filter(Boolean);
+      const data=await readGroupData(db,FIREBASE_CARDS_PATH,trashPath);
+      guard();
+      const existing=Object.values(data.directory||{}).map(cleanGroupPath).filter(Boolean);
       if(JSON.stringify(existing)!==JSON.stringify(paths))throw Error('群組目錄已變更，請重新開啟管理中心');
-      const all=new Set([...known,...existing]);
-      const list=v=>Array.isArray(v)?v:Object.values(v||{});
-      const mapped=values=>[...new Set(values.map(p=>rename(cleanGroupPath(p))).filter(Boolean))];
-      const updates={};
-      let affected=0;
-      function updateCard(card,key) {
-        if(!card||typeof card!=='object')return;
-        let groups=card.groups;
-        const raw=card.rawContent||card.markdown||card.md||'';
-        const stored=parseMetaValue(raw,'groups');
-        if(stored){try{groups=JSON.parse(stored);}catch{groups=[stored];}}
-        const old=typeof groups==='string'?[groups]:list(groups);
-        old.map(cleanGroupPath).filter(Boolean).forEach(p=>{const parts=p.split('/');for(let i=1;i<=parts.length;i++)all.add(parts.slice(0,i).join('/'));});
-        if(!changed||!old.some(p=>under(cleanGroupPath(p),source)))return;
-        const next=mapped(old);
-        updates[key+'/groups']=next.length?next:null;
-        for(const field of ['rawContent','markdown','md'])if(typeof card[field]==='string'&&card[field])updates[key+'/'+field]=setMetaValue(card[field],'groups',JSON.stringify(next));
-        affected++;
-      }
-      for(const [key,card] of Object.entries(cards.val()||{}))updateCard(card,FIREBASE_CARDS_PATH+'/'+key);
-      for(const [key,card] of Object.entries(trash.val()||{})) {
-        if(card?.card)updateCard(card.card,FIREBASE_CARDS_PATH+'_trash/'+key+'/card');
-        else updateCard(card,FIREBASE_CARDS_PATH+'_trash/'+key);
-      }
-      for(const [key,row] of Object.entries(candidates.val()||{})){
-        const old=list(row.suggestedGroups);
-        if(changed&&old.some(p=>under(cleanGroupPath(p),source))){
-          if(row.status==='promoting')throw Error('有卡片正在收錄，請稍後再試');
-          const next=mapped(old);
-          updates['aiCandidates/'+key+'/suggestedGroups']=next.length?next:null;
-          updates['aiCandidates/'+key+'/revision']=(row.revision||0)+1;
-          updates['aiCandidates/'+key+'/updatedAt']=Date.now();
-          affected++;
+      const plan=planGroupChange(data,{source,destination,target,mode,cardsPath:FIREBASE_CARDS_PATH,trashPath});
+      if(plan.changed&&!confirm((deleting?'刪除 '+source+(mode==='lift'?'（保留並提升子群組）':'（含子群組）'):mode==='rename'?'重新命名 '+source+' 為 '+destination:'移動 '+source+' 至 '+destination)+'？將更新 '+plan.changes.length+' 筆卡片及回收桶紀錄，不會刪除卡片。請先停止其他裝置的群組編輯與收錄。')){cancelled=true;return;}
+      await commitGroupChange(db,plan,{guard,report:(done,total)=>{status.textContent='正在更新群組 '+done+' / '+total+'…';}});
+      written=true;
+    }catch(error){status.textContent=error.message;}
+    finally{
+      session.recoveryBusy=false;
+      try {
+        if(written){
+          await loadFirebaseCards({skipList:true});
+          await refresh();
+          status.textContent=session.firebaseLibraryLoaded?'已更新群組階層':'群組已儲存，但正式庫尚未重新載入。';
+        }else if(!cancelled){
+          const message=status.textContent;
+          try{await refresh();}catch{}
+          status.textContent=message;
         }
+      }catch(error){status.textContent='群組已儲存，但畫面重新讀取失敗：'+error.message;}
+      finally{
+        busy=false;close.disabled=false;
+        dialog.querySelectorAll('button[data-group-add]').forEach(b=>b.disabled=!ready);
       }
-      const unaffected=new Set([...all].filter(p=>!under(p,source)));
-      if(changed&&[...all].filter(p=>under(p,source)).some(p=>{const next=rename(p);return next&&(unaffected.has(next)||next.length>180);}))throw Error('目標已有同名群組或路徑過長');
-      let ordered=[...new Set([...existing,...all])].map(rename);
-      ordered=[...new Set(ordered.filter(Boolean))];
-      if(!deleting&&mode!=='rename'){
-      ordered=ordered.filter(p=>p!==destination);
-      const at=ordered.indexOf(target);
-      ordered.splice(mode==='before'&&at>=0?at:mode==='after'&&at>=0?at+1:ordered.length,0,destination);
-      }
-      if(changed&&!confirm((deleting?'刪除 '+source+(mode==='lift'?'（保留並提升子群組）':'（含子群組）'):mode==='rename'?'重新命名 '+source+' 為 '+destination:'移動 '+source+' 至 '+destination)+'？將更新 '+affected+' 筆卡片資料，不會刪除卡片。請確認其他視窗沒有正在編輯。'))return;
-      if(pendingCardSaves.size)throw Error('有未完成的卡片儲存');
-      updates.groupDirectory=ordered;
-      // Atomic multi-location update; never overwrite whole card records.
-      await db.ref().update(updates);
-      await loadFirebaseCards({skipList:true});
-      await refresh();status.textContent='已更新群組階層';
-    }catch(error){status.textContent='移動失敗：'+error.message;}
-    finally{busy=false;dialog.querySelectorAll('button[data-group-add]').forEach(b=>b.disabled=!ready);}
+    }
   }
   function draw() {
     const counts = new Map();
@@ -637,7 +610,7 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
       }
       for(const path of memberships) counts.set(path,(counts.get(path)||0)+1);
     }
-    const all = new Set([...paths,...counts.keys()]);
+    const all = new Set([...paths,...resolvedPaths,...counts.keys()]);
     for(const path of [...all]) {
       const parts=path.split('/');
       for(let i=1;i<=parts.length;i++) all.add(parts.slice(0,i).join('/'));
@@ -656,7 +629,7 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
       const row=document.createElement('span'); row.style.cssText='display:inline-flex;align-items:center;gap:8px;width:calc(100% - 24px)';
       const label=document.createElement('span'); label.textContent=path.split('/').at(-1); label.style.flex='1';
       label.draggable=true; label.style.cursor='grab'; label.addEventListener('dragstart',e=>{if(!ready||busy){e.preventDefault();return;}dragging=path;e.dataTransfer.setData('text/plain',path);e.dataTransfer.effectAllowed='move';}); label.addEventListener('dragend',()=>{dragging='';}); dropTarget(summary,path);
-      const count=document.createElement('span'); count.className='hint'; count.textContent=(counts.get(path)||0)+' 張';
+      const count=document.createElement('span'); count.className='hint'; count.textContent=(counts.get(path)||0)+' 張正式卡';
       row.append(dot,label,count); summary.append(row);
       const children=document.createElement('div'); children.style.marginLeft='20px';
       details.append(summary,children); containers.get(p).append(details); containers.set(path,children);
@@ -675,8 +648,9 @@ document.getElementById('openGroupCenterBtn').addEventListener('click', async ()
     }
   }
   async function refresh() {
-    const snapshot=await ref.once('value');
-    paths=Object.values(snapshot.val()||{}).map(cleanGroupPath).filter(Boolean);
+    const data=await readGroupData(getFirebaseDatabase(),FIREBASE_CARDS_PATH,trashPath);
+    paths=Object.values(data.directory||{}).map(cleanGroupPath).filter(Boolean);
+    resolvedPaths=collectGroupPaths(data,FIREBASE_CARDS_PATH,trashPath);
     session.groupDirectory=paths; session.groupDirectoryReady=true; state.groupCatalog=null;
     ready=true; renderGraph(); refreshOpenEditors(); draw();
   }
