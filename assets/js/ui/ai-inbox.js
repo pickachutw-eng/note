@@ -551,7 +551,6 @@ export function bindInbox({
       tell(message);
     }
     doc.getElementById('mobileLibraryBack')?.addEventListener('click',()=>{if(discard()){show(null);doc.body.classList.remove('mobile-library-edit');}});
-    ui.refresh.onclick = refresh;
     ui.exportTrash.onclick = () => downloadRecoveryJSON(trashRows, 'card-trash');
     ui.exportItem.onclick = () => current?.record && downloadRecoveryJSON(current.record, 'card-trash-item');
     ui.new.onclick = () => {
