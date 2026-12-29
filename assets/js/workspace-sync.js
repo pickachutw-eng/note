@@ -32,10 +32,11 @@ export function mergeWorkspace(local,remote,hasCard){
   w.windows=w.windows.filter(x=>hasCard(x.id)&&!used.has(x.id)&&used.add(x.id)).map(x=>({...localWindows.get(x.id),...x}));
   return {...local,...w};
 }
-export function createMetadataSync({storage,key,getRef,onStatus=()=>{},delay=800}){
+export function createMetadataSync({storage,key,getRef,onStatus=()=>{},delay=800,positionsOnly=false}){
   let saved={};try{saved=JSON.parse(storage.getItem(key)||'{}')||{};}catch(_){}
   let enabled=!!saved.enabled,baseline=readSections(saved.baseline),pending=empty(),ready=false,running=false,timer=null,conflict=false,error='',storageFailed=false,stagedDirty=false;
   for(const section of sections)for(const [k,e] of Object.entries(saved.pending?.[section]||{}))if(keyOK(k)&&e&&[e.expected,e.value].every(v=>v===null||typeof v==='string'))pending[section][k]={expected:e.expected,value:e.value};
+  if(positionsOnly){pending.view={};pending.workspace={};}
   const count=()=>sections.reduce((n,s)=>n+Object.keys(pending[s]).length,0);
   function status(){return {enabled,ready,running,conflict,error,count:count(),storageFailed};}
   function persist(){try{storage.setItem(key,JSON.stringify({enabled,baseline,pending}));storageFailed=false;}catch(_){storageFailed=true;}onStatus(status());}
@@ -61,12 +62,12 @@ export function createMetadataSync({storage,key,getRef,onStatus=()=>{},delay=800
         const current=own(baseline[s],k)?baseline[s][k]:null;
         if(current===e.value)delete pending[s][k];else if(current!==e.expected)conflict=true;
       }
-      persist();return {data:snapshot(),exists:sections.some(s=>Object.keys(remote[s]).length>0)};
+      persist();return {data:snapshot(),exists:(positionsOnly?['positions']:sections).some(s=>Object.keys(remote[s]).length>0)};
     }catch(e){ready=false;error=e.message||String(e);persist();throw e;}
     finally{clearTimeout(timeout);}
   }
   function stage(section,key,value){
-    if(!enabled||!sections.includes(section)||!keyOK(key))return false;
+    if(!enabled||!sections.includes(section)||(positionsOnly&&section!=='positions')||!keyOK(key))return false;
     const next=encode(value),previous=pending[section][key],expected=previous?previous.expected:(own(baseline[section],key)?baseline[section][key]:null);
     if(previous&&previous.value===next)return false;
     if(!previous&&next===expected)return false;
