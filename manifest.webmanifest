@@ -1,0 +1,19 @@
+{
+  "name": "卡片地圖",
+  "short_name": "卡片地圖",
+  "lang": "zh-Hant",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#10192a",
+  "theme_color": "#141f34",
+  "icons": [
+    {
+      "src": "assets/mobile-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
