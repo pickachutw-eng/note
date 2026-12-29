@@ -51,7 +51,7 @@
             <button type="button" class="stat-card stat-card-button" id="linkStatsBtn" title="查看卡片連結統計"><div class="value" id="statLinks">0</div><div class="label">連結數</div></button>
             <button type="button" id="openGroupCenterBtn" class="stat-card" title="開啟群組管理" aria-label="群組數，開啟群組管理"><span class="value" id="statGroups">0</span><span class="label">群組數</span></button>
           </div>
-<div class="setting-row"><div><strong>資料來源</strong><div class="hint">目前載入的卡片庫</div></div><span id="settingsDataSource">尚未載入</span></div><div class="setting-row"><div><strong>雲端同步</strong><div class="hint">工作區配置狀態</div></div><span id="settingsSyncSummary">未啟用</span></div><div class="setting-row"><div><strong>系統版本</strong><div class="hint">目前開發版本</div></div><span>v2.4.0</span></div>
+<div class="setting-row"><div><strong>資料來源</strong><div class="hint">目前載入的卡片庫</div></div><span id="settingsDataSource">尚未載入</span></div><div class="setting-row"><div><strong>雲端同步</strong><div class="hint">卡片座標同步狀態</div></div><span id="settingsSyncSummary">等待連線</span></div><div class="setting-row"><div><strong>系統版本</strong><div class="hint">目前開發版本</div></div><span>v2.4.0</span></div>
   <div id="authUserBar" hidden>
     <h3>登入帳號</h3>
     <div class="setting-row">
@@ -118,7 +118,7 @@
 <section class="settings-section" data-settings-page="data" hidden><h2>資料管理</h2><div class="setting-row"><div><strong>Firebase 卡片庫</strong><div class="hint">重新讀取雲端卡片</div></div><button id="loadDemoBtn">重新載入</button></div><div class="setting-row"><div><strong>匯出卡片</strong><div class="hint">從 Firebase 匯出 Markdown，不含圖片檔</div></div><button id="exportFirebaseZipBtn">匯出 ZIP</button></div><div class="setting-row"><strong>本機資料夾</strong>      <label class="file-label" for="folderInput">舊版資料夾預覽（唯讀）</label>
       <input id="folderInput" class="file-input" type="file" webkitdirectory directory multiple accept=".md,text/markdown" />
 </div><h3 class="settings-danger-title">工作區操作</h3><div class="setting-row"><div><strong>清空目前工作區</strong><div class="hint">只清除目前載入的工作區，不刪除雲端卡片</div></div><button id="clearBtn" class="danger">清空</button></div></section>
-<section class="settings-section" data-settings-page="sync" hidden><h2>雲端同步</h2><div class="setting-row"><div><strong>工作區同步</strong><div class="hint">手動啟用或停用雲端配置同步</div></div><button type="button" id="enableCloudSyncBtn">啟用雲端同步</button></div><div id="cloudSyncStatus" class="settings-status" role="status" aria-live="polite">未啟用；使用本機記憶。</div><h3>同步範圍</h3><p class="hint">地圖座標、視角、開啟清單及閱讀紀錄。視窗位置與尺寸仍由本機保存。</p><div class="btn-row"><button type="button" id="pullCloudSyncBtn">下載雲端配置</button><button type="button" id="flushCloudSyncBtn" class="primary">立即同步</button></div></section>
+<section class="settings-section" data-settings-page="sync" hidden><h2>雲端同步</h2><div id="cloudSyncStatus" class="settings-status" role="status" aria-live="polite">等待雲端連線。</div><p class="hint">卡片座標自動同步。地圖視角、開啟的卡片及閱讀紀錄由各裝置獨立保存。</p><button type="button" id="retryCloudSyncBtn">重新同步／處理衝突</button></section>
 <section class="settings-section" data-settings-page="recovery" hidden><h2>備份與復原</h2>
 <div class="setting-row"><strong>正式庫與圖片備份</strong><button id="exportNote">備份正式庫 ZIP</button></div>
 <div class="setting-row"><strong>復原上次匯入</strong><button id="restoreNote">撤銷匯入</button></div><div class="setting-row"><div><strong>本機草稿</strong><div class="hint">查看與復原未完成的編輯</div></div><button type="button" id="openDraftsBtn">開啟草稿</button></div><div class="setting-row"><div><strong>回收桶</strong><div class="hint">查看與還原已刪除卡片</div></div><button type="button" id="openTrashBtn">開啟回收桶</button></div><div class="setting-row"><div><strong>配置備份</strong><div class="hint">匯出工作區與同步配置</div></div><button type="button" id="exportSyncBackupBtn">匯出備份</button></div></section>
@@ -254,7 +254,7 @@
   <script type="importmap">
     {
       "imports": {
-        "./assets/js/data/metadata-controller.js": "./assets/js/data/metadata-controller.js?v=2.4.0",
+        "./assets/js/data/metadata-controller.js": "./assets/js/data/metadata-controller.js?v=2.4.0-sync3",
         "./assets/js/ui/auth-controller.js": "./assets/js/ui/auth-controller.js?v=2.4.0",
         "./assets/js/ui/shell-controller.js": "./assets/js/ui/shell-controller.js?v=2.4.0-mobile3",
         "./assets/js/data/candidate-import.js": "./assets/js/data/candidate-import.js?v=2.4.0",
@@ -272,7 +272,7 @@
         "./assets/js/data/attachments.js": "./assets/js/data/attachments.js?v=2.4.0",
         "./assets/js/data/card-saves.js": "./assets/js/data/card-saves.js?v=2.4.0",
         "./assets/js/data/firebase-codec.js": "./assets/js/data/firebase-codec.js?v=2.4.0",
-        "./assets/js/data/library-controller.js": "./assets/js/data/library-controller.js?v=2.4.0-relations3",
+        "./assets/js/data/library-controller.js": "./assets/js/data/library-controller.js?v=2.4.0-sync3",
         "./assets/js/data/markdown-import.js": "./assets/js/data/markdown-import.js?v=2.4.0",
         "./assets/js/data/recovery-controller.js": "./assets/js/data/recovery-controller.js?v=2.4.0-relations3",
         "./assets/js/data/zip-export.js": "./assets/js/data/zip-export.js?v=2.4.0",
@@ -291,7 +291,7 @@
         "./assets/js/state.js": "./assets/js/state.js?v=2.4.0",
         "./assets/js/ui/card-dialogs.js": "./assets/js/ui/card-dialogs.js?v=2.4.0",
         "./assets/js/ui/editor-markup.js": "./assets/js/ui/editor-markup.js?v=2.4.0-relations3",
-        "./assets/js/ui/workspace-controller.js": "./assets/js/ui/workspace-controller.js?v=2.4.0-relations3",
+        "./assets/js/ui/workspace-controller.js": "./assets/js/ui/workspace-controller.js?v=2.4.0-sync3",
         "./assets/js/ui/workspace-view.js": "./assets/js/ui/workspace-view.js?v=2.4.0-mobile3",
         "./assets/js/graph/groups.js": "./assets/js/graph/groups.js?v=2.4.0",
         "./assets/js/ui/attachments.js": "./assets/js/ui/attachments.js?v=2.4.0",
@@ -308,7 +308,7 @@
       }
     }
   </script>
-  <script type="module" src="assets/js/app.js?v=2.4.0-mobile4"></script>
+  <script type="module" src="assets/js/app.js?v=2.4.0-sync3"></script>
 
 <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);</script>
 </body>
