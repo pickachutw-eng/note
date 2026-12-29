@@ -119,7 +119,7 @@ export function createApp(
     }
   });
   app.post('/mcp', async (req, res) => {
-    const server = new McpServer({ name: 'note', version: '2.0.0' });
+    const server = new McpServer({ name: 'note', version: '2.3.0' });
     for (const [name, tool] of req.tools)
       server.registerTool(
         name,

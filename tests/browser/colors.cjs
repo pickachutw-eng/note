@@ -18,6 +18,7 @@ module.exports = async function colors(page) {
     add('five','新卡','概念卡',null,320,275);
     add('six','模型','概念卡',['科學與技術/人工智慧'],530,275);
     window.library.cards = cards;
+    window.library.groupDirectory = ['新組/新卡'];
     document.getElementById('loadDemoBtn').click();
   }, { root, branch, leaf });
   const closeList = async () => {
@@ -57,39 +58,18 @@ module.exports = async function colors(page) {
   await page.locator('#mapPreviewToggle').click();
   assert.deepEqual(await frames(), [leaf]);
   assert.deepEqual(await nodes(), original);
-  const dialog = page.locator('dialog.spatial-group-dialog');
-  async function change(scope, color) {
-    const label = page.locator('.spatial-group text').filter({hasText:'證成'});
-    await label.dblclick();
-    await dialog.locator('select').selectOption(scope);
-    if (color) await dialog.locator('[type=color]').fill(color);
-    else await dialog.getByText('恢復自動').click();
-    await dialog.getByText('儲存').click();
-    await page.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('cardMapDraft:v1:')));
-  }
+  // v2.2 uses automatic hierarchy colors; a legacy override cannot
+  // recreate the removed custom-palette editor.
   const groupRect = page.locator('g.spatial-group').filter({hasText:'證成'}).locator('rect');
   assert.equal(await groupRect.getAttribute('fill'), original.three.color + '18');
-  await change(branch, '#b172cc');
-  const custom = await nodes();
-  assert.equal(custom.two.color, '#b172cc');
-  assert.equal(custom.three.color, '#b172cc');
-  assert.equal(custom.four.color, original.four.color);
-  assert.equal(await groupRect.getAttribute('stroke'), '#b172cc88');
-  await change(root, '#199972');
-  assert.equal((await nodes()).one.color, '#199972');
-  assert.equal((await nodes()).two.color, '#b172cc');
-  const recolored = await nodes();
-  for (const [id, row] of Object.entries(recolored)) assert.deepEqual(row.xy, original[id].xy);
+  assert.equal(await page.locator('dialog.spatial-group-dialog').count(),0);
   await page.evaluate(() => {
+    const card=window.library.cards.three;
+    card.rawContent=card.rawContent.replace('---\n# 證據','groupConfig: {"思想與知識/知識論":{"color":"#b172cc"}}\n---\n# 證據');
     window.library.cards = Object.fromEntries(Object.entries(window.library.cards).reverse());
     document.getElementById('loadDemoBtn').click();
   });
   await closeList();
-  assert.deepEqual(await nodes(), recolored);
-  assert.deepEqual(await frames(), [leaf]);
-  await change(branch);
-  assert.notEqual((await nodes()).two.color, '#b172cc');
-  await change(root);
   assert.deepEqual(await nodes(), original);
 
   const area = await page.locator('#graphSvg').boundingBox();

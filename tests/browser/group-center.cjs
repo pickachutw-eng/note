@@ -1,0 +1,33 @@
+const assert = require('node:assert/strict');
+module.exports = async page => {
+  await page.goto('http://localhost/index.html');
+  await page.locator('#closeCardListModalBtn').click();
+  await page.evaluate(()=>{
+    const root=window.library;
+    root.cards.alpha.groups=['Research/Child'];
+    root.cards.alpha.rawContent='---\nid: alpha\ngroups: ["Research/Child"]\n---\n# Alpha\n\nPreserved body';
+    root.aiCandidates.idea.suggestedGroups=['Research/Child','CandidateOnly/Branch'];
+    root.cards_trash.backup={originalKey:'deleted',payload:{id:'deleted',groups:['Research/Child'],rawContent:'---\nid: deleted\ngroups: ["Research/Child"]\n---\n# Deleted\n\nKeep me'},deletedAt:'2020'};
+    document.getElementById('loadDemoBtn').click();
+  });
+  await page.waitForFunction(async()=> (await import('/assets/js/state.js')).state.nodeMap.get('alpha')?.rawContent.includes('Preserved body') && !document.getElementById('loadDemoBtn').disabled);
+  await page.evaluate(()=>document.getElementById('openGroupCenterBtn').click());
+  const dialog=page.locator('dialog[open]').filter({has:page.getByRole('heading',{name:'群組管理',exact:true})});
+  await dialog.locator('details[data-path="CandidateOnly/Branch"]').waitFor();
+  await dialog.getByRole('button',{name:'新增子群組：Research',exact:true}).click();
+  await dialog.getByRole('textbox',{name:'新群組名稱'}).fill('Empty');
+  await dialog.getByRole('button',{name:'新增',exact:true}).click();
+  await dialog.locator('details[data-path="Research/Empty"]').waitFor();
+  await dialog.getByRole('button',{name:'群組操作：Research',exact:true}).click();
+  await dialog.getByRole('button',{name:'重新命名',exact:true}).click();
+  await dialog.getByRole('status').filter({hasText:'已更新群組階層'}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.library.cards.alpha.groups),['renamed.png/Child']);
+  assert.deepEqual(await page.evaluate(()=>window.library.aiCandidates.idea.suggestedGroups),['renamed.png/Child','CandidateOnly/Branch']);
+  assert.deepEqual(await page.evaluate(()=>window.library.cards_trash.backup.payload.groups),['renamed.png/Child']);
+  assert.match(await page.evaluate(()=>window.library.cards.alpha.rawContent),/Preserved body/);
+  await dialog.getByRole('button',{name:'群組操作：renamed.png',exact:true}).click();
+  await dialog.getByRole('button',{name:'刪除並提升子群組',exact:true}).click();
+  await dialog.locator('details[data-path="Child"]').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.library.cards.alpha.groups),['Child']);
+  await dialog.getByRole('button',{name:'關閉群組管理'}).click();
+};

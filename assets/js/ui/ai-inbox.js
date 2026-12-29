@@ -1,4 +1,6 @@
 import { mountGroups } from './group-picker.js';
+import { groupPaths } from '../data/group-directory.js';
+import { ancestors } from '../graph/group-affinity.js';
 import { previewMap } from './ai-map.js';
 import { editDraft, candidateTime, promote, targetFor, types, values, pools, candidatePool, homePool, transitionCandidate, sharedTrashEntries, trashCandidate, restoreSharedTrash, purgeSharedTrash } from '../data/ai-inbox.js';
 import { compareWrite } from '../card-recovery.js?v=2.2.1';
@@ -31,10 +33,16 @@ export function bindInbox({
   const frame = document.getElementById('studioFrame');
   const waiting = (r) => ['pending', 'promoting'].includes(r.status);
   let review, desiredPool = 'ai';
-  frame.groupCatalog = () => state.groupCatalog || {paths:[]};
+  let candidateGroups = [];
+  frame.groupCatalog = () => {
+    const catalog = state.groupCatalog || {paths:[]};
+    return {...catalog, paths: [...new Set([...catalog.paths, ...(session.groupDirectory || []), ...candidateGroups])]};
+  };
   frame.importScope = () => session.authController?.user?.uid;
   function receive(snap) {
     const rows = Object.fromEntries(Object.entries(snap.val() || {}).filter(([, v]) => v));
+    candidateGroups = [...new Set(Object.values(rows).filter(r=>r.status === 'pending' || r.status === 'archived' || r.status === 'promoting')
+      .flatMap(r=>groupPaths(r.suggestedGroups)).flatMap(ancestors))];
     const count = Object.values(rows).filter(waiting).length;
     button.querySelector('span').textContent = count;
     review?.receive(rows, count);
@@ -42,7 +50,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.8';
+    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.3.0';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();

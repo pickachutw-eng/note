@@ -26,18 +26,19 @@ module.exports = async (page) => {
   await input.fill('國際');
   assert.equal(await page.locator('.group-pick[aria-pressed=true]').count(), 1);
   await input.press('Enter');
+  assert.equal(await tags.count(), 0);
+  await input.press('Enter');
   assert.equal(await tags.count(), 1);
-  await page.getByRole('button', { name: '新增子群組 政治學/國際關係', exact: true }).tap();
-  await input.dispatchEvent('compositionstart');
+  // New groups belong to the group center; picker cannot create paths.
   await input.fill('政治學/國際關係/外交');
-  await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await input.press('Enter');
   assert.equal(await tags.count(), 1);
-  await input.dispatchEvent('compositionend');
+  await input.fill('研究/方法');
   const box = await page.locator('.group-menu').boundingBox();
   assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 360 && box.y + box.height <= 580);
   await page.locator('.group-pick').tap();
   await tags.last().tap();
-  assert.deepEqual(await page.evaluate(() => window.paths), ['政治學/國際關係/外交', '政治學/國際關係']);
+  assert.deepEqual(await page.evaluate(() => window.paths), ['研究/方法', '政治學/國際關係']);
   await add.tap();
   await input.fill('不合法//路徑');
   await input.press('Enter');
