@@ -87,6 +87,15 @@ export function createShellController({els,state,handleResize,scheduleDetailCont
 
     function bindEvents() {
       let searchTimer;
+      document.getElementById('mobileMap')?.addEventListener('click',()=>{
+        for(const w of document.querySelectorAll('.card-editor-window:not([hidden])'))w.querySelector('button[aria-label="最小化"]')?.click();
+      });
+      document.getElementById('mobileWorkspace')?.addEventListener('click',()=>{
+        const dock=document.getElementById('cardWindowDock');
+        const tabs=[...dock.querySelectorAll('.card-window-dock-item')];
+        if(tabs.length) (tabs.find(b=>b.getAttribute('aria-pressed')==='true')||tabs.at(-1)).click();
+        else openCardListModal();
+      });
       els.folderInput.addEventListener('change', async (e) => {
         if (!e.target.files?.length) return;
         await readFilesFromInput(e.target.files);
