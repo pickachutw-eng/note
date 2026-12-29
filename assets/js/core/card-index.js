@@ -37,6 +37,28 @@ const referenceTokens = new RegExp([
   /!?\[(?<direct>[^\[\]\n]+?\.md)\](?!\()/,
 ].map((pattern) => pattern.source).join('|'), 'gim');
 
+export const DERIVATION_MARKER = 'note:derivation';
+export const isDerivationTitle = title => title === DERIVATION_MARKER || String(title || '').startsWith(DERIVATION_MARKER + ' ');
+const tooltipTitle = tooltip => (tooltip || '').trim().slice(1, -1);
+export function referenceKind(source) {
+  let kind = 'reference';
+  mapReferences(source, (token, target, label, anchor, tooltip) => {
+    if (isDerivationTitle(tooltipTitle(tooltip))) kind = 'derivation';
+    return token;
+  });
+  return kind;
+}
+
+export function setReferenceKind(source, kind) {
+  return mapReferences(source, (token, target, label, anchor, tooltip) => {
+    const title = tooltipTitle(tooltip);
+    const derived = isDerivationTitle(title);
+    if (derived === (kind === 'derivation')) return token;
+    const next = derived ? title.slice(DERIVATION_MARKER.length).trimStart() : DERIVATION_MARKER + (title ? ' ' + title : '');
+    return cardReference(target, label || target, anchor, next ? ' "' + next + '"' : '');
+  });
+}
+
 function mapReferences(raw, visit) {
   const { meta, body } = splitFrontmatter(raw);
   const mapped = body.replace(referenceTokens, (source, ...args) => {
@@ -56,8 +78,18 @@ function mapReferences(raw, visit) {
 export function extractInternalLinks(content) {
   const raw = String(content || '');
   const links = new Set(list(raw, 'noteLinks'));
-  mapReferences(raw, (source, target) => {
-    if (target) links.add(target);
+  mapReferences(raw, (source, target, label, anchor, tooltip) => {
+    if (target && !isDerivationTitle(tooltipTitle(tooltip))) links.add(target);
+    return source;
+  });
+  return [...links];
+}
+
+export function extractDerivationLinks(content) {
+  const raw = String(content || '');
+  const links = new Set(list(raw, 'noteDerivations'));
+  mapReferences(raw, (source, target, label, anchor, tooltip) => {
+    if (target && isDerivationTitle(tooltipTitle(tooltip))) links.add(target);
     return source;
   });
   return [...links];

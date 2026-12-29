@@ -38,7 +38,7 @@ export function renderEditorMarkup(node,root,{state,getTypeKeyByLabel,parseMetaV
     <div data-editor-id="derivationsCard" class="detail-card derivation-section"></div>
 
     <div data-editor-id="incomingLinksCard" class="detail-card" style="margin-top:14px;">
-      <h4>被以下卡片引用</h4>
+      <h4>被引用</h4>
       <div class="detail-content">${incomingHtml}</div>
     </div>
 

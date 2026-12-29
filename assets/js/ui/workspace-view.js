@@ -8,7 +8,7 @@ export function renderPreviewView({els,state,node,id,raw,title,previewCache,edit
   const meta=document.createElement('div');meta.className='map-preview-meta';meta.textContent=[getTypeLabelByKey(node.type),node.group || '未分群',parseMetaValue(raw,'status')].filter(Boolean).join(' · ');
   const body=document.createElement('div');body.className='content-box map-preview-body detail-body';body.innerHTML=previewCache.get(id,editableBody(raw,title))||'<div class="empty">目前沒有卡片內容。</div>';
   const refs=document.createElement('div');refs.className='map-preview-refs';
-  const label=document.createElement('h4');label.textContent='被以下卡片引用';refs.append(label);
+  const label=document.createElement('h4');label.textContent='被引用';refs.append(label);
   for(const rid of node.incoming||[]){const related=state.nodeMap.get(rid);if(related)refs.append(workspaceButton(related.title,()=>selectNode(rid),'開啟卡片'));}
   if(refs.children.length===1){const e=document.createElement('div');e.className='empty';e.textContent='目前沒有其他卡片引用。';refs.append(e);}
   const derivations=document.createElement('section');derivations.className='detail-card derivation-section';

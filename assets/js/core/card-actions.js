@@ -1,4 +1,4 @@
-import { editDerivation } from './derivations.js';
+import { derivationIds } from './derivations.js';
 import { parseCardTime } from './card-time.js';
 import { cleanGroupPath } from '../graph/group-colors.js';
 import { makeTimestampId, escapeFirebaseKey } from '../data/firebase.js';
@@ -167,24 +167,6 @@ export function createCardActions({
     if (session.recoveryBusy) return;
     let node = state.nodeMap.get(nodeId);
     if (!node || node.localPreview || !session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey) return;
-    if (field === 'derivation') {
-      const { sourceId, targetId, remove } = value || {};
-      const source = state.nodeMap.get(sourceId);
-      const target = state.nodeMap.get(targetId);
-      if (!source || source.localPreview || sourceId === targetId ||
-          (nodeId !== sourceId && nodeId !== targetId) ||
-          (!remove && (!target || target.localPreview))) return;
-      const next = editDerivation(source.rawContent || '', targetId, !!remove);
-      if (next === source.rawContent) return;
-      source.rawContent = next;
-      rebuildLinkState();
-      // Do not rearrange the map here: use the existing force model and positions.
-      applyFiltersAndRender();
-      updateStats();
-      scheduleFirebaseCardSave(source, 0);
-      refreshOpenEditors();
-      return;
-    }
     let rawValue = String(value ?? '').trim();
     if (field === 'noteCreatedAt' && rawValue) rawValue = parseCardTime(rawValue).value;
     if (field === 'title' && rawValue === node.title) return;
@@ -218,8 +200,8 @@ export function createCardActions({
         arrangeLocalGraph(node, { reason:'groups' });
       shouldReapplyGraph = true;
     } else if (field === 'content') {
-      const previousOutgoingIds = new Set(node.outgoing);
-      const previousLinks = JSON.stringify(node.links || []);
+      const previousOutgoingIds = new Set([...(node.outgoing || []), ...(node.derivationOutgoing || [])]);
+      const previousLinks = JSON.stringify([node.links || [], derivationIds(node.rawContent)]);
       const previousTitle = node.title;
       const previousRaw = node.rawContent;
       node.rawContent = setBodyContent(node.rawContent || '', node.title, value);
@@ -227,7 +209,7 @@ export function createCardActions({
       node.links = extractInternalLinks(node.rawContent || '');
       node.refCount = node.links.length;
       if (node.rawContent === previousRaw) return;
-      if (previousLinks === JSON.stringify(node.links) && previousTitle === node.title) {
+      if (previousLinks === JSON.stringify([node.links, derivationIds(node.rawContent)]) && previousTitle === node.title) {
         node.content = getBodyAfterMeta(node.rawContent || '');
         if (state.searchQuery.trim()) applyFiltersAndRender();
         scheduleFirebaseCardSave(node);
@@ -235,7 +217,7 @@ export function createCardActions({
       }
       if (previousTitle === node.title) updateOutgoingLinks(node);
       else rebuildLinkState();
-      const outgoingIds = new Set(node.outgoing);
+      const outgoingIds = new Set([...(node.outgoing || []), ...(node.derivationOutgoing || [])]);
       const addedLinks = [...outgoingIds].filter((id) => !previousOutgoingIds.has(id));
       const removedLinks = [...previousOutgoingIds].filter((id) => !outgoingIds.has(id));
       if (addedLinks.length || removedLinks.length) {
@@ -262,7 +244,7 @@ export function createCardActions({
     }
     updateStats();
     scheduleFirebaseCardSave(node, field === 'groups' ? 0 : undefined);
-    if (field === 'groups' || field === 'noteCreatedAt') refreshOpenEditors();
+    if (field === 'groups' || field === 'noteCreatedAt' || field === 'content') refreshOpenEditors();
     if (shouldRerenderDetail) renderDetail(node.id);
   }
 

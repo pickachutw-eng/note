@@ -2,9 +2,9 @@ import { normalizeLinkKey, dedupeLinks, sourceId, targetId, buildAliasIndex } fr
 import { derivationIds } from './derivations.js';
 
 // A card may use both a legacy title and an ID for the same reference.
-function destinations(card, nodes, aliases) {
+function destinations(card, nodes, aliases, values = card.links || []) {
   const result = new Set();
-  for (const value of card.links || []) {
+  for (const value of values) {
     const id = nodes.has(value) ? value : aliases.get(normalizeLinkKey(value));
     if (id && id !== card.id && nodes.has(id)) result.add(id);
   }
@@ -34,7 +34,7 @@ export function rebuildLinkState(state, aliasToId) {
       target.incoming.push(card.id);
       target.citeCount++;
     }
-    for (const targetId of derivationIds(card.rawContent)) {
+    for (const targetId of destinations(card, state.nodeMap, aliasToId, derivationIds(card.rawContent))) {
       const target = state.nodeMap.get(targetId);
       if (!target || targetId === card.id) continue;
       links.push({ source: card.id, target: targetId, kind: 'derivation' });
@@ -47,22 +47,26 @@ export function rebuildLinkState(state, aliasToId) {
 }
 
 export function updateOutgoingLinks(state, aliasToId, card) {
-  const old = new Set(card.outgoing || []);
   const outgoing = destinations(card, state.nodeMap, aliasToId);
-  const affected = new Set([...old, ...outgoing]);
+  const derived = destinations(card, state.nodeMap, aliasToId, derivationIds(card.rawContent));
+  const affected = new Set([...(card.outgoing || []), ...(card.derivationOutgoing || []), ...outgoing, ...derived]);
   card.outgoing = outgoing;
+  card.derivationOutgoing = derived;
   for (const id of affected) {
     const target = state.nodeMap.get(id);
     if (!target) continue;
     target.incoming = (target.incoming || []).filter(source => source !== card.id);
+    target.derivationIncoming = (target.derivationIncoming || []).filter(source => source !== card.id);
     if (outgoing.includes(id)) target.incoming.push(card.id);
+    if (derived.includes(id)) target.derivationIncoming.push(card.id);
     target.citeCount = target.incoming.length;
     updateNeighbors(target);
   }
   updateNeighbors(card);
   state.links = dedupeLinks([
-    ...state.links.filter(link => link.kind === 'derivation' || sourceId(link) !== card.id),
-    ...outgoing.map(id => ({source:card.id,target:id,kind:'internal'}))
+    ...state.links.filter(link => sourceId(link) !== card.id),
+    ...outgoing.map(id => ({source:card.id,target:id,kind:'internal'})),
+    ...derived.map(id => ({source:card.id,target:id,kind:'derivation'}))
   ]);
 }
 
