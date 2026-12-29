@@ -7,7 +7,7 @@ import {
   viewTransform,
   validPosition,
   createMetadataSync,
-} from '../workspace-sync.js?v=2.0.2';
+} from '../workspace-sync.js?v=2.0.3';
 import { els } from '../dom.js';
 import { hasPosition } from '../graph/graph-model.js';
 export function createMetadataController({
@@ -90,14 +90,12 @@ export function createMetadataController({
       state.svg.interrupt().call(state.zoom.transform, d3.zoomIdentity);
   }
   function updateSyncStatus(s = session.metadataSync?.status()) {
-    const status = document.getElementById('cloudSyncStatus'),
-      toggle = document.getElementById('enableCloudSyncBtn');
+    const status = document.getElementById('cloudSyncStatus');
     if (!status || !s) return;
-    toggle.textContent = s.enabled ? '停用雲端同步' : '啟用雲端同步';
     const msg = !s.enabled
-      ? '未啟用；使用本機記憶。'
+      ? '等待雲端連線。'
       : s.conflict
-        ? '同步衝突：已保留本機待同步資料，請備份後下載雲端。'
+        ? '同步衝突：已保留本機待同步資料，可備份後重新同步。'
         : s.running
           ? '同步寫入中…'
           : s.error
@@ -115,9 +113,7 @@ export function createMetadataController({
       session.layoutStorageKey === session.firebaseLayoutKey &&
       !session.syncBusy &&
       !session.syncSuspended;
-    toggle.disabled = !ready || s.running;
-    document.getElementById('pullCloudSyncBtn').disabled = !ready || !s.enabled || s.running;
-    document.getElementById('flushCloudSyncBtn').disabled = !ready || !s.enabled || s.running;
+    const retry=document.getElementById('retryCloudSyncBtn');if(retry)retry.disabled=!ready||s.running;
   }
   function backupLocalMetadata() {
     const backup = {
@@ -234,13 +230,31 @@ export function createMetadataController({
     session.metadataSync = createMetadataSync({
       storage: localStorage,
       positionsOnly: true,
+      autoEnable: true,
       key: session.syncStorageKey,
       getRef: () => getFirebaseDatabase().ref(syncPath),
       onStatus: updateSyncStatus,
     });
-    document.getElementById('enableCloudSyncBtn').addEventListener('click', toggleMetadataSync);
-    document.getElementById('pullCloudSyncBtn').addEventListener('click', pullMetadata);
-    document.getElementById('flushCloudSyncBtn').addEventListener('click', flushMetadata);
+    let refreshing=false;
+    async function refreshPositions(){
+      if(refreshing||!canSync()||session.syncBusy||session.recoveryBusy||pendingCardSaves.size)return;
+      const s=session.metadataSync.status();
+      if(s.running||s.conflict)return;
+      refreshing=true;
+      try{
+        if(s.ready&&s.count){await session.metadataSync.flush();return;}
+        const p=await session.metadataSync.pull();
+        if(canSync())applyCloudMetadata(p.data);
+        session.metadataSync.schedule();
+      }catch(e){console.warn('座標自動同步等待重試',e);}
+      finally{refreshing=false;}
+    }
+    document.getElementById('retryCloudSyncBtn').addEventListener('click',()=>{
+      if(session.metadataSync.status().conflict)pullMetadata();else refreshPositions();
+    });
+    // Periodic reconciliation also works after reconnect without a permanent Firebase listener.
+    setInterval(()=>{if(document.visibilityState==='visible')refreshPositions();},10000);
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshPositions();});
     document.getElementById('exportSyncBackupBtn').addEventListener('click', () => {
       try {
         const backup = getJSON(session.syncStorageKey + ':backup', null);
@@ -259,7 +273,7 @@ export function createMetadataController({
       }
     });
     window.addEventListener('online', () => {
-      if (canSync() && session.metadataSync.status().ready) session.metadataSync.schedule();
+      refreshPositions();
     });
     updateSyncStatus();
   }
