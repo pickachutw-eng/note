@@ -69,7 +69,7 @@ export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,re
           dragFrame = requestAnimationFrame(animate);
         }
       };
-      nodeSel.call(d3.drag()
+      nodeSel.call(d3.drag().filter(event=>!event.touches && !event.button && !event.ctrlKey)
         .on('start', (event,node) => {
           finish();
           const roots = graphSelection.has(node.id)
@@ -116,7 +116,7 @@ export function renderGraphModule({state,d3,getVisibleLinks,sourceId,targetId,re
         })
         .on('mouseenter', function(event, d) {
           d3.select(this.parentNode).classed('hovering', true);
-          showTooltip(event, d);
+          if (!window.matchMedia('(pointer: coarse)').matches) showTooltip(event, d);
         })
         .on('mousemove', function(event, d) {
           d3.select(this.parentNode).classed('hovering', true);
