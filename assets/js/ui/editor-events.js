@@ -1,3 +1,37 @@
+import {parseCardTime} from '../core/card-time.js';
+
+export function bindCardTimeInput(input, {read, write}) {
+  const commit = () => {
+    if (input.disabled || input.value === read()) return;
+    let value;
+    try {
+      value = input.value.trim() ? parseCardTime(input.value).value : '';
+    } catch (error) {
+      // Keep the user's input available for correction, but never save invalid dates.
+      if (!input.validationMessage) {
+        input.setCustomValidity(error.message);
+        input.reportValidity();
+      }
+      return;
+    }
+    input.setCustomValidity('');
+    if (value !== read()) write(value);
+    input.value = read();
+  };
+  input.addEventListener('input', () => input.setCustomValidity(''));
+  input.addEventListener('change', commit);
+  input.addEventListener('blur', commit);
+  input.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      input.value = read();
+      input.setCustomValidity('');
+    } else if (event.key !== 'Enter') return;
+    event.preventDefault();
+    input.blur();
+  });
+}
+
 export function bindEditorTitle({root,state,currentNodeId,displayH1Title,updateDetailField}) {
   const h1TitleInput = root.querySelector('[data-editor-id="detailH1TitleInput"]');
   const commitH1Title = () => {

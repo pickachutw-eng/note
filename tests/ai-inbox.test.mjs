@@ -153,3 +153,18 @@ test('edited imported card time keeps source identity, original digest, position
   assert.equal(saved.noteCreatedAt,'2004-02-29 18:00');
   assert.match(saved.rawContent,/custom: preserved/);
 });
+
+test('candidate and imported card time accept ROC dates and abbreviated western dates', () => {
+  const ordinary=editDraft({...draft,cardTime:'112.1.20'},draft,user);
+  assert.equal(ordinary.createdAt,Date.parse('2023-01-20T00:00:00'));
+  const source={id:'source-id',meta:'',createdAt:'1999-12-31',positions:[],layout:null,digest:'a'.repeat(64)};
+  const previous={...draft,provider:'檔案匯入',importMeta:JSON.stringify(source)};
+  const edited=editDraft({...previous,cardTime:'2026.1.20'},previous,user);
+  assert.equal(edited.createdAt,previous.createdAt);
+  assert.deepEqual(JSON.parse(edited.importMeta),{...source,createdAt:'2026-01-20'});
+  const saved=materialize(edited,'x',{id:'source-id',before:null});
+  assert.equal(saved.noteCreatedAt,'2026-01-20');
+  assert.equal(saved.createdAt,'2026-01-20');
+  assert.match(saved.rawContent,/noteCreatedAt: "2026-01-20"/);
+  assert.throws(()=>editDraft({...previous,cardTime:'112.2.29'},previous,user),/卡片時間/);
+});

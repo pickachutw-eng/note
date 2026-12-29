@@ -42,7 +42,7 @@ export function bindInbox({
   button.openPool = (pool = desiredPool) => {
     desiredPool = pool;
     if (!panel.open) panel.showModal();
-    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.7';
+    if (!frame.hasAttribute('src')) frame.src = 'library.html?v=2.2.8';
     else review?.enter({ pool });
   };
   button.onclick = () => button.openPool();

@@ -1,3 +1,4 @@
+import { parseCardTime } from './card-time.js';
 import { cleanGroupPath } from '../graph/group-colors.js';
 import { makeTimestampId, escapeFirebaseKey } from '../data/firebase.js';
 import { state } from '../state.js';
@@ -165,11 +166,12 @@ export function createCardActions({
     if (session.recoveryBusy) return;
     let node = state.nodeMap.get(nodeId);
     if (!node || node.localPreview || !session.firebaseLibraryLoaded || session.layoutStorageKey !== session.firebaseLayoutKey) return;
-    const rawValue = String(value ?? '').trim();
+    let rawValue = String(value ?? '').trim();
+    if (field === 'noteCreatedAt' && rawValue) rawValue = parseCardTime(rawValue).value;
     if (field === 'title' && rawValue === node.title) return;
     if (field === 'type' && rawValue === node.type) return;
     if (field === 'status' && rawValue === (node.done ? '已確認' : '待確認')) return;
-    if (field === 'noteCreatedAt' && rawValue === parseMetaValue(node.rawContent, field))
+    if (field === 'noteCreatedAt' && rawValue === (parseMetaValue(node.rawContent, field) || parseMetaValue(node.rawContent, 'createdAt') || ''))
       return;
     let shouldRerenderDetail = false;
     let shouldReapplyGraph = false;
@@ -241,7 +243,7 @@ export function createCardActions({
     }
     updateStats();
     scheduleFirebaseCardSave(node, field === 'groups' ? 0 : undefined);
-    if (field === 'groups') refreshOpenEditors();
+    if (field === 'groups' || field === 'noteCreatedAt') refreshOpenEditors();
     if (shouldRerenderDetail) renderDetail(node.id);
   }
 
