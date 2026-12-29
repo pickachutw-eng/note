@@ -1,6 +1,6 @@
 import { groupColor } from "../graph/group-colors.js";
 import { assignMissingPositions } from '../graph/structural-layout.js';
-import { extractInternalLinks, buildAliasIndex, normalizeLinkKey } from '../core/card-index.js';
+import { extractInternalLinks, extractDerivationLinks, buildAliasIndex, normalizeLinkKey } from '../core/card-index.js';
 
 // Compute entirely on copies. Reviewing a suggestion must never write layout,
 // start a simulation, change the viewport or create a live card.
@@ -12,7 +12,8 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths }) 
       .filter(Boolean),
   );
   const incoming = new Set((draft.incoming || []).map(k=>aliases.get(normalizeLinkKey(k))).filter(Boolean));
-  const adopted = new Set([...ids,...incoming]);
+  const derived = new Set(extractDerivationLinks(draft.content).map(k=>aliases.get(normalizeLinkKey(k))).filter(Boolean));
+  const adopted = new Set([...ids,...incoming,...derived]);
   const proposed = new Set((draft.proposals || [])
     .map(k=>aliases.get(normalizeLinkKey(k))).filter(Boolean));
   const placed = state.nodes
@@ -50,19 +51,26 @@ export function previewMap(svg, state, draft, { layoutRadius, cardGroupPaths }) 
     .attr('fill', '#536787');
   for (const node of links) {
     const dx=x(node)-310,dy=y(node)-135,len=Math.hypot(dx,dy)||1;
-    canvas
-      .append('line')
-      .attr('x1', 310+dx/len*9)
-      .attr('y1', 135+dy/len*9)
-      .attr('x2', x(node)-dx/len*7)
-      .attr('y2', y(node)-dy/len*7)
-      .attr('marker-start',ids.has(node.id)?'url(#'+markerId+')':null)
-      .attr('marker-end',incoming.has(node.id)?'url(#'+markerId+')':null)
-      .attr('data-direction',incoming.has(node.id)?(ids.has(node.id)?'both':'incoming'):'outgoing')
-      .attr('stroke', adopted.has(node.id) ? '#80abe2' : '#748096')
-      .attr('stroke-width', adopted.has(node.id) ? 1.8 : 1)
-      .attr('stroke-dasharray', adopted.has(node.id) ? null : '4 4')
-      .attr('data-adopted', String(adopted.has(node.id)));
+    const reference = ids.has(node.id)||incoming.has(node.id);
+    const derivation = derived.has(node.id);
+    const parallel = reference&&derivation;
+    const draw=(kind,offset,from,to,selected)=>{
+      const ox=-dy/len*offset,oy=dx/len*offset;
+      canvas.append('line')
+        .attr('x1',310+dx/len*9+ox).attr('y1',135+dy/len*9+oy)
+        .attr('x2',x(node)-dx/len*7+ox).attr('y2',y(node)-dy/len*7+oy)
+        .attr('marker-start',from?'url(#'+markerId+')':null)
+        .attr('marker-end',to?'url(#'+markerId+')':null)
+        .attr('data-direction',kind==='derivation'?'outgoing':kind==='reference'?(ids.has(node.id)&&incoming.has(node.id)?'both':incoming.has(node.id)?'incoming':'outgoing'):'suggestion')
+        .attr('data-kind',kind)
+        .attr('stroke',selected?'#80abe2':'#748096')
+        .attr('stroke-width',selected?1.8:1)
+        .attr('stroke-dasharray',kind==='derivation'?null:'4 4')
+        .attr('data-adopted',String(selected));
+    };
+    if(reference) draw('reference',parallel?-3:0,ids.has(node.id),incoming.has(node.id),true);
+    if(derivation) draw('derivation',parallel?3:0,false,true,true);
+    if(!reference&&!derivation) draw('suggestion',0,false,false,false);
   }
   for (const node of [...links, center]) {
     const label = node === center && !target ? draft.title || '備選卡' : node.title;

@@ -9,7 +9,7 @@ export function latestOrganization(row, proposals) {
   return Object.entries(proposals || {}).filter(([,p]) => p && p.baseRevision === row.revision && p.baseCreatedAt === row.createdAt &&
     Number.isFinite(p.updatedAt)).sort((a,b) => b[1].updatedAt-a[1].updatedAt || a[0].localeCompare(b[0]))[0]?.[1] || null;
 }
-export function organizationFields(row, proposals, { groupExists=()=>true, outgoingExists=()=>true, incomingExists=()=>true } = {}) {
+export function organizationFields(row, proposals, { groupExists=()=>true, outgoingExists=()=>true, incomingExists=()=>true, suggestionsOnly=false } = {}) {
   const review = latestOrganization(row, proposals);
   const existing = relationsFor(row);
   const groups = strings(row?.suggestedGroups);
@@ -24,6 +24,10 @@ export function organizationFields(row, proposals, { groupExists=()=>true, outgo
     }
     for (const p of Object.values(review.outgoing || {})) {
       if (!p?.id) continue;
+      if (suggestionsOnly) {
+        if (outgoingExists(p.id)) aiOutgoing.push(p.id); else skipped++;
+        continue;
+      }
       const old = existing.find(r=>r.id===p.id);
       if (old) {
         // Legacy model proposals that nobody reviewed may now be prefilled;
@@ -37,7 +41,12 @@ export function organizationFields(row, proposals, { groupExists=()=>true, outgo
       existing.push({id:p.id,reason:p.reason,mode:'link'}); aiOutgoing.push(p.id);
     }
     for (const p of Object.values(review.incoming || {})) {
-      if (!p?.id || incoming.includes(p.id)) continue;
+      if (!p?.id) continue;
+      if (suggestionsOnly) {
+        if (incomingExists(p.id)) aiIncoming.push(p.id); else skipped++;
+        continue;
+      }
+      if (incoming.includes(p.id)) continue;
       if (!incomingExists(p.id) || incoming.length >= relationLimit) { skipped++; continue; }
       incoming.push(p.id); aiIncoming.push(p.id);
     }
