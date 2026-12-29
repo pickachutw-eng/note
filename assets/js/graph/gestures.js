@@ -39,7 +39,7 @@ export function setupGraphContextMenuNativeListenersModule({state,d3,graphSelect
       const cancel=()=>{if(gesture)finish({type:'pointercancel',pointerId:gesture.id});};
       svg.addEventListener('pointerdown',event=>{
         suppressClick=false;
-        if(event.button!==0||event.target.closest('g.node, g.spatial-group')||gesture)return;
+        if(event.pointerType==='touch'||event.button!==0||event.target.closest('g.node, g.spatial-group')||gesture)return;
         event.preventDefault();event.stopPropagation();hideGraphContextMenu();
         gesture={id:event.pointerId,start:d3.pointer(event,svg),clientX:event.clientX,clientY:event.clientY,point:getGraphPointFromClient(event),moved:false,rect:null};
         window.addEventListener('pointermove',move,true);
