@@ -3,7 +3,7 @@ import {editImages,bindImages as bindPreviewImages,snapshot,attachmentHTML} from
 import { cardReference } from '../core/card-index.js';
 import {bindEditorWebLinks} from './web-links.js';
 import {renderEditorMarkup} from './editor-markup.js';
-import {bindEditorTitle,rankMentionCards} from './editor-events.js';
+import {bindCardTimeInput,bindEditorTitle,rankMentionCards} from './editor-events.js';
 export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel,parseMetaValue,cardGroupPaths,extractFirstMarkdownH1,renderMarkdown,editableBody,escapeHtml,escapeAttr,buildOptions,DETAIL_TYPE_OPTIONS,updateDetailField,editorToMarkdown,bindRenderedCardLinks,runWysiwygCommand,extractTableRowsFromHtml,extractTableRowsFromPlainText,insertHtmlAtCurrentSelection,buildEditableHtmlTable,getTypeLabelByKey,deleteCard,selectNode,showTooltip,hideTooltip,normalizeLinkKey,extractInternalLinks,workspaceButton,editorContextJump,editorViews}) {
   const lifecycle = new AbortController();
   const signal = lifecycle.signal;
@@ -426,8 +426,16 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
     
   });
 
+  const readCardTime = () => {
+    const raw = state.nodeMap.get(currentNodeId)?.rawContent || '';
+    return parseMetaValue(raw, 'noteCreatedAt') || parseMetaValue(raw, 'createdAt') || '';
+  };
   root.querySelectorAll('.detail-field-input').forEach(input => {
     const field = input.getAttribute('data-field');
+    if (field === 'noteCreatedAt') {
+      bindCardTimeInput(input, {read:readCardTime, write:value => updateDetailField(currentNodeId, field, value)});
+      return;
+    }
     const handler = () => updateDetailField(currentNodeId, field, input.value);
     input.addEventListener('change', handler);
     input.addEventListener('blur', handler);
@@ -487,7 +495,8 @@ export function mountCardEditor(nodeId,root,{attachments,state,getTypeKeyByLabel
     if(document.activeElement!==h1TitleInput)h1TitleInput.value=current.title;
     for(const input of root.querySelectorAll('.detail-field-input')){
       if(input===document.activeElement)continue;
-      const field=input.dataset.field,value=field==='type'?current.type:parseMetaValue(current.rawContent,field)||'';
+      const field=input.dataset.field,value=field==='type'?current.type:field==='noteCreatedAt'?readCardTime():parseMetaValue(current.rawContent,field)||'';
+      if (field === 'noteCreatedAt' && input.value !== value) input.setCustomValidity('');
       if(input.tagName==='SELECT'&&![...input.options].some(o=>o.value===value))input.add(new Option(value,value));
       input.value=value;
     }

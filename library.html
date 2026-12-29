@@ -8,10 +8,10 @@
   />
   <link rel="stylesheet" href="assets/css/group-picker.css" />
   <title>卡片庫</title>
-  <link rel="stylesheet" href="compiler/style.css?v=2.2.7" />
-  <link rel="stylesheet" href="assets/css/attachments.css?v=2.2.7" />
+  <link rel="stylesheet" href="compiler/style.css?v=2.2.8" />
+  <link rel="stylesheet" href="assets/css/attachments.css?v=2.2.8" />
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.2.7" />
+  <link rel="stylesheet" href="assets/css/ai-inbox.css?v=2.2.8" />
   <header>
     <strong>卡片庫</strong>
     <div id="sources" hidden>
@@ -115,7 +115,7 @@
         <select data-id="type" aria-label="卡片類型"></select>
         <input data-id="model" maxlength="100" placeholder="來源模型" aria-label="來源模型" />
         <label class="card-time-label" for="cardTime">卡片時間</label>
-        <input id="cardTime" data-id="cardTime" maxlength="80" placeholder="YYYY-MM-DD HH:mm" aria-label="卡片時間" spellcheck="false" />
+        <input id="cardTime" data-id="cardTime" maxlength="80" placeholder="YYYY-MM-DD 或 112.1.20" title="可使用 . / - 分隔；三碼年份為民國，儲存時自動轉換" aria-label="卡片時間" spellcheck="false" />
         <h2 data-id="relationHeading">建議關聯</h2>
         <small data-id="relationSummary"></small>
         <details data-id="related" hidden>
@@ -133,5 +133,5 @@
   </main>
   <details id="importReport" hidden><summary></summary><ul></ul></details>
   <footer data-id="message" role="status">尚未載入資料</footer>
-  <script type="module" src="compiler/cloud.js?v=2.2.7"></script>
+  <script type="module" src="compiler/cloud.js?v=2.2.8"></script>
 </html>
