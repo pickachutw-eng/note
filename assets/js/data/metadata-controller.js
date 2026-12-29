@@ -6,10 +6,8 @@ import {
   validView,
   viewTransform,
   validPosition,
-  mergeWorkspace,
-  sharedWorkspace,
   createMetadataSync,
-} from '../workspace-sync.js?v=2.0.1';
+} from '../workspace-sync.js?v=2.0.2';
 import { els } from '../dom.js';
 import { hasPosition } from '../graph/graph-model.js';
 export function createMetadataController({
@@ -66,10 +64,7 @@ export function createMetadataController({
     const view = currentGraphView();
     if (!view) return;
     putJSON(localViewKey(), view);
-    if (canSync()) {
-      session.metadataSync.stage('view', 'shared', view);
-      session.metadataSync.commitStages();
-    }
+
   }
   function applyGraphView(view) {
     if (!validView(view)) return false;
@@ -147,16 +142,7 @@ export function createMetadataController({
       }
       saveLayout(state.nodes);
       applyFiltersAndRender();
-      if (data.workspace?.shared) {
-        const local = {
-          ...getWorkspaceController().workspace,
-          windows: getWorkspaceController().windowManager.snapshot(),
-        };
-        restoreWorkspace(
-          mergeWorkspace(local, data.workspace.shared, (id) => typeof id === 'string' && state.nodeMap.has(id)),
-        );
-      }
-      if (data.view?.shared) applyGraphView(data.view.shared);
+
     } finally {
       session.syncApplying = previous;
     }
@@ -164,16 +150,6 @@ export function createMetadataController({
   function seedCloudMetadata() {
     for (const n of state.nodes)
       if (hasPosition(n)) session.metadataSync.stage('positions', String(n.firebaseKey), [n.x, n.y]);
-    const view = currentGraphView();
-    if (view) session.metadataSync.stage('view', 'shared', view);
-    session.metadataSync.stage(
-      'workspace',
-      'shared',
-      sharedWorkspace({
-        ...getWorkspaceController().workspace,
-        windows: getWorkspaceController().windowManager.snapshot(),
-      }),
-    );
     session.metadataSync.commitStages();
   }
   async function runSyncAction(action) {
@@ -212,14 +188,14 @@ export function createMetadataController({
     await runSyncAction(async () => {
       const pulled = await session.metadataSync.pull();
       if (pulled.exists) {
-        if (!confirm('已找到雲端配置。將使用雲端座標、視角與工作區，並先備份本機配置。是否啟用？'))
+        if (!confirm('已找到雲端配置。將使用雲端座標（視角與工作區保留於本機），並先備份本機配置。是否啟用？'))
           return;
         backupLocalMetadata();
         applyCloudMetadata(pulled.data);
         session.metadataSync.setEnabled(true);
         session.metadataSync.schedule();
       } else {
-        if (!confirm('雲端尚無配置。是否使用目前的本機座標、視角與工作區建立同步資料？')) return;
+        if (!confirm('雲端尚無配置。是否使用目前的本機座標（視角與工作區保留於本機）建立同步資料？')) return;
         backupLocalMetadata();
         session.metadataSync.setEnabled(true);
         seedCloudMetadata();
@@ -233,7 +209,7 @@ export function createMetadataController({
         !confirm(
           s.count
             ? '將備份本機配置及待同步資料後，以雲端版本取代本機配置。確定繼續？'
-            : '下載雲端配置並套用至目前工作區？',
+            : '下載並套用雲端卡片座標？',
         )
       )
         return;
@@ -257,6 +233,7 @@ export function createMetadataController({
   function initMetadataSync() {
     session.metadataSync = createMetadataSync({
       storage: localStorage,
+      positionsOnly: true,
       key: session.syncStorageKey,
       getRef: () => getFirebaseDatabase().ref(syncPath),
       onStatus: updateSyncStatus,
