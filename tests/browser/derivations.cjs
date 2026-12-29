@@ -11,6 +11,12 @@ module.exports = async page=>{
   const editor=page.locator('.card-editor-window').filter({has:page.locator('input.detail-h1-input[value="Alpha"]')});
   const panel=editor.locator('[data-editor-id="derivationsCard"]');
   await panel.waitFor();
+  assert.equal(await editor.locator('.card-window-title').isHidden(),true);
+  assert.equal(await editor.locator('.detail-h1-input').isEditable(),true);
+  assert.equal(await editor.getByRole('button',{name:'最小化',exact:true}).isVisible(),true);
+  assert.equal(await editor.getByRole('button',{name:'關閉卡片',exact:true}).isVisible(),true);
+  assert.equal(await editor.getAttribute('aria-label'),'Alpha');
+
   assert.equal(await editor.locator('[data-editor-id="detailContentPreview"] .internal-card-link').count(),1);
   assert.equal(await page.evaluate(()=>window.writes.length),0);
   assert.equal(await page.locator('line.reference-line').count(),1);
