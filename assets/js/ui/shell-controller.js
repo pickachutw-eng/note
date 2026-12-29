@@ -87,12 +87,6 @@ export function createShellController({els,state,handleResize,scheduleDetailCont
 
     function bindEvents() {
       let searchTimer;
-      document.getElementById('mobileWorkspace')?.addEventListener('click',()=>{
-        const dock=document.getElementById('cardWindowDock');
-        const tabs=[...dock.querySelectorAll('.card-window-dock-item')];
-        if(tabs.length) (tabs.find(b=>b.getAttribute('aria-pressed')==='true')||tabs.at(-1)).click();
-        else openCardListModal();
-      });
       els.folderInput.addEventListener('change', async (e) => {
         if (!e.target.files?.length) return;
         await readFilesFromInput(e.target.files);
