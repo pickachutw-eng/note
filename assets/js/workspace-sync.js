@@ -32,9 +32,9 @@ export function mergeWorkspace(local,remote,hasCard){
   w.windows=w.windows.filter(x=>hasCard(x.id)&&!used.has(x.id)&&used.add(x.id)).map(x=>({...localWindows.get(x.id),...x}));
   return {...local,...w};
 }
-export function createMetadataSync({storage,key,getRef,onStatus=()=>{},delay=800,positionsOnly=false}){
+export function createMetadataSync({storage,key,getRef,onStatus=()=>{},delay=800,positionsOnly=false,autoEnable=false}){
   let saved={};try{saved=JSON.parse(storage.getItem(key)||'{}')||{};}catch(_){}
-  let enabled=!!saved.enabled,baseline=readSections(saved.baseline),pending=empty(),ready=false,running=false,timer=null,conflict=false,error='',storageFailed=false,stagedDirty=false;
+  let enabled=autoEnable||!!saved.enabled,baseline=readSections(saved.baseline),pending=empty(),ready=false,running=false,timer=null,conflict=false,error='',storageFailed=false,stagedDirty=false;
   for(const section of sections)for(const [k,e] of Object.entries(saved.pending?.[section]||{}))if(keyOK(k)&&e&&[e.expected,e.value].every(v=>v===null||typeof v==='string'))pending[section][k]={expected:e.expected,value:e.value};
   if(positionsOnly){pending.view={};pending.workspace={};}
   const count=()=>sections.reduce((n,s)=>n+Object.keys(pending[s]).length,0);
