@@ -45,7 +45,7 @@
  .card-window-dock-item{flex-shrink:0}
  .card-window-dock-item[aria-pressed=true]{outline:1px solid var(--accent,#9fcaff)}
  .card-editor-window:not(.active):not([hidden]){visibility:hidden;pointer-events:none}
- .card-editor-window:not(.active):not([hidden]):last-child{visibility:visible;pointer-events:auto}
+
  .card-mention-popover,.relation-context-menu{max-height:40dvh;max-width:calc(100vw - 8px)}
  .card-mention-popover button,.relation-context-menu button,.search-result-item{min-height:44px}
  .modal-card{width:calc(100vw - 16px);max-width:none}
